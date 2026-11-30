@@ -1,0 +1,23 @@
+:root{color-scheme:light;--fg:#1b1f24;--muted:#5c6672;--line:#d8dee6;--bg:#f7f9fb;--card:#fff;--accent:#1d4ed8;--danger:#b42318;--ok:#067647}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);background:var(--bg)}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:1080px;margin:0 auto;padding:24px}
+header.top{background:var(--card);border-bottom:1px solid var(--line);padding:14px 24px;display:flex;gap:20px;align-items:center}
+header.top .brand{font-weight:700;font-size:18px;margin-right:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-bottom:18px}
+h1{font-size:24px;margin:0 0 18px}h2{font-size:18px;margin:0 0 12px}
+label{display:block;font-weight:600;margin:12px 0 4px}
+input,select{width:100%;max-width:420px;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg);font:inherit}
+button,.btn{display:inline-block;padding:8px 14px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:#fff;font:inherit;cursor:pointer;text-decoration:none}
+button.secondary,.btn.secondary{background:#fff;color:var(--accent)}
+button.danger{background:var(--danger);border-color:var(--danger)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.03em}
+.row{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.row>div{flex:1;min-width:180px}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;background:#eef2f7;color:var(--muted)}
+.pill.active{background:#ecfdf3;color:var(--ok)}.pill.disabled{background:#fef3f2;color:var(--danger)}
+.errors{color:var(--danger);margin:10px 0;min-height:20px}
+.notice{background:#eff6ff;border:1px solid #bfdbfe;padding:12px;border-radius:6px;margin-bottom:16px}
+.pagination{display:flex;gap:8px;align-items:center;margin-top:16px}
+code{background:#eef2f7;padding:2px 5px;border-radius:4px}

@@ -1,0 +1,14 @@
+package dashboard
+
+import "strings"
+
+templ Index(username string, roles []string, permissions []string) {
+	<div class="card">
+		<h1>Dashboard</h1>
+		<p>Welcome, <strong>{ username }</strong>.</p>
+		<h2>Your roles</h2>
+		<p class="pill">{ strings.Join(roles, ", ") }</p>
+		<h2>Your permissions</h2>
+		<p>{ strings.Join(permissions, ", ") }</p>
+	</div>
+}

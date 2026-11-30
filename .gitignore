@@ -1,0 +1,12 @@
+/bin/
+/.env
+*.db
+*.db-shm
+*.db-wal
+/data/
+/coverage.out
+*.test
+.DS_Store
+
+# 工作区内部记忆，非项目源码
+/.workbuddy/

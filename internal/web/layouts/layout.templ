@@ -1,0 +1,51 @@
+package layouts
+
+import (
+	"fmt"
+
+	templpkg "github.com/a-h/templ"
+	"goweb/internal/platform/session"
+	"goweb/internal/web/static"
+)
+
+// Layout is the single global HTML shell. htmx picks up the session-bound
+// CSRF token from hx-headers, so every htmx request carries the header.
+templ Layout(title string, s session.SessionInfo, content templpkg.Component) {
+	<!doctype html>
+	<html lang="zh-CN">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ title }</title>
+			<link rel="stylesheet" href="/static/app.css"/>
+			<script src="/static/htmx.min.js" integrity={ static.HTMXSRI } crossorigin="anonymous"></script>
+		</head>
+		<body hx-headers={ fmt.Sprintf(`{"X-CSRF-Token":%q}`, s.CSRF) }>
+			<header class="top">
+				<span class="brand">GoWeb</span>
+				if s.Authenticated() {
+					<a href="/dashboard">Dashboard</a>
+					if s.HasPermission("users:read") {
+						<a href="/users">Users</a>
+					}
+					if s.HasPermission("roles:read") {
+						<a href="/roles">Roles</a>
+					}
+					if s.HasPermission("audit:read") {
+						<a href="/audit">Audit</a>
+					}
+					<a href="/change-password">Change password</a>
+					<form method="post" action="/logout" style="margin:0">
+						<input type="hidden" name="_csrf" value={ s.CSRF }/>
+						<button type="submit" class="secondary">Logout</button>
+					</form>
+				} else {
+					<a href="/login">Login</a>
+				}
+			</header>
+			<main class="wrap">
+				@content
+			</main>
+		</body>
+	</html>
+}

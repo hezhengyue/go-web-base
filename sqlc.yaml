@@ -1,0 +1,14 @@
+version: "2"
+sql:
+  - engine: "sqlite"
+    queries: "db/queries"
+    schema: "db/migrations"
+    gen:
+      go:
+        package: "store"
+        out: "internal/store"
+        emit_interface: true
+        emit_empty_slices: true
+        emit_json_tags: false
+        emit_prepared_queries: false
+        query_parameter_limit: 1

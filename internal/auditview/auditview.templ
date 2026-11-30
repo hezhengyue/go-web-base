@@ -1,0 +1,56 @@
+package auditview
+
+import (
+	"net/url"
+	"strconv"
+
+	"goweb/internal/store"
+	"goweb/internal/web/components"
+)
+
+templ List(rows []store.AuditLog, q string, eventType string, outcome string, page int, totalPages int, total int64) {
+	<div class="card">
+		<h1>Audit log</h1>
+		<form method="get" action="/audit" class="row">
+			<div><label for="q">Search</label><input id="q" name="q" value={ q }/></div>
+			<div>
+				<label for="event_type">Event type</label>
+				<select id="event_type" name="event_type">
+					<option value="" selected?={ eventType == "" }>All</option>
+					<option value="authentication" selected?={ eventType == "authentication" }>authentication</option>
+					<option value="authorization" selected?={ eventType == "authorization" }>authorization</option>
+					<option value="data_change" selected?={ eventType == "data_change" }>data_change</option>
+					<option value="security" selected?={ eventType == "security" }>security</option>
+					<option value="system" selected?={ eventType == "system" }>system</option>
+				</select>
+			</div>
+			<div>
+				<label for="outcome">Outcome</label>
+				<select id="outcome" name="outcome">
+					<option value="" selected?={ outcome == "" }>All</option>
+					<option value="success" selected?={ outcome == "success" }>success</option>
+					<option value="failure" selected?={ outcome == "failure" }>failure</option>
+				</select>
+			</div>
+			<div><button type="submit">Filter</button></div>
+		</form>
+		<p class="pill">{ strconv.FormatInt(total, 10) } events</p>
+		<table>
+			<thead><tr><th>Time</th><th>Event</th><th>Action</th><th>Outcome</th><th>Actor</th><th>Target</th><th>Detail</th></tr></thead>
+			<tbody>
+				for _, row := range rows {
+					<tr>
+						<td>{ strconv.FormatInt(row.CreatedAt, 10) }</td>
+						<td><code>{ row.EventType }</code>/{ row.Module }</td>
+						<td>{ row.Action }</td>
+						<td><span class={ "pill " + row.Outcome }>{ row.Outcome }</span></td>
+						<td>{ row.ActorName }</td>
+						<td>{ row.TargetType }:{ row.TargetID }</td>
+						<td><code>{ row.Detail }</code></td>
+					</tr>
+				}
+			</tbody>
+		</table>
+		@components.Pagination("/audit", url.Values{"q": {q}, "event_type": {eventType}, "outcome": {outcome}}, page, totalPages)
+	</div>
+}

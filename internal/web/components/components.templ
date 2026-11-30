@@ -1,0 +1,30 @@
+package components
+
+import (
+	"net/url"
+	"strconv"
+
+	templpkg "github.com/a-h/templ"
+)
+
+// Errors is the htmx retarget for form validation feedback.
+templ Errors(message string) {
+	<div id="form-errors" class="errors" role="alert">{ message }</div>
+}
+
+// Pagination preserves existing query parameters by copying url.Values and
+// sanitising the resulting path with templ.URL (never templ.SafeURL).
+templ Pagination(action string, values url.Values, page int, totalPages int) {
+	if totalPages > 1 {
+		<nav class="pagination" aria-label="pagination">
+			for p := 1; p <= totalPages; p++ {
+				if p == page {
+					<strong>{ strconv.Itoa(p) }</strong>
+				} else {
+					<a href={ templpkg.URL(PageURL(action, values, p)) }>{ strconv.Itoa(p) }</a>
+				}
+			}
+			<span class="pill">page { strconv.Itoa(page) } / { strconv.Itoa(totalPages) }</span>
+		</nav>
+	}
+}

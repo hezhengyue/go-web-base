@@ -1,0 +1,43 @@
+-- name: CountUsers :one
+SELECT COUNT(*) FROM users;
+
+-- name: GetUserByID :one
+SELECT id, username, display_name, password_hash, status, must_change_password, created_at, updated_at
+FROM users WHERE id = ?;
+
+-- name: GetUserByUsername :one
+SELECT id, username, display_name, password_hash, status, must_change_password, created_at, updated_at
+FROM users WHERE username = ?;
+
+-- A user may hold multiple roles; aggregate them so each user yields exactly one row.
+-- name: ListUsersFiltered :many
+SELECT u.id, u.username, u.display_name, u.status, u.must_change_password, u.created_at, u.updated_at,
+       CAST(COALESCE(GROUP_CONCAT(r.code, ','), '') AS TEXT) AS role_codes,
+       CAST(COALESCE(GROUP_CONCAT(r.name, ','), '') AS TEXT) AS role_names
+FROM users u
+LEFT JOIN user_roles ur ON ur.user_id = u.id
+LEFT JOIN roles r ON r.id = ur.role_id
+WHERE (CAST(sqlc.arg(q) AS TEXT) = '' OR instr(lower(u.username), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
+       OR instr(lower(u.display_name), lower(CAST(sqlc.arg(q) AS TEXT))) > 0)
+  AND (CAST(sqlc.arg(status) AS TEXT) = '' OR u.status = CAST(sqlc.arg(status) AS TEXT))
+GROUP BY u.id
+ORDER BY u.id ASC
+LIMIT sqlc.arg(limit) OFFSET sqlc.arg(offset);
+
+-- name: CountUsersFiltered :one
+SELECT COUNT(*)
+FROM users u
+WHERE (CAST(sqlc.arg(q) AS TEXT) = '' OR instr(lower(u.username), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
+       OR instr(lower(u.display_name), lower(CAST(sqlc.arg(q) AS TEXT))) > 0)
+  AND (CAST(sqlc.arg(status) AS TEXT) = '' OR u.status = CAST(sqlc.arg(status) AS TEXT));
+
+-- name: CreateUser :one
+INSERT INTO users (username, display_name, password_hash, status, must_change_password, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+RETURNING id, username, display_name, password_hash, status, must_change_password, created_at, updated_at;
+
+-- name: UpdateUserStatus :exec
+UPDATE users SET status = ?, updated_at = ? WHERE id = ?;
+
+-- name: UpdateUserPassword :exec
+UPDATE users SET password_hash = ?, must_change_password = ?, updated_at = ? WHERE id = ?;

@@ -1,0 +1,343 @@
+package tests
+
+import (
+	"context"
+	"database/sql"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"goweb/internal/platform/security"
+	"goweb/internal/store"
+	"goweb/internal/users"
+)
+
+var csrfField = regexp.MustCompile(`name="_csrf" value="([^"]+)"`)
+
+// login performs the two-step anonymous-token + credential flow and returns
+// the session cookie and its session-bound CSRF token.
+func login(t *testing.T, h http.Handler, db *sql.DB, username, password string) (*http.Cookie, string) {
+	t.Helper()
+	get := httptest.NewRequest(http.MethodGet, "/login", nil)
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, get)
+	match := csrfField.FindSubmatch(getRec.Body.Bytes())
+	if len(match) != 2 {
+		t.Fatalf("login form has no csrf field: %s", getRec.Body.String())
+	}
+	var loginCookie *http.Cookie
+	for _, c := range getRec.Result().Cookies() {
+		if strings.Contains(c.Name, "login_csrf") {
+			loginCookie = c
+		}
+	}
+	if loginCookie == nil {
+		t.Fatal("login page did not issue an anonymous csrf cookie")
+	}
+
+	form := url.Values{
+		"username": {username}, "password": {password}, "_csrf": {string(match[1])},
+	}
+	post := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	post.AddCookie(loginCookie)
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, post)
+	if postRec.Code != http.StatusSeeOther {
+		t.Fatalf("login status = %d body=%s", postRec.Code, postRec.Body.String())
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range postRec.Result().Cookies() {
+		if strings.Contains(c.Name, "session") && !strings.Contains(c.Name, "csrf") {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("login did not issue a session cookie")
+	}
+	var csrf string
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT csrf_token FROM sessions WHERE token_hash = ?`, security.SHA256Hex(sessionCookie.Value)).Scan(&csrf); err != nil {
+		t.Fatalf("lookup session csrf: %v", err)
+	}
+	return sessionCookie, csrf
+}
+
+func request(h http.Handler, method, path string, body io.Reader, c *http.Cookie, csrf string, htmx bool) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, body)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if c != nil {
+		req.AddCookie(c)
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestHealthProbes(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/healthz", "/readyz"} {
+		rec := request(h, http.MethodGet, path, nil, nil, "", false)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", path, rec.Code)
+		}
+	}
+}
+
+func TestUnauthenticatedRedirect(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := request(h, http.MethodGet, "/dashboard", nil, nil, "", false)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestForcedPasswordChangeRedirect(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, _ := login(t, h, db, "admin", testPassword)
+	rec := request(h, http.MethodGet, "/users", nil, cookie, "", false)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/change-password" {
+		t.Fatalf("forced password change: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestCSRFAndCrossOriginRejection(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := login(t, h, db, "admin", testPassword)
+
+	form := url.Values{"username": {"someone"}, "display_name": {"Someone"}, "password": {testPassword}}
+	missing := request(h, http.MethodPost, "/users", strings.NewReader(form.Encode()), cookie, "", false)
+	if missing.Code != http.StatusForbidden {
+		t.Fatalf("missing csrf = %d", missing.Code)
+	}
+	wrong := request(h, http.MethodPost, "/users", strings.NewReader(form.Encode()), cookie, "wrong-token", false)
+	if wrong.Code != http.StatusForbidden {
+		t.Fatalf("wrong csrf = %d", wrong.Code)
+	}
+	good := request(h, http.MethodPost, "/users", strings.NewReader(form.Encode()), cookie, csrf, false)
+	if good.Code != http.StatusSeeOther {
+		t.Fatalf("valid csrf = %d %s", good.Code, good.Body.String())
+	}
+
+	// The standard-library cross-origin guard must reject a hostile Origin.
+	cross := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=admin"))
+	cross.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	cross.Header.Set("Origin", "https://evil.example")
+	crossRec := httptest.NewRecorder()
+	h.ServeHTTP(crossRec, cross)
+	if crossRec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin POST = %d", crossRec.Code)
+	}
+}
+
+func TestRBACForbidden(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	q := store.New(db)
+	if _, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
+		Username: "viewer1", DisplayName: "Viewer", Password: testPassword,
+		RoleCodes: []string{"viewer"}, ActorName: "admin",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cookie, _ := login(t, h, db, "viewer1", testPassword)
+	rec := request(h, http.MethodGet, "/audit", nil, cookie, "", false)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer accessing audit = %d", rec.Code)
+	}
+}
+
+func TestHTMXFormErrorAndPaginationPreserved(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := login(t, h, db, "admin", testPassword)
+
+	bad := url.Values{"username": {"baduser"}, "display_name": {"Bad"}, "password": {"short"}}
+	rec := request(h, http.MethodPost, "/users", strings.NewReader(bad.Encode()), cookie, csrf, true)
+	if rec.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(rec.Body.String(), "id=\"form-errors\"") {
+		t.Fatalf("htmx validation: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Create enough users for two pages, all matching one search keyword.
+	for i := 0; i < 12; i++ {
+		body := url.Values{
+			"username":     {"paged" + string(rune('a'+i))},
+			"display_name": {"Paged " + string(rune('A'+i))},
+			"password":     {testPassword},
+			"roles":        {"viewer"},
+		}
+		r := request(h, http.MethodPost, "/users", strings.NewReader(body.Encode()), cookie, csrf, false)
+		if r.Code != http.StatusSeeOther {
+			t.Fatalf("create paged user %d: %d %s", i, r.Code, r.Body.String())
+		}
+	}
+	list := request(h, http.MethodGet, "/users?q=paged&status=active&page=1", nil, cookie, "", false)
+	if list.Code != http.StatusOK {
+		t.Fatalf("list = %d", list.Code)
+	}
+	body := list.Body.String()
+	if !strings.Contains(body, "q=paged") || !strings.Contains(body, "status=active") {
+		t.Fatalf("pagination lost filters: %s", body)
+	}
+}
+
+func TestChangePasswordRotatesSession(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	oldCookie, csrf := login(t, h, db, "admin", testPassword)
+
+	const newPassword = "brand-new-strong-password-456"
+	body := url.Values{"current_password": {testPassword}, "new_password": {newPassword}}
+	rec := request(h, http.MethodPost, "/change-password", strings.NewReader(body.Encode()), oldCookie, csrf, false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("change password = %d %s", rec.Code, rec.Body.String())
+	}
+	var newCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if strings.Contains(c.Name, "session") && !strings.Contains(c.Name, "csrf") {
+			newCookie = c
+		}
+	}
+	if newCookie == nil || newCookie.Value == oldCookie.Value {
+		t.Fatal("no fresh session cookie was issued")
+	}
+	old := request(h, http.MethodGet, "/dashboard", nil, oldCookie, "", false)
+	if old.Code != http.StatusSeeOther || old.Header().Get("Location") != "/login" {
+		t.Fatalf("old session survived: %d %q", old.Code, old.Header().Get("Location"))
+	}
+	fresh := request(h, http.MethodGet, "/dashboard", nil, newCookie, "", false)
+	if fresh.Code != http.StatusOK {
+		t.Fatalf("new session rejected: %d", fresh.Code)
+	}
+	var hash string
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT password_hash FROM users WHERE username = 'admin'`).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if !security.VerifyPassword(hash, newPassword) {
+		t.Fatal("new password was not persisted")
+	}
+	login(t, h, db, "admin", newPassword)
+}
+
+func TestAdminResetPasswordKicksUserOffline(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	q := store.New(db)
+	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
+		Username: "kickme", DisplayName: "Kick Me", Password: testPassword,
+		RoleCodes: []string{"viewer"}, ActorName: "admin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	victimCookie, _ := login(t, h, db, "kickme", testPassword)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	adminCookie, adminCSRF := login(t, h, db, "admin", testPassword)
+
+	const resetPassword = "reset-strong-password-789"
+	form := url.Values{"password": {resetPassword}}
+	rec := request(h, http.MethodPost, userPathForTest(id, "reset-password"),
+		strings.NewReader(form.Encode()), adminCookie, adminCSRF, false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("reset password = %d %s", rec.Code, rec.Body.String())
+	}
+	dead := request(h, http.MethodGet, "/dashboard", nil, victimCookie, "", false)
+	if dead.Code != http.StatusSeeOther || dead.Header().Get("Location") != "/login" {
+		t.Fatalf("victim session survived reset: %d %q", dead.Code, dead.Header().Get("Location"))
+	}
+	newCookie, _ := login(t, h, db, "kickme", resetPassword)
+	forced := request(h, http.MethodGet, "/dashboard", nil, newCookie, "", false)
+	if forced.Code != http.StatusSeeOther || forced.Header().Get("Location") != "/change-password" {
+		t.Fatalf("reset did not force password change: %d %q", forced.Code, forced.Header().Get("Location"))
+	}
+}
+
+func TestRoleAssignmentAndRoleListing(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	q := store.New(db)
+	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
+		Username: "roleuser", DisplayName: "Role User", Password: testPassword,
+		RoleCodes: []string{"viewer"}, ActorName: "admin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := login(t, h, db, "admin", testPassword)
+
+	formPage := request(h, http.MethodGet, userPathForTest(id, "roles"), nil, cookie, "", false)
+	if formPage.Code != http.StatusOK || !strings.Contains(formPage.Body.String(), "viewer") {
+		t.Fatalf("role form = %d %s", formPage.Code, formPage.Body.String())
+	}
+	form := url.Values{"roles": {"admin", "viewer"}}
+	save := request(h, http.MethodPost, userPathForTest(id, "roles"),
+		strings.NewReader(form.Encode()), cookie, csrf, false)
+	if save.Code != http.StatusSeeOther {
+		t.Fatalf("save roles = %d %s", save.Code, save.Body.String())
+	}
+	assigned, err := q.ListRoleCodesForUser(ctx, id)
+	if err != nil || len(assigned) != 2 {
+		t.Fatalf("assigned roles = %v %v", assigned, err)
+	}
+	roles := request(h, http.MethodGet, "/roles", nil, cookie, "", false)
+	if roles.Code != http.StatusOK || !strings.Contains(roles.Body.String(), "users:write") {
+		t.Fatalf("role listing = %d %s", roles.Code, roles.Body.String())
+	}
+}
+
+func userPathForTest(id int64, action string) string {
+	return "/users/" + strconv.FormatInt(id, 10) + "/" + action
+}

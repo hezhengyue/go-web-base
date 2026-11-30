@@ -1,0 +1,167 @@
+// Package database opens the SQLite database, runs embedded migrations and
+// performs idempotent seed initialisation.
+package database
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/pressly/goose/v3"
+	"modernc.org/sqlite"
+
+	dbfiles "goweb/db"
+	"goweb/internal/config"
+	"goweb/internal/platform/audit"
+	"goweb/internal/platform/security"
+	"goweb/internal/store"
+)
+
+var strictOnce sync.Once
+
+// Open creates the data directory (0700), tightens the database file to 0600,
+// enables StrictPragmas and returns a connection pool sized for a single
+// local SQLite writer. A single connection reduces write lock contention; WAL
+// is only safe on a local filesystem and must never be shared over NFS/SMB.
+func Open(cfg config.Config) (*sql.DB, error) {
+	dir := filepath.Dir(cfg.DBPath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	f, err := os.OpenFile(cfg.DBPath, os.O_RDWR|os.O_CREATE, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("create database file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return nil, fmt.Errorf("close database file: %w", err)
+	}
+	if err := os.Chmod(cfg.DBPath, 0600); err != nil {
+		return nil, fmt.Errorf("chmod database file: %w", err)
+	}
+	strictOnce.Do(func() { sqlite.StrictPragmas(true) })
+
+	db, err := sql.Open("sqlite", cfg.DBDSN)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.ConnTimeout)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("ping sqlite: %w", err)
+	}
+	return db, nil
+}
+
+// Migrate applies all embedded Goose migrations.
+func Migrate(db *sql.DB) error {
+	goose.SetBaseFS(dbfiles.FS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		return fmt.Errorf("goose dialect: %w", err)
+	}
+	if err := goose.Up(db, "migrations"); err != nil {
+		return fmt.Errorf("goose up: %w", err)
+	}
+	return nil
+}
+
+// Seed inserts the built-in roles/permissions and, only when the users table
+// is empty, bootstraps the first administrator. It is safe to call repeatedly.
+func Seed(ctx context.Context, db *sql.DB, adminPassword string, log *slog.Logger) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("seed begin: %w", err)
+	}
+	defer tx.Rollback()
+	qt := store.New(tx)
+
+	roles := []struct {
+		code, name, desc string
+		perms            []string
+	}{
+		{"admin", "管理员", "Full access", []string{
+			"dashboard:read", "users:read", "users:write", "roles:read", "audit:read",
+		}},
+		{"viewer", "只读用户", "Read-only access", []string{
+			"dashboard:read", "users:read", "roles:read",
+		}},
+	}
+	for _, role := range roles {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO roles (code, name, description) VALUES (?, ?, ?)
+			 ON CONFLICT(code) DO UPDATE SET name=excluded.name, description=excluded.description`,
+			role.code, role.name, role.desc); err != nil {
+			return fmt.Errorf("seed role %s: %w", role.code, err)
+		}
+		r, err := qt.GetRoleByCode(ctx, role.code)
+		if err != nil {
+			return fmt.Errorf("seed role lookup %s: %w", role.code, err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM role_permissions WHERE role_id = ?`, r.ID); err != nil {
+			return fmt.Errorf("seed role permissions %s: %w", role.code, err)
+		}
+		for _, p := range role.perms {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO role_permissions (role_id, permission) VALUES (?, ?)
+				 ON CONFLICT DO NOTHING`, r.ID, p); err != nil {
+				return fmt.Errorf("seed permission %s: %w", p, err)
+			}
+		}
+	}
+
+	count, err := qt.CountUsers(ctx)
+	if err != nil {
+		return fmt.Errorf("seed count users: %w", err)
+	}
+	if count == 0 {
+		if err := security.ValidatePasswordStrength(adminPassword); err != nil {
+			return fmt.Errorf("bootstrap admin password: %w", err)
+		}
+		hash, err := security.HashPassword(adminPassword)
+		if err != nil {
+			return err
+		}
+		now := time.Now().Unix()
+		user, err := qt.CreateUser(ctx, store.CreateUserParams{
+			Username:           "admin",
+			DisplayName:        "Administrator",
+			PasswordHash:       hash,
+			Status:             "active",
+			MustChangePassword: 1,
+			CreatedAt:          now,
+			UpdatedAt:          now,
+		})
+		if err != nil {
+			return fmt.Errorf("bootstrap admin: %w", err)
+		}
+		adminRole, err := qt.GetRoleByCode(ctx, "admin")
+		if err != nil {
+			return fmt.Errorf("bootstrap admin role: %w", err)
+		}
+		if err := qt.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: user.ID, RoleID: adminRole.ID}); err != nil {
+			return fmt.Errorf("bootstrap admin role assignment: %w", err)
+		}
+		if err := audit.New(qt, log).Record(ctx, audit.Event{
+			EventType: "system", Module: "auth", Action: "create", Outcome: "success",
+			ActorID: user.ID, ActorName: user.Username, TargetType: "user",
+			TargetID: fmt.Sprint(user.ID), Detail: map[string]any{"username": user.Username},
+		}); err != nil {
+			return fmt.Errorf("bootstrap audit: %w", err)
+		}
+		if log != nil {
+			log.Info("bootstrap administrator created; password change required")
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("seed commit: %w", err)
+	}
+	return nil
+}
