@@ -72,7 +72,7 @@ APP_ENV=dev DB_PATH=./data/goweb.db ADMIN_INIT_PASSWORD='a-strong-password-12+' 
 - **审计**：detail 字段有白名单 + 敏感键脱敏 + 长度上限，绝不记录密码 / Session token / CSRF token。列表排序 `created_at DESC, id DESC` 并有匹配复合索引。
 - **限流**：全局与登录防爆破均使用有界 LRU + 空闲淘汰的令牌桶，防止随机源 IP 耗尽内存。登录限流键为 `ClientIP|username`。`/healthz`、`/readyz`、`/static/` 独立挂载，不进入业务限流。
 - **渲染**：`httpx.Render` 先渲染到 `bytes.Buffer`，成功后才写 Content-Type、状态码和字节流。`statusRecorder` 实现 `Unwrap`，`Recover` 仅在响应未提交时写 500。
-- **SQLite 适用边界**：SQLite 仅适用于**单机单实例、本地磁盘**。严禁在 NFS / SMB 等网络文件系统上共享数据库或 WAL 文件。连接池限制为单连接以降低写锁竞争；`StrictPragmas(true)` 已启用，数据目录 0700、数据库文件 0600。
+- **SQLite 适用边界**：SQLite 仅适用于**单机单实例、本地磁盘**。严禁在 NFS / SMB 等网络文件系统上共享数据库或 WAL 文件，也严禁多实例共享同一库。连接池限制为单连接以降低写锁竞争；`StrictPragmas(true)` 已启用，DSN 显式设置 `journal_mode=WAL` + `busy_timeout=5000` + `foreign_keys=1`。数据目录与数据库文件在启动时被收紧为 0700 / 0600（对已存在的目录同样生效）。
 
 ## 验收命令
 

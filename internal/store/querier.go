@@ -10,6 +10,9 @@ import (
 
 type Querier interface {
 	AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error
+	// Counts active users holding the admin role. Used inside transactions to
+	// protect the last remaining administrator from being disabled or demoted.
+	CountActiveAdmins(ctx context.Context) (int64, error)
 	CountAuditLogsFiltered(ctx context.Context, arg CountAuditLogsFilteredParams) (int64, error)
 	CountUsers(ctx context.Context) (int64, error)
 	CountUsersFiltered(ctx context.Context, arg CountUsersFilteredParams) (int64, error)

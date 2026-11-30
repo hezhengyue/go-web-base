@@ -101,7 +101,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := ctxutil.Session(r.Context())
-	id, err := CreateUserTx(r.Context(), h.db, h.q, h.log, CreateUserInput{
+	_, err := CreateUserTx(r.Context(), h.db, h.q, h.log, CreateUserInput{
 		Username: r.PostFormValue("username"), DisplayName: r.PostFormValue("display_name"),
 		Password: r.PostFormValue("password"), RoleCodes: r.PostForm["roles"],
 		ActorID: s.UserID, ActorName: s.Username, IP: ctxutil.ClientIP(r.Context()),
@@ -111,10 +111,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	_ = h.rec.Record(r.Context(), audit.Event{
-		EventType: "data_change", Module: "users", Action: "create", Outcome: "success",
-		ActorID: s.UserID, ActorName: s.Username, TargetType: "user", TargetID: strconv.FormatInt(id, 10),
-	})
+	// The create audit row is written inside CreateUserTx so it commits or
+	// rolls back atomically with the user and role assignments. Do not record
+	// it again here — that would produce a duplicate event.
 	http.Redirect(w, r, "/users", http.StatusSeeOther)
 }
 
@@ -289,7 +288,7 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		message = err.Error()
 	case errors.Is(err, ErrInvalidPassword):
 		message = "current password is incorrect"
-	case errors.Is(err, ErrInvalidInput):
+	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrLastAdmin):
 		message = err.Error()
 	case errors.Is(err, ErrUserNotFound), dberr.IsNotFound(err):
 		http.NotFound(w, r)

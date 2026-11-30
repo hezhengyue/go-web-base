@@ -94,7 +94,11 @@ func LoadFrom(get func(string) string) (Config, error) {
 			slash = "/" + slash
 		}
 		u := &url.URL{Scheme: "file", Path: slash}
-		c.DBDSN = u.String() + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+		// journal_mode=WAL is set explicitly so runtime behaviour matches the
+		// documentation. WAL is only safe on single-node local storage; never
+		// place this database on NFS/SMB or share it between instances.
+		c.DBDSN = u.String() +
+			"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
 	}
 
 	c.CookieSecure, err = parseBool(get("COOKIE_SECURE"), false)

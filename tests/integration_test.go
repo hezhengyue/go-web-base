@@ -112,6 +112,14 @@ func TestStatusChangeRevokesSessionsInSameTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The last-active-admin guard requires a second admin before disabling
+	// this one.
+	if _, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
+		Username: "admin-two", DisplayName: "Admin Two", Password: testPassword,
+		RoleCodes: []string{"admin"}, ActorName: "admin",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	token, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "agent")
 	if err != nil {
 		t.Fatal(err)

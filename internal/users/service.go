@@ -22,7 +22,40 @@ var (
 	ErrInvalidPassword   = errors.New("invalid current password")
 	ErrInvalidInput      = errors.New("invalid input")
 	ErrUserNotFound      = errors.New("user not found")
+	// ErrLastAdmin protects the system from losing all active administrators.
+	ErrLastAdmin = errors.New("cannot disable or demote the last active administrator")
 )
+
+// guardLastAdmin refuses to disable or demote the final active admin. It runs
+// inside the caller's transaction (via qt) so concurrent operators cannot both
+// slip past the check. codesBefore is the user's current role set and
+// codesAfter the set they will hold afterwards; demotion is only relevant when
+// admin is dropped from an active admin.
+func guardLastAdmin(ctx context.Context, qt *store.Queries, user store.User, codesBefore, codesAfter []string) error {
+	if user.Status != "active" || !containsCode(codesBefore, "admin") {
+		return nil
+	}
+	if containsCode(codesAfter, "admin") {
+		return nil
+	}
+	count, err := qt.CountActiveAdmins(ctx)
+	if err != nil {
+		return fmt.Errorf("count active admins: %w", err)
+	}
+	if count <= 1 {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
+func containsCode(codes []string, want string) bool {
+	for _, c := range codes {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
 
 // CreateUserInput carries the data needed by the atomic create-user operation.
 type CreateUserInput struct {
@@ -43,6 +76,14 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if err := security.ValidatePasswordStrength(in.Password); err != nil {
 		return 0, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
+	if err := security.ValidateUsername(in.Username); err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	if err := security.ValidateDisplayName(in.DisplayName); err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	in.Username = security.NormaliseUsername(in.Username)
+	in.RoleCodes = security.NormaliseRoleCodes(in.RoleCodes)
 	if _, err := q.GetUserByUsername(ctx, in.Username); err == nil {
 		return 0, ErrDuplicateUsername
 	} else if !dberr.IsNotFound(err) {
@@ -117,6 +158,15 @@ func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Lo
 	}
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
+	if status == "disabled" {
+		before, err := qt.ListRoleCodesForUser(ctx, userID)
+		if err != nil {
+			return fmt.Errorf("check roles before disable: %w", err)
+		}
+		if err := guardLastAdmin(ctx, qt, user, before, nil); err != nil {
+			return err
+		}
+	}
 	if err := qt.UpdateUserStatus(ctx, store.UpdateUserStatusParams{
 		Status: status, UpdatedAt: time.Now().Unix(), ID: userID,
 	}); err != nil {
@@ -194,6 +244,7 @@ func ResetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 // UpdateRolesTx replaces a user's role assignments atomically with an audit row.
 func UpdateRolesTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 	userID int64, codes []string, actorID int64, actorName, ip, ua, requestID string) error {
+	codes = security.NormaliseRoleCodes(codes)
 	user, err := q.GetUserByID(ctx, userID)
 	if err != nil {
 		if dberr.IsNotFound(err) {
@@ -218,6 +269,13 @@ func UpdateRolesTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.
 	}
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
+	before, err := qt.ListRoleCodesForUser(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("check roles before update: %w", err)
+	}
+	if err := guardLastAdmin(ctx, qt, user, before, codes); err != nil {
+		return err
+	}
 	if err := qt.DeleteUserRoles(ctx, userID); err != nil {
 		return fmt.Errorf("clear roles: %w", err)
 	}

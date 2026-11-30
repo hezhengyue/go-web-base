@@ -130,11 +130,15 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /audit", need("audit:read", auditH.Routes()))
 
 	isTrusted := cfg.IsTrustedProxy
+	// Order matters: resolve the client IP, then derive/validate the request
+	// ID, and only THEN install the access logger so it can read both values
+	// from the context. RequestLogger stays outside Recover so the recovery
+	// middleware still sees the shared statusRecorder.
 	chain := middleware.Chain(business,
-		middleware.RequestLogger(log),
-		middleware.Recover(log),
 		middleware.ClientIP(isTrusted),
 		middleware.RequestID(log, isTrusted),
+		middleware.RequestLogger(log),
+		middleware.Recover(log),
 		middleware.SecurityHeaders(),
 		middleware.MaxBody(cfg.MaxBodyBytes),
 		middleware.RequestTimeout(cfg.RequestTimeout),

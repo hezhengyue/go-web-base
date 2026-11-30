@@ -33,6 +33,15 @@ func Open(cfg config.Config) (*sql.DB, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
+	// MkdirAll leaves an already-existing directory unchanged; tighten it
+	// explicitly so an old 0755 data directory cannot keep leaking metadata.
+	// Only do this for the dedicated data directory, never for "." or a
+	// parent such as "/", whose permissions we must not alter.
+	if dir != "." && dir != string(filepath.Separator) {
+		if err := os.Chmod(dir, 0700); err != nil {
+			return nil, fmt.Errorf("chmod data directory: %w", err)
+		}
+	}
 	f, err := os.OpenFile(cfg.DBPath, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("create database file: %w", err)
@@ -95,18 +104,26 @@ func Seed(ctx context.Context, db *sql.DB, adminPassword string, log *slog.Logge
 		}},
 	}
 	for _, role := range roles {
-		if _, err := tx.ExecContext(ctx,
+		// Only seed default permissions when the built-in role is first
+		// created. On later boots neither the role's name/description nor its
+		// permission set is touched, so administrator edits survive restarts.
+		res, err := tx.ExecContext(ctx,
 			`INSERT INTO roles (code, name, description) VALUES (?, ?, ?)
-			 ON CONFLICT(code) DO UPDATE SET name=excluded.name, description=excluded.description`,
-			role.code, role.name, role.desc); err != nil {
+			 ON CONFLICT(code) DO NOTHING`,
+			role.code, role.name, role.desc)
+		if err != nil {
 			return fmt.Errorf("seed role %s: %w", role.code, err)
+		}
+		created, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("seed role %s rows: %w", role.code, err)
+		}
+		if created == 0 {
+			continue
 		}
 		r, err := qt.GetRoleByCode(ctx, role.code)
 		if err != nil {
 			return fmt.Errorf("seed role lookup %s: %w", role.code, err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM role_permissions WHERE role_id = ?`, r.ID); err != nil {
-			return fmt.Errorf("seed role permissions %s: %w", role.code, err)
 		}
 		for _, p := range role.perms {
 			if _, err := tx.ExecContext(ctx,

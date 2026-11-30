@@ -57,6 +57,17 @@ func ResolveClientIP(remoteAddr, xff, xRealIP string, isTrusted func(net.IP) boo
 	return direct
 }
 
+// directPeerIP returns the IP of the socket peer, ignoring all forwarding
+// headers. Trust decisions about proxies must be based on this value, never
+// on a header-derived client IP.
+func directPeerIP(remoteAddr string) net.IP {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = strings.TrimSpace(remoteAddr)
+	}
+	return net.ParseIP(host)
+}
+
 // ClientIP installs the resolved peer address in the request context.
 func ClientIP(isTrusted func(net.IP) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -82,7 +93,10 @@ func RequestID(log *slog.Logger, isTrusted func(net.IP) bool) func(http.Handler)
 				log.Error("request id randomness failed", "error", err)
 				id = "fallback-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 			}
-			peer := net.ParseIP(ctxutil.ClientIP(r.Context()))
+			// Trust must be decided on the DIRECT socket peer, not on the
+			// header-derived client IP: a spoofed X-Forwarded-For could
+			// otherwise make an untrusted caller look like a trusted proxy.
+			peer := directPeerIP(r.RemoteAddr)
 			external := strings.TrimSpace(r.Header.Get("X-Request-ID"))
 			if peer != nil && isTrusted(peer) && requestIDPattern.MatchString(external) {
 				id = external
@@ -94,30 +108,44 @@ func RequestID(log *slog.Logger, isTrusted func(net.IP) bool) func(http.Handler)
 }
 
 type limiterEntry struct {
-	key  string
-	seen time.Time
-	elem *list.Element
+	key    string
+	seen   time.Time
+	elem   *list.Element
+	bucket *rate.Limiter // per-key token bucket
 }
 
 // BoundedLimiter is a token-bucket limiter with a hard cap on tracked keys.
+// Every key (client IP, or IP+username for login) owns its OWN token bucket,
+// so one noisy source cannot consume another source's allowance. A separate
+// global bucket provides an aggregate ceiling as a backstop.
+//
 // Stale keys are purged and the least-recently-used key is evicted when the
 // cap is reached, so random source IPs cannot exhaust memory.
 type BoundedLimiter struct {
 	mu      sync.Mutex
-	bucket  *rate.Limiter
+	global  *rate.Limiter
+	rps     float64
+	burst   int
 	maxKeys int
 	idleFor time.Duration
 	entries map[string]*limiterEntry
 	order   *list.List
 }
 
-// NewBoundedLimiter creates a limiter with bounded key storage.
+// globalFactor keeps the aggregate ceiling well above normal per-key traffic
+// so a handful of busy clients cannot exhaust the shared bucket and starve
+// others. It only trips under a broad flood of many distinct keys.
+const globalFactor = 64
+
+// NewBoundedLimiter creates a limiter with bounded per-key storage.
 func NewBoundedLimiter(rps float64, burst, maxKeys int) *BoundedLimiter {
 	if maxKeys <= 0 {
 		maxKeys = 4096
 	}
 	return &BoundedLimiter{
-		bucket:  rate.NewLimiter(rate.Limit(rps), burst),
+		global:  rate.NewLimiter(rate.Limit(rps*globalFactor), burst*globalFactor),
+		rps:     rps,
+		burst:   burst,
 		maxKeys: maxKeys,
 		idleFor: 10 * time.Minute,
 		entries: make(map[string]*limiterEntry, maxKeys),
@@ -125,30 +153,38 @@ func NewBoundedLimiter(rps float64, burst, maxKeys int) *BoundedLimiter {
 	}
 }
 
-// Allow reports whether one event for key is permitted.
+// Allow reports whether one event for key is permitted. It first consumes a
+// token from the global backstop, then from the key's own bucket.
 func (l *BoundedLimiter) Allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
 
-	if e, ok := l.entries[key]; ok {
-		e.seen = now
-		l.order.MoveToFront(e.elem)
-		return l.bucket.Allow()
-	}
-
-	l.purgeStale(now)
-	for len(l.entries) >= l.maxKeys {
-		back := l.order.Back()
-		if back == nil {
-			break
+	e, ok := l.entries[key]
+	if !ok {
+		l.purgeStale(now)
+		for len(l.entries) >= l.maxKeys {
+			back := l.order.Back()
+			if back == nil {
+				break
+			}
+			delete(l.entries, back.Value.(string))
+			l.order.Remove(back)
 		}
-		delete(l.entries, back.Value.(string))
-		l.order.Remove(back)
+		e = &limiterEntry{
+			key:    key,
+			elem:   l.order.PushFront(key),
+			bucket: rate.NewLimiter(rate.Limit(l.rps), l.burst),
+		}
+		l.entries[key] = e
 	}
-	e := &limiterEntry{key: key, seen: now, elem: l.order.PushFront(key)}
-	l.entries[key] = e
-	return l.bucket.Allow()
+	e.seen = now
+	l.order.MoveToFront(e.elem)
+
+	if !l.global.Allow() {
+		return false
+	}
+	return e.bucket.Allow()
 }
 
 // Len reports the current number of tracked keys (used by tests).

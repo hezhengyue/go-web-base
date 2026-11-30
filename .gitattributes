@@ -1,0 +1,10 @@
+# Source archives must never include runtime state: databases, sessions,
+# local config or build output. These paths are also gitignored; export-ignore
+# additionally covers `git archive` / release tarballs.
+/data/            export-ignore
+*.db              export-ignore
+*.db-shm          export-ignore
+*.db-wal          export-ignore
+/bin/             export-ignore
+/.env             export-ignore
+/.workbuddy/      export-ignore

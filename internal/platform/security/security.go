@@ -40,6 +40,66 @@ func ValidatePasswordStrength(password string) error {
 	return nil
 }
 
+// Username and display-name rules are centralised here so Service validation
+// cannot drift from what the UI documents. Usernames are case-sensitive and
+// restricted to a conservative ASCII set to avoid homoglyph/normalisation
+// surprises; spaces are not allowed.
+var (
+	errUsernameEmpty = errors.New("username is required")
+	errUsernameChars = errors.New("username may only contain letters, digits, '.', '_' and '-'")
+	errUsernameLen   = errors.New("username must be 3-64 characters")
+	errDisplayName   = errors.New("display name must be 1-128 characters")
+)
+
+// NormaliseUsername returns the canonical form used for storage and lookup.
+// It does NOT change case: usernames are case-sensitive by design.
+func NormaliseUsername(s string) string { return strings.TrimSpace(s) }
+
+// ValidateUsername enforces the shared username rule.
+func ValidateUsername(username string) error {
+	u := NormaliseUsername(username)
+	if u == "" {
+		return errUsernameEmpty
+	}
+	if n := utf8.RuneCountInString(u); n < 3 || n > 64 {
+		return errUsernameLen
+	}
+	for _, r := range u {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '_', r == '-':
+		default:
+			return errUsernameChars
+		}
+	}
+	return nil
+}
+
+// ValidateDisplayName enforces the shared display-name rule.
+func ValidateDisplayName(name string) error {
+	n := utf8.RuneCountInString(strings.TrimSpace(name))
+	if n < 1 || n > 128 {
+		return errDisplayName
+	}
+	return nil
+}
+
+// NormaliseRoleCodes trims and de-duplicates role codes, preserving order.
+// An empty list is allowed (a user may legitimately have no roles).
+func NormaliseRoleCodes(codes []string) []string {
+	out := make([]string, 0, len(codes))
+	seen := make(map[string]bool, len(codes))
+	for _, c := range codes {
+		c = strings.TrimSpace(c)
+		if c == "" || seen[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	return out
+}
+
 // HashPassword produces a bcrypt hash with the default cost.
 func HashPassword(password string) (string, error) {
 	if err := ValidatePasswordStrength(password); err != nil {

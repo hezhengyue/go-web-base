@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"goweb/internal/platform/ctxutil"
 )
 
 // New builds the process logger.
@@ -35,8 +37,15 @@ func Request(log *slog.Logger, r *http.Request, status, written int, dur time.Du
 		"bytes", written,
 		"duration_ms", dur.Milliseconds(),
 	}
-	if id := r.Header.Get("X-Request-ID"); id != "" {
+	// Read the ID from the request context, not the raw header: the
+	// middleware may have generated it server-side or rejected a spoofed one.
+	// Logging the raw header would correlate unrelated requests and could
+	// inject attacker-controlled content into structured logs.
+	if id := ctxutil.RequestID(r.Context()); id != "" {
 		attrs = append(attrs, "request_id", id)
+	}
+	if ip := ctxutil.ClientIP(r.Context()); ip != "" {
+		attrs = append(attrs, "client_ip", ip)
 	}
 	log.Info("http request", attrs...)
 }

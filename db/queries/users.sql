@@ -9,6 +9,15 @@ FROM users WHERE id = ?;
 SELECT id, username, display_name, password_hash, status, must_change_password, created_at, updated_at
 FROM users WHERE username = ?;
 
+-- Counts active users holding the admin role. Used inside transactions to
+-- protect the last remaining administrator from being disabled or demoted.
+-- name: CountActiveAdmins :one
+SELECT COUNT(DISTINCT u.id)
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN roles r ON r.id = ur.role_id
+WHERE u.status = 'active' AND r.code = 'admin';
+
 -- A user may hold multiple roles; aggregate them so each user yields exactly one row.
 -- name: ListUsersFiltered :many
 SELECT u.id, u.username, u.display_name, u.status, u.must_change_password, u.created_at, u.updated_at,
