@@ -35,10 +35,20 @@ func Open(cfg config.Config) (*sql.DB, error) {
 	}
 	// MkdirAll leaves an already-existing directory unchanged; tighten it
 	// explicitly so an old 0755 data directory cannot keep leaking metadata.
-	// Only do this for the dedicated data directory, never for "." or a
-	// parent such as "/", whose permissions we must not alter.
-	if dir != "." && dir != string(filepath.Separator) {
-		if err := os.Chmod(dir, 0700); err != nil {
+	// Only a dedicated data directory is ours to chmod: "." and filesystem
+	// roots are shared, and so is os.TempDir() (e.g. DB_PATH=/tmp/foo.db).
+	// A non-root process gets EPERM there; root would break /tmp's 1777 mode.
+	// On macOS os.TempDir() lives under /var/folders/... while /tmp is a
+	// symlink to /private/tmp, so the conventional /tmp needs its own check.
+	cleanDir := filepath.Clean(dir)
+	vol := filepath.VolumeName(cleanDir)
+	isRoot := cleanDir == string(filepath.Separator) ||
+		(vol != "" && cleanDir == vol+string(filepath.Separator))
+	isShared := cleanDir == "." || isRoot ||
+		cleanDir == filepath.Clean(os.TempDir()) ||
+		cleanDir == filepath.Join(string(filepath.Separator), "tmp")
+	if !isShared {
+		if err := os.Chmod(cleanDir, 0700); err != nil {
 			return nil, fmt.Errorf("chmod data directory: %w", err)
 		}
 	}

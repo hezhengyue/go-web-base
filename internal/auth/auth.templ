@@ -6,7 +6,7 @@ templ Login(csrf string, message string) {
 	<div class="card">
 		<h1>Sign in</h1>
 		@components.Errors(message)
-		<form method="post" action="/login" hx-post="/login" hx-target="#form-errors" hx-swap="innerHTML">
+		<form method="post" action="/login" hx-post="/login" hx-target="#form-errors" hx-swap="outerHTML">
 			<input type="hidden" name="_csrf" value={ csrf }/>
 			<label for="username">Username</label>
 			<input id="username" name="username" type="text" autocomplete="username" required/>

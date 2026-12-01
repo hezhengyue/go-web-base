@@ -60,6 +60,9 @@ func (r *Recorder) Record(ctx context.Context, ev Event) error {
 	if ev.RequestID == "" {
 		ev.RequestID = ctxutil.RequestID(ctx)
 	}
+	if ev.IP == "" {
+		ev.IP = ctxutil.ClientIP(ctx)
+	}
 	params := store.CreateAuditLogParams{
 		EventType:  ev.EventType,
 		Module:     ev.Module,

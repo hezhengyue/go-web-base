@@ -3,6 +3,7 @@ package auditview
 import (
 	"net/url"
 	"strconv"
+	"time"
 
 	"goweb/internal/store"
 	"goweb/internal/web/components"
@@ -40,7 +41,7 @@ templ List(rows []store.AuditLog, q string, eventType string, outcome string, pa
 			<tbody>
 				for _, row := range rows {
 					<tr>
-						<td>{ strconv.FormatInt(row.CreatedAt, 10) }</td>
+						<td>{ time.Unix(row.CreatedAt, 0).UTC().Format("2006-01-02 15:04:05 UTC") }</td>
 						<td><code>{ row.EventType }</code>/{ row.Module }</td>
 						<td>{ row.Action }</td>
 						<td><span class={ "pill " + row.Outcome }>{ row.Outcome }</span></td>

@@ -1,0 +1,265 @@
+package tests
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"goweb/internal/store"
+	"goweb/internal/web/components"
+	"goweb/internal/web/httpx"
+)
+
+type p1Writer struct {
+	header    http.Header
+	codes     []int
+	failWrite bool
+}
+
+func (w *p1Writer) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+func (w *p1Writer) WriteHeader(code int) { w.codes = append(w.codes, code) }
+func (w *p1Writer) Write(p []byte) (int, error) {
+	if len(w.codes) == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.failWrite {
+		return 0, errors.New("client disconnected")
+	}
+	return len(p), nil
+}
+
+func TestP1RenderOr500OnlyOnRenderFailure(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+
+	w := &p1Writer{}
+	if err := httpx.RenderOr500(w, req, http.StatusOK, failingComponent{}); err == nil {
+		t.Fatal("template error was swallowed")
+	}
+	if len(w.codes) != 1 || w.codes[0] != http.StatusInternalServerError {
+		t.Fatalf("render failure statuses = %v, want [500]", w.codes)
+	}
+
+	committed := &p1Writer{failWrite: true}
+	if err := httpx.RenderOr500(committed, req, http.StatusOK, okComponent("ok")); err == nil {
+		t.Fatal("write error was swallowed")
+	}
+	if len(committed.codes) != 1 || committed.codes[0] != http.StatusOK {
+		t.Fatalf("write failure appended a second response: %v", committed.codes)
+	}
+}
+
+func TestP1LargeBodyIs413OnLoginAndHTMX(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cfg.MaxBodyBytes = 16
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tooBig := strings.Repeat("x", 64)
+
+	// POST /login bypasses the CSRF middleware entirely.
+	loginRec := request(h, http.MethodPost, "/login", strings.NewReader(tooBig), nil, "", false)
+	if loginRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("login large body = %d, want 413", loginRec.Code)
+	}
+
+	// An htmx POST carries X-CSRF-Token, so the middleware skips ParseForm;
+	// the handler must still surface the MaxBytesError as 413.
+	req := httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(tooBig))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("HX-Request", "true")
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("htmx large body = %d, want 413", rec.Code)
+	}
+}
+
+func TestP1UnlistedUsersRouteIs404(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, _ := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := request(h, http.MethodGet, "/users/1/edit", nil, cookie, "", false)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unlisted GET /users/1/edit = %d, want 404", rec.Code)
+	}
+}
+
+func TestP1SamePasswordRejected(t *testing.T) {
+	db, cfg := newDB(t)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"current_password": {testPassword}, "new_password": {testPassword}}
+	rec := request(h, http.MethodPost, "/change-password", strings.NewReader(form.Encode()), cookie, csrf, false)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("same password = %d, want 400", rec.Code)
+	}
+}
+
+func TestP1LoginNormalisesUsernameAndClearsLoginCookie(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/login", nil))
+	match := csrfField.FindSubmatch(getRec.Body.Bytes())
+	if len(match) != 2 {
+		t.Fatal("login form has no csrf field")
+	}
+	var loginCookie *http.Cookie
+	for _, c := range getRec.Result().Cookies() {
+		if strings.Contains(c.Name, "login_csrf") {
+			loginCookie = c
+		}
+	}
+	form := url.Values{
+		"username": {"  admin  "}, "password": {testPassword}, "_csrf": {string(match[1])},
+	}
+	post := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	post.AddCookie(loginCookie)
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, post)
+	if postRec.Code != http.StatusSeeOther {
+		t.Fatalf("login with padded username = %d: %s", postRec.Code, postRec.Body.String())
+	}
+	var cleared *http.Cookie
+	for _, c := range postRec.Result().Cookies() {
+		if strings.Contains(c.Name, "login_csrf") {
+			cleared = c
+		}
+	}
+	if cleared == nil || cleared.MaxAge >= 0 {
+		t.Fatal("one-time login csrf cookie was not expired")
+	}
+}
+
+func TestP1EditFormsUseHTMXEndToEnd(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rolesPage := request(h, http.MethodGet, "/users/1/roles", nil, cookie, "", false)
+	if rolesPage.Code != http.StatusOK || !strings.Contains(rolesPage.Body.String(), `hx-post="/users/1/roles"`) {
+		t.Fatalf("roles form is not htmx-enabled: %d", rolesPage.Code)
+	}
+	resetPage := request(h, http.MethodGet, "/users/1/reset-password", nil, cookie, "", false)
+	if resetPage.Code != http.StatusOK || !strings.Contains(resetPage.Body.String(), `hx-post="/users/1/reset-password"`) {
+		t.Fatalf("reset form is not htmx-enabled: %d", resetPage.Code)
+	}
+
+	ok := request(h, http.MethodPost, "/users/1/roles",
+		strings.NewReader(url.Values{"roles": {"admin"}}.Encode()), cookie, csrf, true)
+	if ok.Code != http.StatusNoContent || ok.Header().Get("HX-Redirect") != "/users" {
+		t.Fatalf("htmx roles success = %d, HX-Redirect=%q", ok.Code, ok.Header().Get("HX-Redirect"))
+	}
+
+	bad := request(h, http.MethodPost, "/users/1/reset-password",
+		strings.NewReader(url.Values{"password": {"weak"}}.Encode()), cookie, csrf, true)
+	if bad.Code != http.StatusUnprocessableEntity ||
+		strings.Contains(bad.Body.String(), "<!doctype") ||
+		!strings.Contains(bad.Body.String(), `id="form-errors"`) {
+		t.Fatalf("htmx validation error = %d, body=%s", bad.Code, bad.Body.String())
+	}
+}
+
+func TestP1AuditReadableCompactAndComplete(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, _ := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := request(h, http.MethodGet, "/audit", nil, cookie, "", false)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), " UTC") {
+		t.Fatalf("audit timestamps are not formatted: %d", page.Code)
+	}
+	if links := components.PaginationWindow(500, 10000); len(links) > 12 {
+		t.Fatalf("pagination window rendered %d links", len(links))
+	}
+
+	// A denied viewer produces an authorization audit row; IP and UA must be
+	// filled in even though middleware.Require supplies neither explicitly.
+	ctx := context.Background()
+	q := store.New(db)
+	now := time.Now().Unix()
+	viewer, err := q.CreateUser(ctx, store.CreateUserParams{
+		Username: "viewer2", DisplayName: "Viewer", PasswordHash: "unused",
+		Status: "active", MustChangePassword: 0, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, err := q.GetRoleByCode(ctx, "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: viewer.ID, RoleID: role.ID}); err != nil {
+		t.Fatal(err)
+	}
+	viewerCookie, _ := makeSession(t, db, cfg, "viewer2")
+	req := httptest.NewRequest(http.MethodGet, "/users/new", nil)
+	req.AddCookie(viewerCookie)
+	req.Header.Set("User-Agent", "p1-test-agent")
+	denied := httptest.NewRecorder()
+	h.ServeHTTP(denied, req)
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("viewer denied = %d", denied.Code)
+	}
+	var ip, ua string
+	if err := db.QueryRowContext(ctx,
+		`SELECT ip, user_agent FROM audit_logs WHERE action = 'access' AND outcome = 'failure' ORDER BY id DESC LIMIT 1`,
+	).Scan(&ip, &ua); err != nil {
+		t.Fatal(err)
+	}
+	if ip == "" || ua != "p1-test-agent" {
+		t.Fatalf("denial audit incomplete: ip=%q ua=%q", ip, ua)
+	}
+}
+
+func TestP1HSTSOnlyWithSecureCookies(t *testing.T) {
+	db, cfg := newDB(t)
+	plain, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := request(plain, http.MethodGet, "/login", nil, nil, "", false).Header().Get("Strict-Transport-Security"); got != "" {
+		t.Fatalf("HSTS emitted in dev: %q", got)
+	}
+	cfg.CookieSecure = true
+	secure, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := request(secure, http.MethodGet, "/login", nil, nil, "", false).Header().Get("Strict-Transport-Security")
+	if got != "max-age=31536000; includeSubDomains" {
+		t.Fatalf("HSTS = %q", got)
+	}
+}

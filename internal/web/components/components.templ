@@ -17,11 +17,13 @@ templ Errors(message string) {
 templ Pagination(action string, values url.Values, page int, totalPages int) {
 	if totalPages > 1 {
 		<nav class="pagination" aria-label="pagination">
-			for p := 1; p <= totalPages; p++ {
-				if p == page {
-					<strong>{ strconv.Itoa(p) }</strong>
+			for _, link := range PaginationWindow(page, totalPages) {
+				if link.Ellipsis {
+					<span>…</span>
+				} else if link.Current {
+					<strong>{ link.Label }</strong>
 				} else {
-					<a href={ templpkg.URL(PageURL(action, values, p)) }>{ strconv.Itoa(p) }</a>
+					<a href={ templpkg.URL(PageURL(action, values, link.Page)) }>{ link.Label }</a>
 				}
 			}
 			<span class="pill">page { strconv.Itoa(page) } / { strconv.Itoa(totalPages) }</span>

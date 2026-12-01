@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -163,9 +162,24 @@ var detailKeys = map[string]bool{
 // before the allow-list as a second line of defence.
 func sensitiveKey(k string) bool {
 	k = strings.ToLower(k)
+	// Explicitly allow-listed, non-secret flag: its name must not shadow the
+	// allow-list decision in BuildDetail.
+	if k == "must_change_password" {
+		return false
+	}
 	return strings.Contains(k, "password") || strings.Contains(k, "token") ||
 		strings.Contains(k, "secret") || strings.Contains(k, "csrf") ||
 		strings.Contains(k, "cookie") || strings.Contains(k, "authorization")
+}
+
+const detailMaxRunes = 200
+
+// firstRunes bounds a string by runes, never cutting through a UTF-8 sequence.
+func firstRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
 }
 
 // BuildDetail serialises an allow-listed, redacted, length-bounded detail map.
@@ -182,8 +196,8 @@ func BuildDetail(fields map[string]any) string {
 		}
 		switch x := v.(type) {
 		case string:
-			if len(x) > 200 {
-				x = x[:200] + "…"
+			if utf8.RuneCountInString(x) > detailMaxRunes {
+				x = firstRunes(x, detailMaxRunes) + "…"
 			}
 			out[k] = x
 		case nil:
@@ -196,25 +210,15 @@ func BuildDetail(fields map[string]any) string {
 				out[k] = "[UNSERIALIZABLE]"
 				continue
 			}
-			if len(b) > 200 {
-				b = b[:200]
-			}
-			out[k] = string(b)
+			// Truncating raw bytes could leave an invalid UTF-8 sequence.
+			out[k] = firstRunes(string(b), detailMaxRunes)
 		}
 	}
 	if len(out) == 0 {
 		return "{}"
 	}
-	keys := make([]string, 0, len(out))
-	for k := range out {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	ordered := make(map[string]any, len(keys))
-	for _, k := range keys {
-		ordered[k] = out[k]
-	}
-	b, err := json.Marshal(ordered)
+	// encoding/json sorts map keys; rebuilding an "ordered" map adds nothing.
+	b, err := json.Marshal(out)
 	if err != nil {
 		return "{}"
 	}

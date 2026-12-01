@@ -59,7 +59,9 @@ func CSRF(sm *session.Manager) func(http.Handler) http.Handler {
 			}
 			token := r.Header.Get("X-CSRF-Token")
 			if token == "" {
-				_ = r.ParseForm()
+				if !httpx.ParseForm(w, r) {
+					return
+				}
 				token = r.PostFormValue("_csrf")
 			}
 			if token == "" || !security.SecureEqual(token, s.CSRF) {
@@ -109,7 +111,7 @@ func Require(sm *session.Manager, rec *audit.Recorder, permission string) func(h
 					_ = rec.Record(r.Context(), audit.Event{
 						EventType: "authorization", Module: "auth", Action: "access",
 						Outcome: "failure", ActorID: s.UserID, ActorName: s.Username,
-						TargetType: "route", TargetID: r.URL.Path,
+						TargetType: "route", TargetID: r.URL.Path, UserAgent: r.UserAgent(),
 					})
 				}
 				httpx.Error(w, r, http.StatusForbidden, "forbidden")
@@ -120,8 +122,10 @@ func Require(sm *session.Manager, rec *audit.Recorder, permission string) func(h
 	}
 }
 
+// Static assets are mounted on the root mux, outside this middleware chain,
+// so they never reach passwordChangeAllowed.
 func passwordChangeAllowed(path string) bool {
-	return path == "/change-password" || path == "/logout" || path == "/static/htmx.min.js"
+	return path == "/change-password" || path == "/logout"
 }
 
 func redirectToLogin(w http.ResponseWriter, r *http.Request) {

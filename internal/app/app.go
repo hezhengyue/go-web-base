@@ -9,9 +9,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"goweb/internal/auditview"
 	"goweb/internal/auth"
@@ -35,10 +35,14 @@ func Run(cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	defer db.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	if err := database.Migrate(db); err != nil {
 		return err
 	}
-	if err := database.Seed(context.Background(), db, cfg.AdminInitPassword, log); err != nil {
+	if err := database.Seed(ctx, db, cfg.AdminInitPassword, log); err != nil {
 		return err
 	}
 	handler, err := NewHandler(cfg, db, log)
@@ -46,14 +50,28 @@ func Run(cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 
+	// Expired sessions are purged once at startup, then hourly. The deferred
+	// barrier stops the goroutine and waits for it before db.Close() runs.
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		purgeExpiredSessions(ctx, db, log)
+	}()
+	defer func() {
+		stop()
+		<-cleanupDone
+	}()
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           handler,
 		ReadHeaderTimeout: cfg.ConnTimeout,
 		ReadTimeout:       cfg.ConnTimeout,
 		WriteTimeout:      cfg.RequestTimeout + cfg.ConnTimeout,
-		IdleTimeout:       cfg.RequestTimeout,
-		BaseContext:       func(net.Listener) context.Context { return context.Background() },
+		// Keep-alive idle is unrelated to request execution time; 10s was too
+		// aggressive for real browsers.
+		IdleTimeout: 60 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return context.Background() },
 	}
 
 	errCh := make(chan error, 1)
@@ -64,20 +82,35 @@ func Run(cfg config.Config, log *slog.Logger) error {
 		}
 	}()
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	select {
-	case sig := <-sigCh:
-		log.Info("shutting down", "signal", sig.String())
+	case <-ctx.Done():
+		log.Info("shutting down", "signal", "interrupt")
 	case err := <-errCh:
 		return fmt.Errorf("listen and serve: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
 	return nil
+}
+
+// purgeExpiredSessions removes expired session rows until ctx is cancelled.
+func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
+	q := store.New(db)
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		if err := q.DeleteExpiredSessions(ctx, time.Now().Unix()); err != nil && ctx.Err() == nil {
+			log.Error("purge expired sessions", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // NewHandler builds the full HTTP handler tree. It is exported so tests can
@@ -105,6 +138,10 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	dashboardH := dashboard.New(log)
 	usersH := users.New(db, q, sm, rec, cfg, log)
 	auditH := auditview.New(q, log)
+	// ServeMux instances are immutable once built; reuse them instead of
+	// constructing a fresh one for every route prefix.
+	authRoutes := authH.Routes()
+	usersRoutes := usersH.Routes()
 
 	business := http.NewServeMux()
 	authOnly := func(h http.Handler) http.Handler { return middleware.Require(sm, rec, "")(h) }
@@ -116,17 +153,25 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 		}
 		http.Redirect(w, r, target, http.StatusSeeOther)
 	}))
-	business.Handle("GET /login", authH.Routes())
-	business.Handle("POST /login", authH.Routes())
-	business.Handle("POST /logout", authOnly(authH.Routes()))
+	business.Handle("GET /login", authRoutes)
+	business.Handle("POST /login", authRoutes)
+	business.Handle("POST /logout", authOnly(authRoutes))
 	business.Handle("GET /dashboard", need("dashboard:read", dashboardH.Routes()))
-	business.Handle("GET /users", need("users:read", usersH.Routes()))
-	business.Handle("POST /users", need("users:write", usersH.Routes()))
-	business.Handle("GET /users/", need("users:read", usersH.Routes()))
-	business.Handle("POST /users/", need("users:write", usersH.Routes()))
-	business.Handle("GET /roles", need("roles:read", usersH.Routes()))
-	business.Handle("GET /change-password", authOnly(usersH.Routes()))
-	business.Handle("POST /change-password", authOnly(usersH.Routes()))
+	business.Handle("GET /users", need("users:read", usersRoutes))
+	business.Handle("POST /users", need("users:write", usersRoutes))
+	// Every /users/ route is registered explicitly with its own permission.
+	// There is deliberately no GET or POST /users/ catch-all: a route added
+	// to users.Routes() later stays 404 until it is granted here (default
+	// deny), instead of inheriting a broad permission or a stray 405.
+	business.Handle("GET /users/new", need("users:write", usersRoutes))
+	business.Handle("GET /users/{id}/roles", need("users:write", usersRoutes))
+	business.Handle("GET /users/{id}/reset-password", need("users:write", usersRoutes))
+	business.Handle("POST /users/{id}/status", need("users:write", usersRoutes))
+	business.Handle("POST /users/{id}/roles", need("users:write", usersRoutes))
+	business.Handle("POST /users/{id}/reset-password", need("users:write", usersRoutes))
+	business.Handle("GET /roles", need("roles:read", usersRoutes))
+	business.Handle("GET /change-password", authOnly(usersRoutes))
+	business.Handle("POST /change-password", authOnly(usersRoutes))
 	business.Handle("GET /audit", need("audit:read", auditH.Routes()))
 
 	isTrusted := cfg.IsTrustedProxy
@@ -139,7 +184,7 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 		middleware.RequestID(log, isTrusted),
 		middleware.RequestLogger(log),
 		middleware.Recover(log),
-		middleware.SecurityHeaders(),
+		middleware.SecurityHeaders(cfg.CookieSecure),
 		middleware.MaxBody(cfg.MaxBodyBytes),
 		middleware.RequestTimeout(cfg.RequestTimeout),
 		middleware.CrossOrigin(cop),
@@ -165,7 +210,7 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	})
 	// Health, readiness and static assets are mounted outside the business
 	// middleware chain and therefore outside rate limiting.
-	root.Handle("/static/", static.Handler())
+	root.Handle("/static/", middleware.SecurityHeaders(cfg.CookieSecure)(static.Handler()))
 	root.Handle("/", chain)
 	return root, nil
 }

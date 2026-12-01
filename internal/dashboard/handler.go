@@ -26,7 +26,7 @@ func (h *Handler) Routes() http.Handler {
 func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 	s := ctxutil.Session(r.Context())
 	view := Index(s.DisplayName, s.Roles, s.Permissions)
-	if err := httpx.Render(w, r, http.StatusOK, layouts.Layout("Dashboard", s, view)); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("Dashboard", s, view)); err != nil {
 		h.log.Error("render dashboard", "error", err)
 	}
 }

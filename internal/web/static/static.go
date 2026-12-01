@@ -4,6 +4,7 @@ package static
 import (
 	"embed"
 	"net/http"
+	"strings"
 )
 
 // HTMXVersion and HTMXSRI pin the vendored htmx build. The file was downloaded
@@ -17,7 +18,18 @@ const (
 //go:embed htmx.min.js app.css
 var FS embed.FS
 
-// Handler serves the embedded assets under /static/.
+// Handler serves the embedded assets under /static/. Directory indexes are
+// disabled so the embedded file list is never exposed.
 func Handler() http.Handler {
-	return http.StripPrefix("/static/", http.FileServer(http.FS(FS)))
+	files := http.StripPrefix("/static/", http.FileServer(http.FS(FS)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		// Asset names are version-pinned but carry no content hash, so a
+		// one-day cache is long enough to help and short enough to upgrade.
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		files.ServeHTTP(w, r)
+	})
 }

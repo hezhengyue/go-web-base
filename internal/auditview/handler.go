@@ -56,7 +56,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	s := ctxutil.Session(r.Context())
 	view := List(rows, q, eventType, outcome, page, totalPages, count)
-	if err := httpx.Render(w, r, http.StatusOK, layouts.Layout("Audit log", s, view)); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("Audit log", s, view)); err != nil {
 		h.log.Error("render audit", "error", err)
 	}
 }

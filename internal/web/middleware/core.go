@@ -82,7 +82,10 @@ func MaxBody(limit int64) func(http.Handler) http.Handler {
 
 // SecurityHeaders sets baseline response headers and a CSP that needs no
 // inline script: htmx receives its CSRF header through hx-headers on <body>.
-func SecurityHeaders() func(http.Handler) http.Handler {
+// HSTS is only emitted when cookies are Secure, i.e. the deployment is
+// expected to be reached over HTTPS; sending it over plain HTTP is ignored
+// by browsers but would be misleading for local development.
+func SecurityHeaders(cookieSecure bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h := w.Header()
@@ -92,6 +95,9 @@ func SecurityHeaders() func(http.Handler) http.Handler {
 			h.Set("Content-Security-Policy",
 				"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
 					"form-action 'self'; frame-ancestors 'none'; base-uri 'self'")
+			if cookieSecure {
+				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			}
 			next.ServeHTTP(w, r)
 		})
 	}

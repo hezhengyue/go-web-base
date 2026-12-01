@@ -20,6 +20,17 @@ import (
 	"goweb/internal/web/middleware"
 )
 
+// dummyPasswordHash keeps failed logins on the same bcrypt path regardless of
+// whether the username exists or the account is disabled, so response timing
+// cannot be used to enumerate users.
+var dummyPasswordHash = func() string {
+	hash, err := security.HashPassword("login-timing-dummy-password")
+	if err != nil {
+		panic(err)
+	}
+	return hash
+}()
+
 // Handler owns the authentication routes.
 type Handler struct {
 	db      *sql.DB
@@ -66,14 +77,13 @@ func (h *Handler) form(w http.ResponseWriter, r *http.Request) {
 		Name: h.loginCookieName(), Value: token, Path: "/", HttpOnly: true,
 		Secure: h.cfg.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: 600,
 	})
-	if err := httpx.Render(w, r, http.StatusOK, layouts.Layout("Sign in", session.SessionInfo{}, Login(token, ""))); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("Sign in", session.SessionInfo{}, Login(token, ""))); err != nil {
 		h.log.Error("render login", "error", err)
 	}
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !httpx.ParseForm(w, r) {
 		return
 	}
 	cookie, err := r.Cookie(h.loginCookieName())
@@ -81,7 +91,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden: invalid login token", http.StatusForbidden)
 		return
 	}
-	username := r.PostFormValue("username")
+	username := security.NormaliseUsername(r.PostFormValue("username"))
 	password := r.PostFormValue("password")
 	ip := ctxutil.ClientIP(r.Context())
 	if !h.limiter.Allow(ip + "|" + username) {
@@ -107,6 +117,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if dberr.IsNotFound(err) {
+			_ = security.VerifyPassword(dummyPasswordHash, password)
 			failed("invalid credentials")
 		} else {
 			h.log.Error("login lookup", "error", err)
@@ -114,7 +125,13 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !security.VerifyPassword(user.PasswordHash, password) || user.Status != "active" {
+	// Disabled accounts must not take a cheaper path than unknown users.
+	if user.Status != "active" {
+		_ = security.VerifyPassword(dummyPasswordHash, password)
+		failed("invalid credentials")
+		return
+	}
+	if !security.VerifyPassword(user.PasswordHash, password) {
 		failed("invalid credentials")
 		return
 	}
@@ -126,6 +143,11 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.sm.SetCookie(w, token)
+	// The anonymous login token is single-use; expire it once a session exists.
+	http.SetCookie(w, &http.Cookie{
+		Name: h.loginCookieName(), Value: "", Path: "/", HttpOnly: true,
+		Secure: h.cfg.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: -1,
+	})
 	_ = h.rec.Record(r.Context(), audit.Event{
 		EventType: "authentication", Module: "auth", Action: "login", Outcome: "success",
 		ActorID: user.ID, ActorName: user.Username, IP: ip, UserAgent: r.UserAgent(),

@@ -153,8 +153,9 @@ func NewBoundedLimiter(rps float64, burst, maxKeys int) *BoundedLimiter {
 	}
 }
 
-// Allow reports whether one event for key is permitted. It first consumes a
-// token from the global backstop, then from the key's own bucket.
+// Allow reports whether one event for key is permitted. The key's own bucket
+// is checked first: a rejected key must not drain the global backstop, or a
+// single noisy source could starve every other client.
 func (l *BoundedLimiter) Allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -181,10 +182,10 @@ func (l *BoundedLimiter) Allow(key string) bool {
 	e.seen = now
 	l.order.MoveToFront(e.elem)
 
-	if !l.global.Allow() {
+	if !e.bucket.Allow() {
 		return false
 	}
-	return e.bucket.Allow()
+	return l.global.Allow()
 }
 
 // Len reports the current number of tracked keys (used by tests).
@@ -195,13 +196,20 @@ func (l *BoundedLimiter) Len() int {
 }
 
 func (l *BoundedLimiter) purgeStale(now time.Time) {
+	// order is sorted by seen (most recent first), so the tail is the oldest.
+	// Once an entry is still fresh, every entry ahead of it is fresher too.
 	for e := l.order.Back(); e != nil; {
 		prev := e.Prev()
 		entry := l.entries[e.Value.(string)]
-		if entry != nil && now.Sub(entry.seen) > l.idleFor {
-			delete(l.entries, entry.key)
-			l.order.Remove(e)
+		if entry == nil {
+			e = prev
+			continue
 		}
+		if now.Sub(entry.seen) <= l.idleFor {
+			break
+		}
+		delete(l.entries, entry.key)
+		l.order.Remove(e)
 		e = prev
 	}
 }

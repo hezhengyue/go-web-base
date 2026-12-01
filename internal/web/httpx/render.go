@@ -3,6 +3,7 @@ package httpx
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -22,6 +23,38 @@ func Render(w http.ResponseWriter, r *http.Request, status int, c templ.Componen
 	w.WriteHeader(status)
 	_, err := w.Write(buf.Bytes())
 	return err
+}
+
+// RenderOr500 renders c and writes a clean 500 only when the template fails
+// to render. A write failure happens after WriteHeader has committed the
+// response (typically a client disconnect); in that case we just return the
+// error and never try to append a second response.
+func RenderOr500(w http.ResponseWriter, r *http.Request, status int, c templ.Component) error {
+	var buf bytes.Buffer
+	if err := c.Render(r.Context(), &buf); err != nil {
+		Error(w, r, http.StatusInternalServerError, "internal server error")
+		return fmt.Errorf("render template: %w", err)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+// ParseForm parses the request form and reports whether the caller may
+// continue. MaxBytesReader errors become 413, all other errors 400. Returns
+// false after writing the error response, so callers can simply `return`.
+func ParseForm(w http.ResponseWriter, r *http.Request) bool {
+	if err := r.ParseForm(); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, "request entity too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "bad request", http.StatusBadRequest)
+		}
+		return false
+	}
+	return true
 }
 
 // Error writes a minimal, information-free error page.

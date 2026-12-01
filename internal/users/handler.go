@@ -58,7 +58,7 @@ func (h *Handler) Routes() http.Handler {
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request, title string, view templ.Component) {
 	s := ctxutil.Session(r.Context())
-	if err := httpx.Render(w, r, http.StatusOK, layouts.Layout(title, s, view)); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout(title, s, view)); err != nil {
 		h.log.Error("render page", "title", title, "error", err)
 	}
 }
@@ -83,7 +83,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		h.backendError(w, r, err)
 		return
 	}
-	h.page(w, r, "Users", List(rows, ctxutil.Session(r.Context()).CSRF, keyword, status, page, totalPages, count))
+	s := ctxutil.Session(r.Context())
+	h.page(w, r, "Users", List(rows, s.CSRF, keyword, status, page, totalPages, count, s.HasPermission("users:write")))
 }
 
 func (h *Handler) newForm(w http.ResponseWriter, r *http.Request) {
@@ -96,8 +97,7 @@ func (h *Handler) newForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !httpx.ParseForm(w, r) {
 		return
 	}
 	s := ctxutil.Session(r.Context())
@@ -114,12 +114,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	// The create audit row is written inside CreateUserTx so it commits or
 	// rolls back atomically with the user and role assignments. Do not record
 	// it again here — that would produce a duplicate event.
-	http.Redirect(w, r, "/users", http.StatusSeeOther)
+	h.redirectAfterWrite(w, r, "/users")
 }
 
 func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !httpx.ParseForm(w, r) {
 		return
 	}
 	id, err := pathID(r)
@@ -138,12 +137,7 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	v.Set("q", r.PostFormValue("q"))
 	v.Set("status", r.PostFormValue("status"))
 	v.Set("page", r.PostFormValue("page"))
-	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", "/users?"+v.Encode())
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	http.Redirect(w, r, "/users?"+v.Encode(), http.StatusSeeOther)
+	h.redirectAfterWrite(w, r, "/users?"+v.Encode())
 }
 
 func (h *Handler) rolesForm(w http.ResponseWriter, r *http.Request) {
@@ -171,8 +165,7 @@ func (h *Handler) rolesForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateRoles(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !httpx.ParseForm(w, r) {
 		return
 	}
 	id, err := pathID(r)
@@ -186,7 +179,7 @@ func (h *Handler) updateRoles(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/users", http.StatusSeeOther)
+	h.redirectAfterWrite(w, r, "/users")
 }
 
 func (h *Handler) resetForm(w http.ResponseWriter, r *http.Request) {
@@ -204,8 +197,7 @@ func (h *Handler) resetForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !httpx.ParseForm(w, r) {
 		return
 	}
 	id, err := pathID(r)
@@ -219,7 +211,7 @@ func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/users", http.StatusSeeOther)
+	h.redirectAfterWrite(w, r, "/users")
 }
 
 func (h *Handler) roleList(w http.ResponseWriter, r *http.Request) {
@@ -248,8 +240,7 @@ func (h *Handler) changeForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if !httpx.ParseForm(w, r) {
 		return
 	}
 	s := ctxutil.Session(r.Context())
@@ -261,12 +252,19 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.sm.SetCookie(w, token)
+	h.redirectAfterWrite(w, r, "/dashboard")
+}
+
+// redirectAfterWrite completes a successful mutation. An htmx request must
+// not follow a 303 and swap a whole document into #form-errors; HX-Redirect
+// performs a full-page navigation instead.
+func (h *Handler) redirectAfterWrite(w http.ResponseWriter, r *http.Request, target string) {
 	if httpx.IsHTMX(r) {
-		w.Header().Set("HX-Redirect", "/dashboard")
+		w.Header().Set("HX-Redirect", target)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func pathID(r *http.Request) (int64, error) {

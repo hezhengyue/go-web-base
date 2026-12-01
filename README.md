@@ -36,7 +36,7 @@ APP_ENV=dev DB_PATH=./data/goweb.db ADMIN_INIT_PASSWORD='a-strong-password-12+' 
 
 首次启动时，管理员账号 `admin` 仅在 `users` 表为空时创建，并强制 `must_change_password=1`。`.env.example` 里没有默认口令，留空会直接启动失败。
 
-> 当前仓库已附带一份本地 `.env`（test 用 `127.0.0.1:18080` / `/tmp/goweb-smoke.db`），仅供开发，切勿改成生产配置提交。
+> 当前仓库已附带一份本地 `.env`（test 用 `127.0.0.1:18080` / `/tmp/goweb-smoke.db`），仅供开发，切勿改成生产配置提交。`DB_PATH` 若放在系统临时目录，建议使用独立子目录（如 `/tmp/goweb/smoke.db`）；启动时会跳过公共目录（`.`、文件系统根、`os.TempDir()`、`/tmp`）的权限收紧，只收紧专用数据目录。
 
 ## 目录
 
@@ -62,7 +62,7 @@ APP_ENV=dev DB_PATH=./data/goweb.db ADMIN_INIT_PASSWORD='a-strong-password-12+' 
 - `TRUSTED_PROXY_CIDRS` 默认为 `127.0.0.1/32,::1/128`。只有直连 IP 落在可信网段时才解析 `X-Forwarded-For` / `X-Real-Ip`，客户端 IP 从右向左按可信边界解析。
 - `X-Request-ID` 默认由服务端密码学随机数生成；仅可信代理提供的、长度不超过 64 且只含 `[A-Za-z0-9_-]` 的值才允许透传。随机数生成失败会记录错误并使用安全回退 ID。
 
-**连接超时 vs 路由级执行超时**：`CONN_TIMEOUT_SECONDS` 作用于 `http.Server` 的 ReadHeader/Read/Idle 超时和数据库 Ping；`REQUEST_TIMEOUT_SECONDS` 是每条请求 context 的执行上限（中间件 `RequestTimeout`），`WriteTimeout` 由两者相加得出。
+**连接超时 vs 路由级执行超时**：`CONN_TIMEOUT_SECONDS` 作用于 `http.Server` 的 `ReadHeaderTimeout` / `ReadTimeout` 和数据库 Ping；`IdleTimeout` 固定为 60s（Keep-Alive 空闲时间，与请求执行耗时无关）；`REQUEST_TIMEOUT_SECONDS` 是每条请求 context 的执行上限（中间件 `RequestTimeout`），`WriteTimeout = RequestTimeout + ConnTimeout`。
 
 ## 安全设计
 

@@ -143,14 +143,7 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 	userID int64, status string, actorID int64, actorName, ip, ua, requestID string) error {
 	if status != "active" && status != "disabled" {
-		return errors.New("invalid status")
-	}
-	user, err := q.GetUserByID(ctx, userID)
-	if err != nil {
-		if dberr.IsNotFound(err) {
-			return ErrUserNotFound
-		}
-		return fmt.Errorf("lookup user: %w", err)
+		return fmt.Errorf("%w: invalid status", ErrInvalidInput)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -158,6 +151,13 @@ func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Lo
 	}
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
+	user, err := qt.GetUserByID(ctx, userID)
+	if err != nil {
+		if dberr.IsNotFound(err) {
+			return ErrUserNotFound
+		}
+		return fmt.Errorf("lookup user: %w", err)
+	}
 	if status == "disabled" {
 		before, err := qt.ListRoleCodesForUser(ctx, userID)
 		if err != nil {
@@ -245,13 +245,6 @@ func ResetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 func UpdateRolesTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 	userID int64, codes []string, actorID int64, actorName, ip, ua, requestID string) error {
 	codes = security.NormaliseRoleCodes(codes)
-	user, err := q.GetUserByID(ctx, userID)
-	if err != nil {
-		if dberr.IsNotFound(err) {
-			return ErrUserNotFound
-		}
-		return fmt.Errorf("lookup user: %w", err)
-	}
 	roles := make([]store.Role, 0, len(codes))
 	for _, code := range codes {
 		role, err := q.GetRoleByCode(ctx, code)
@@ -269,6 +262,13 @@ func UpdateRolesTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.
 	}
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
+	user, err := qt.GetUserByID(ctx, userID)
+	if err != nil {
+		if dberr.IsNotFound(err) {
+			return ErrUserNotFound
+		}
+		return fmt.Errorf("lookup user: %w", err)
+	}
 	before, err := qt.ListRoleCodesForUser(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("check roles before update: %w", err)
@@ -313,6 +313,9 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 	}
 	if !security.VerifyPassword(user.PasswordHash, current) {
 		return "", "", ErrInvalidPassword
+	}
+	if current == next {
+		return "", "", fmt.Errorf("%w: new password must differ from current password", ErrInvalidInput)
 	}
 	if err := security.ValidatePasswordStrength(next); err != nil {
 		return "", "", fmt.Errorf("%w: %v", ErrInvalidInput, err)
