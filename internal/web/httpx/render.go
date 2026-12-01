@@ -57,15 +57,22 @@ func ParseForm(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// Error writes a minimal, information-free error page.
+// Error writes a minimal, information-free error page. htmx requests get only
+// the error fragment: htmx-config marks 4xx/5xx responses as non-swappable,
+// so shipping a whole document is pointless, and a fragment stays harmless if
+// a future config ever allows one of those responses to be swapped. The
+// fragment matches components.Errors so it can replace #form-errors via
+// outerHTML without nesting a document inside the page.
 func Error(w http.ResponseWriter, r *http.Request, status int, message string) {
-	if IsHTMX(r) {
-		w.Header().Set("HX-Retarget", "#form-errors")
-	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
+	msg := htmlEscape(message)
+	if IsHTMX(r) {
+		_, _ = fmt.Fprintf(w, `<div id="form-errors" class="errors" role="alert">%s</div>`, msg)
+		return
+	}
 	_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><title>%d</title></head><body><main><h1>%d</h1><p>%s</p><a href="/">Home</a></main></body></html>`,
-		status, status, htmlEscape(message))
+		status, status, msg)
 }
 
 // IsHTMX reports whether the request was issued by htmx.

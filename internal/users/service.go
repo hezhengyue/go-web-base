@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"goweb/internal/platform/audit"
@@ -82,7 +83,10 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if err := security.ValidateDisplayName(in.DisplayName); err != nil {
 		return 0, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
+	// ValidateDisplayName checks the trimmed value, so store exactly what was
+	// validated; otherwise leading/trailing whitespace leaks into the database.
 	in.Username = security.NormaliseUsername(in.Username)
+	in.DisplayName = strings.TrimSpace(in.DisplayName)
 	in.RoleCodes = security.NormaliseRoleCodes(in.RoleCodes)
 	if _, err := q.GetUserByUsername(ctx, in.Username); err == nil {
 		return 0, ErrDuplicateUsername

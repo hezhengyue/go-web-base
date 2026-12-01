@@ -263,3 +263,68 @@ func TestP1HSTSOnlyWithSecureCookies(t *testing.T) {
 		t.Fatalf("HSTS = %q", got)
 	}
 }
+
+// The display name is validated against its trimmed form, so the stored value
+// must be trimmed too — otherwise whitespace leaks into the database and into
+// every page that renders it.
+func TestV1DisplayNameIsTrimmedOnCreate(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{
+		"username":     {"trimmed"},
+		"display_name": {"  Alice Smith  "},
+		"password":     {testPassword},
+		"roles":        {"viewer"},
+	}
+	rec := request(h, http.MethodPost, "/users", strings.NewReader(form.Encode()), cookie, csrf, false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("create user = %d: %s", rec.Code, rec.Body.String())
+	}
+	var got string
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT display_name FROM users WHERE username = 'trimmed'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "Alice Smith" {
+		t.Fatalf("stored display_name = %q, want %q", got, "Alice Smith")
+	}
+}
+
+// htmx requests must never receive a full HTML document, and the obsolete
+// HX-Retarget header must not come back.
+func TestV1ErrorReturnsFragmentForHTMX(t *testing.T) {
+	htmxReq := httptest.NewRequest(http.MethodPost, "/users", nil)
+	htmxReq.Header.Set("HX-Request", "true")
+	htmxRec := httptest.NewRecorder()
+	httpx.Error(htmxRec, htmxReq, http.StatusForbidden, `forbidden <b>bad</b>`)
+
+	if got := htmxRec.Header().Get("HX-Retarget"); got != "" {
+		t.Fatalf("HX-Retarget came back: %q", got)
+	}
+	if got := htmxRec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Fatalf("content type = %q", got)
+	}
+	fragment := htmxRec.Body.String()
+	for _, forbidden := range []string{"<!doctype", "<html", "<head", "<b>bad</b>"} {
+		if strings.Contains(fragment, forbidden) {
+			t.Fatalf("htmx error fragment contains %q: %s", forbidden, fragment)
+		}
+	}
+	if !strings.Contains(fragment, `id="form-errors"`) ||
+		!strings.Contains(fragment, `role="alert"`) ||
+		!strings.Contains(fragment, "&lt;b&gt;bad&lt;/b&gt;") {
+		t.Fatalf("unexpected htmx error fragment: %s", fragment)
+	}
+
+	plainRec := httptest.NewRecorder()
+	httpx.Error(plainRec, httptest.NewRequest(http.MethodGet, "/missing", nil),
+		http.StatusNotFound, "not found")
+	if !strings.Contains(plainRec.Body.String(), "<!doctype html>") {
+		t.Fatalf("plain error lost its document: %s", plainRec.Body.String())
+	}
+}
