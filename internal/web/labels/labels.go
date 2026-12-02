@@ -48,6 +48,12 @@ func Action(v string) string {
 	switch v {
 	case "login":
 		return "登录"
+	case "login_blocked":
+		return "登录拦截"
+	case "lock":
+		return "账号锁定"
+	case "unlock":
+		return "解锁"
 	case "logout":
 		return "退出登录"
 	case "create":

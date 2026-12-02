@@ -14,25 +14,37 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"goweb/internal/platform/audit"
+	"goweb/internal/platform/security"
 	"goweb/internal/store"
 )
 
 // ErrInvalidSetting 表示提交的值不符合登记规则（空值、超长等）。
 var ErrInvalidSetting = errors.New("设置内容不合规")
 
-// Definition 登记一个配置项：键、中文名、帮助文案、是否多行、长度上限、默认值。
+// 配置项类型决定输入控件与服务端校验方式。
+const (
+	KindText   = "text"
+	KindInt    = "int"
+	KindIPList = "ip_list"
+)
+
+// Definition 登记一个配置项：键、中文名、帮助文案、类型、长度上限、默认值。
 type Definition struct {
 	Key       string
 	Label     string
 	Help      string
+	Kind      string
 	Multiline bool
 	MaxRunes  int
+	Min       int64
+	Max       int64
 	Default   string
 }
 
@@ -40,7 +52,27 @@ var definitions = []Definition{
 	{
 		Key: "site_name", Label: "站点名称",
 		Help:     "显示在导航左上角与浏览器标签页标题，留空会回退为 GoWeb。",
+		Kind:     KindText,
 		MaxRunes: 32, Default: "GoWeb",
+	},
+	{
+		Key: "login_ip_whitelist", Label: "登录 IP 白名单",
+		Help:      "每行一个 IP 或 CIDR，例如 10.0.0.5、192.168.10.0/24；留空表示不限制。保存时不允许把当前操作者 IP 排除在外。",
+		Kind:      KindIPList,
+		Multiline: true,
+		MaxRunes:  4000,
+	},
+	{
+		Key: "login_lock_threshold", Label: "登录失败锁定次数",
+		Help: "同一账号连续密码错误达到该次数后锁定；0 表示关闭锁定。",
+		Kind: KindInt,
+		Min:  0, Max: 100, Default: "5",
+	},
+	{
+		Key: "login_lock_minutes", Label: "锁定时长（分钟）",
+		Help: "锁定后自动解锁的分钟数；0 表示永久锁定，直到管理员手动解锁或重置密码。",
+		Kind: KindInt,
+		Min:  0, Max: 10080, Default: "15",
 	},
 }
 
@@ -131,6 +163,27 @@ func (s *Store) Get(key string) string {
 	return ""
 }
 
+// LoginIPWhitelist 返回原始白名单文本；空串表示不限制。
+func (s *Store) LoginIPWhitelist() string { return s.Get("login_ip_whitelist") }
+
+// LoginLockThreshold 返回触发锁定的连续失败次数；0 表示关闭锁定。
+func (s *Store) LoginLockThreshold() int {
+	return s.getInt("login_lock_threshold", 5)
+}
+
+// LoginLockMinutes 返回锁定时长（分钟）；0 表示永久锁定。
+func (s *Store) LoginLockMinutes() int {
+	return s.getInt("login_lock_minutes", 15)
+}
+
+func (s *Store) getInt(key string, fallback int) int {
+	n, err := strconv.Atoi(s.Get(key))
+	if err != nil || n < 0 {
+		return fallback
+	}
+	return n
+}
+
 // Items 返回按登记顺序排好的配置项，供界面渲染。
 func (s *Store) Items() []Item {
 	s.mu.RLock()
@@ -174,8 +227,35 @@ func Update(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 		if v == "" {
 			v = d.Default
 		}
-		if utf8.RuneCountInString(v) > d.MaxRunes {
+		if d.Kind != KindInt && utf8.RuneCountInString(v) > d.MaxRunes {
 			return nil, fmt.Errorf("%w：%s不能超过 %d 个字符", ErrInvalidSetting, d.Label, d.MaxRunes)
+		}
+		switch d.Kind {
+		case KindInt:
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("%w：%s必须是整数", ErrInvalidSetting, d.Label)
+			}
+			if n < d.Min || n > d.Max {
+				return nil, fmt.Errorf("%w：%s需在 %d-%d 之间", ErrInvalidSetting, d.Label, d.Min, d.Max)
+			}
+			v = strconv.FormatInt(n, 10)
+		case KindIPList:
+			norm, err := security.NormalizeIPWhitelist(v)
+			if err != nil {
+				return nil, fmt.Errorf("%w：%s中%v", ErrInvalidSetting, d.Label, err)
+			}
+			v = norm
+			if v != "" && strings.TrimSpace(actor.IP) != "" {
+				allowed, err := security.IPAllowed(actor.IP, v)
+				if err != nil {
+					return nil, fmt.Errorf("%w：无法校验当前登录 IP：%v", ErrInvalidSetting, err)
+				}
+				if !allowed {
+					return nil, fmt.Errorf("%w：新白名单不包含你当前登录的 IP（%s），保存后会把自己锁在外面",
+						ErrInvalidSetting, actor.IP)
+				}
+			}
 		}
 		normalised[key] = v
 	}

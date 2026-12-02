@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -176,7 +177,7 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if err := requireUserWrite(in.Actor); err != nil {
 		return 0, err
 	}
-	if err := security.ValidatePasswordStrength(in.Password); err != nil {
+	if err := security.ValidatePasswordForUser(in.Password, in.Username); err != nil {
 		return 0, fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
 	if err := security.ValidateUsername(in.Username); err != nil {
@@ -346,6 +347,49 @@ func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Lo
 	return tx.Commit()
 }
 
+// UnlockUserTx 清除账号的失败计数与锁定时间，并写安全审计。
+// 重置密码本身也会清锁（UpdateUserPassword 同步清零），这个入口用于
+// 「只解锁、不改密码」的场景。
+func UnlockUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
+	userID int64, actor Actor) error {
+	if err := requireUserWrite(actor); err != nil {
+		return err
+	}
+	user, err := q.GetUserByID(ctx, userID)
+	if err != nil {
+		if dberr.IsNotFound(err) {
+			return ErrUserNotFound
+		}
+		return fmt.Errorf("lookup user: %w", err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin unlock: %w", err)
+	}
+	defer tx.Rollback()
+	qt := q.WithTx(tx)
+	if _, err := guardTarget(ctx, qt, actor, userID); err != nil {
+		return err
+	}
+	if err := qt.ClearLoginFailures(ctx, store.ClearLoginFailuresParams{
+		UpdatedAt: time.Now().Unix(), ID: userID,
+	}); err != nil {
+		return fmt.Errorf("unlock user: %w", err)
+	}
+	if err := audit.New(qt, log).Record(ctx, audit.Event{
+		EventType: "security", Module: "users", Action: "unlock", Outcome: "success",
+		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP, UserAgent: actor.UserAgent,
+		TargetType: "user", TargetID: strconv.FormatInt(userID, 10), TargetName: user.Username,
+		Detail: map[string]any{"username": user.Username},
+	}); err != nil {
+		return fmt.Errorf("audit unlock: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit unlock: %w", err)
+	}
+	return nil
+}
+
 // ResetPasswordTx changes another user's password, optionally forcing a change
 // on next login, kicks all sessions and audits the operation in one transaction.
 //
@@ -356,15 +400,15 @@ func ResetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 	if err := requireUserWrite(actor); err != nil {
 		return err
 	}
-	if err := security.ValidatePasswordStrength(password); err != nil {
-		return fmt.Errorf("%w：%v", ErrInvalidInput, err)
-	}
 	user, err := q.GetUserByID(ctx, userID)
 	if err != nil {
 		if dberr.IsNotFound(err) {
 			return ErrUserNotFound
 		}
 		return fmt.Errorf("lookup user: %w", err)
+	}
+	if err := security.ValidatePasswordForUser(password, user.Username); err != nil {
+		return fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
 	hash, err := security.HashPassword(password)
 	if err != nil {
@@ -509,7 +553,7 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 	if current == next {
 		return "", "", fmt.Errorf("%w：新密码不能与当前密码相同", ErrInvalidInput)
 	}
-	if err := security.ValidatePasswordStrength(next); err != nil {
+	if err := security.ValidatePasswordForUser(next, user.Username); err != nil {
 		return "", "", fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
 	hash, err := security.HashPassword(next)

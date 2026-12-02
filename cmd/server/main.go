@@ -72,8 +72,8 @@ func main() {
 // in .env, so echoing it would only leak it into a terminal scrollback or a
 // transcript.
 func resetAccount(cfg config.Config, log *slog.Logger, username string) error {
-	if err := security.ValidatePasswordStrength(cfg.AdminInitPassword); err != nil {
-		return fmt.Errorf("ADMIN_INIT_PASSWORD 不满足强度要求，先在 .env 里改一个 >=12 位的值: %w", err)
+	if err := security.ValidatePasswordForUser(cfg.AdminInitPassword, username); err != nil {
+		return fmt.Errorf("ADMIN_INIT_PASSWORD 不满足强度要求（至少 12 位，且包含大小写、数字、符号中的三类）: %w", err)
 	}
 	db, err := database.Open(cfg)
 	if err != nil {

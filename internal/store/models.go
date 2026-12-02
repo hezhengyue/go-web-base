@@ -54,14 +54,16 @@ type Session struct {
 }
 
 type User struct {
-	ID                 int64
-	Username           string
-	DisplayName        string
-	PasswordHash       string
-	Status             string
-	MustChangePassword int64
-	CreatedAt          int64
-	UpdatedAt          int64
+	ID                  int64
+	Username            string
+	DisplayName         string
+	PasswordHash        string
+	Status              string
+	MustChangePassword  int64
+	CreatedAt           int64
+	UpdatedAt           int64
+	FailedLoginAttempts int64
+	LockedUntil         int64
 }
 
 type UserRole struct {

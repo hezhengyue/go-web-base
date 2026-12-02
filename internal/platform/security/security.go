@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
@@ -25,7 +27,8 @@ const (
 	MaxPasswordBytes  = 72 // bcrypt hard limit
 )
 
-// ValidatePasswordStrength enforces length in runes and the bcrypt byte cap.
+// ValidatePasswordStrength enforces length in runes, the bcrypt byte cap and
+// a composition floor: at least three of upper/lower/digit/symbol, no spaces.
 func ValidatePasswordStrength(password string) error {
 	if strings.TrimSpace(password) == "" {
 		return errors.New("请输入密码")
@@ -36,7 +39,119 @@ func ValidatePasswordStrength(password string) error {
 	if len(password) > MaxPasswordBytes {
 		return fmt.Errorf("密码超过 %d 字节上限（bcrypt 限制），当前 %d 字节", MaxPasswordBytes, len(password))
 	}
+	var upper, lower, digit, symbol bool
+	for _, r := range password {
+		switch {
+		case unicode.IsSpace(r):
+			return errors.New("密码不能包含空格")
+		case unicode.IsUpper(r):
+			upper = true
+		case unicode.IsLetter(r):
+			lower = true
+		case unicode.IsDigit(r):
+			digit = true
+		default:
+			symbol = true
+		}
+	}
+	kinds := 0
+	for _, ok := range []bool{upper, lower, digit, symbol} {
+		if ok {
+			kinds++
+		}
+	}
+	if kinds < 3 {
+		return errors.New("密码需包含大写字母、小写字母、数字、符号中的至少三类")
+	}
 	return nil
+}
+
+// ValidatePasswordForUser additionally rejects a password equal to the
+// username, which is the most common weak choice and trivially guessable.
+func ValidatePasswordForUser(password, username string) error {
+	if err := ValidatePasswordStrength(password); err != nil {
+		return err
+	}
+	if strings.EqualFold(strings.TrimSpace(password), NormaliseUsername(username)) {
+		return errors.New("密码不能与用户名相同")
+	}
+	return nil
+}
+
+// ParseIPWhitelist parses a newline/comma separated list of IPs and CIDRs.
+// Empty input yields no rules (meaning "no restriction" at the call site).
+func ParseIPWhitelist(raw string) ([]netip.Prefix, error) {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ',' || r == ';'
+	})
+	rules := make([]netip.Prefix, 0, len(fields))
+	for i, field := range fields {
+		item := strings.TrimSpace(field)
+		if item == "" {
+			continue
+		}
+		var prefix netip.Prefix
+		if strings.Contains(item, "/") {
+			p, err := netip.ParsePrefix(item)
+			if err != nil {
+				return nil, fmt.Errorf("第 %d 项不是合法的 IP 段：%s", i+1, item)
+			}
+			prefix = p.Masked()
+		} else {
+			addr, err := netip.ParseAddr(item)
+			if err != nil {
+				return nil, fmt.Errorf("第 %d 项不是合法的 IP：%s", i+1, item)
+			}
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		rules = append(rules, prefix)
+	}
+	return rules, nil
+}
+
+// NormalizeIPWhitelist validates the list and returns one canonical rule per
+// line, so the settings table and the UI show the same clean form.
+func NormalizeIPWhitelist(raw string) (string, error) {
+	rules, err := ParseIPWhitelist(raw)
+	if err != nil {
+		return "", err
+	}
+	lines := make([]string, 0, len(rules))
+	for _, rule := range rules {
+		lines = append(lines, rule.String())
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// IPAllowed reports whether ip matches any rule in the whitelist. IPv4-mapped
+// IPv6 addresses are normalised so a listener on [::] still matches 10.0.0.0/8.
+func IPAllowed(ip, whitelist string) (bool, error) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return false, fmt.Errorf("无法识别客户端 IP：%s", ip)
+	}
+	addr = addr.Unmap()
+	rules, err := ParseIPWhitelist(whitelist)
+	if err != nil {
+		return false, err
+	}
+	if len(rules) == 0 {
+		return true, nil
+	}
+	for _, rule := range rules {
+		base := rule.Addr().Unmap()
+		bits := rule.Bits()
+		if rule.Addr().Is4In6() {
+			bits -= 96
+		}
+		if base.Is4() != addr.Is4() {
+			continue
+		}
+		if netip.PrefixFrom(base, bits).Contains(addr) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Username and display-name rules are centralised here so Service validation

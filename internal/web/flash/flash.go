@@ -22,6 +22,7 @@ var messages = map[string]string{
 	"user_created":     "用户创建成功。新账号首次登录需要先修改密码。",
 	"profile_saved":    "用户资料已保存。",
 	"status_saved":     "账号状态已更新。",
+	"user_unlocked":    "账号已解锁，可以立即登录。",
 	"password_reset":   "密码已重置，该账号的旧会话已全部失效。",
 	"role_assigned":    "角色已保存，对该账号立即生效。",
 	"role_created":     "角色创建成功。",

@@ -58,6 +58,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /admin/users/{id}/password/dialog", h.resetDialog)
 	mux.HandleFunc("POST /admin/users/{id}/password", h.resetPassword)
 	mux.HandleFunc("POST /admin/users/{id}/status", h.setStatus)
+	mux.HandleFunc("POST /admin/users/{id}/unlock", h.unlock)
 	mux.HandleFunc("GET /admin/users/{id}/roles", h.rolesForm)
 	mux.HandleFunc("GET /admin/users/{id}/roles/dialog", h.rolesDialog)
 	mux.HandleFunc("POST /admin/users/{id}/roles", h.setRole)
@@ -231,6 +232,28 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	v.Set("status", r.PostFormValue("status"))
 	v.Set("page", r.PostFormValue("page"))
 	h.flash(w, r, "status_saved")
+	h.redirectAfterWrite(w, r, "/admin/users?"+v.Encode())
+}
+
+// unlock 清除登录锁定，不修改密码。HTMX 请求回 HX-Redirect + Toast。
+func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := UnlockUserTx(r.Context(), h.db, h.q, h.log, id, h.actor(r)); err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	h.flash(w, r, "user_unlocked")
+	v := url.Values{}
+	v.Set("q", r.PostFormValue("q"))
+	v.Set("status", r.PostFormValue("status"))
+	v.Set("page", r.PostFormValue("page"))
 	h.redirectAfterWrite(w, r, "/admin/users?"+v.Encode())
 }
 

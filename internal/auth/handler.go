@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"goweb/internal/config"
 	"goweb/internal/platform/audit"
@@ -15,6 +17,7 @@ import (
 	"goweb/internal/platform/dberr"
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/session"
+	"goweb/internal/platform/settings"
 	"goweb/internal/store"
 	"goweb/internal/web/components"
 	"goweb/internal/web/httpx"
@@ -26,7 +29,7 @@ import (
 // whether the username exists or the account is disabled, so response timing
 // cannot be used to enumerate users.
 var dummyPasswordHash = func() string {
-	hash, err := security.HashPassword("login-timing-dummy-password")
+	hash, err := security.HashPassword("Login-Timing-Dummy-Password-1")
 	if err != nil {
 		panic(err)
 	}
@@ -39,6 +42,7 @@ type Handler struct {
 	q       *store.Queries
 	sm      *session.Manager
 	rec     *audit.Recorder
+	st      *settings.Store
 	limiter *middleware.BoundedLimiter
 	cfg     config.Config
 	log     *slog.Logger
@@ -46,8 +50,8 @@ type Handler struct {
 
 // New builds the auth handler.
 func New(db *sql.DB, q *store.Queries, sm *session.Manager, rec *audit.Recorder,
-	limiter *middleware.BoundedLimiter, cfg config.Config, log *slog.Logger) *Handler {
-	return &Handler{db: db, q: q, sm: sm, rec: rec, limiter: limiter, cfg: cfg, log: log}
+	st *settings.Store, limiter *middleware.BoundedLimiter, cfg config.Config, log *slog.Logger) *Handler {
+	return &Handler{db: db, q: q, sm: sm, rec: rec, st: st, limiter: limiter, cfg: cfg, log: log}
 }
 
 // Routes returns the auth sub-router.
@@ -110,6 +114,28 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusUnprocessableEntity, message)
 		return
 	}
+	// IP 白名单是系统边界：不通过就不查账号、不验密码，也不计入失败次数，
+	// 否则攻击者能从任意地址把某个账号锁掉。
+	if whitelist := h.st.LoginIPWhitelist(); strings.TrimSpace(whitelist) != "" {
+		allowed, err := security.IPAllowed(ip, whitelist)
+		if err != nil {
+			h.log.Error("parse login whitelist", "error", err)
+			httpx.Error(w, r, http.StatusServiceUnavailable, "登录策略配置异常，请联系管理员")
+			return
+		}
+		if !allowed {
+			if err := h.rec.Record(r.Context(), audit.Event{
+				EventType: "security", Module: "auth", Action: "login_blocked", Outcome: "failure",
+				ActorName: username, IP: ip, UserAgent: r.UserAgent(), TargetType: "user",
+				TargetID: username, TargetName: username,
+				Detail: map[string]any{"error": "ip not in whitelist"},
+			}); err != nil {
+				h.log.Error("audit blocked login", "error", err, "username", username)
+			}
+			h.rejectLogin(w, r, "当前 IP 不在登录白名单内，无法登录")
+			return
+		}
+	}
 	if !h.limiter.Allow(ip + "|" + username) {
 		http.Error(w, "登录尝试过于频繁，请稍后再试", http.StatusTooManyRequests)
 		return
@@ -127,13 +153,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 			h.log.Error("audit login failure", "error", err, "username", username, "reason", reason)
 		}
 		message := "invalid username or password"
-		if httpx.IsHTMX(r) {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusUnprocessableEntity)
-			_ = components.Errors(message).Render(r.Context(), w)
-			return
-		}
-		httpx.Error(w, r, http.StatusUnprocessableEntity, message)
+		h.rejectLogin(w, r, message)
 	}
 	if err != nil {
 		if dberr.IsNotFound(err) {
@@ -151,9 +171,46 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		failed("invalid credentials")
 		return
 	}
+	now := time.Now().Unix()
+	locked := user.LockedUntil < 0 || user.LockedUntil > now
+	if user.LockedUntil > 0 && user.LockedUntil <= now {
+		// 锁定期已过：先清零，让这次登录重新拥有完整的尝试次数。
+		if err := h.q.ClearLoginFailures(r.Context(), store.ClearLoginFailuresParams{
+			UpdatedAt: now, ID: user.ID,
+		}); err != nil {
+			h.log.Error("clear expired login lock", "error", err, "user_id", user.ID)
+		} else {
+			user.FailedLoginAttempts = 0
+			user.LockedUntil = 0
+			locked = false
+		}
+	}
+	if locked {
+		_ = security.VerifyPassword(dummyPasswordHash, password)
+		if err := h.rec.Record(r.Context(), audit.Event{
+			EventType: "authentication", Module: "auth", Action: "login", Outcome: "failure",
+			ActorID: user.ID, ActorName: user.Username, IP: ip, UserAgent: r.UserAgent(),
+			TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10),
+			Detail: map[string]any{"error": "account locked"},
+		}); err != nil {
+			h.log.Error("audit locked login", "error", err, "user_id", user.ID)
+		}
+		h.rejectLogin(w, r, "账号已锁定，请稍后重试或联系管理员")
+		return
+	}
 	if !security.VerifyPassword(user.PasswordHash, password) {
+		h.registerLoginFailure(r, user, now)
 		failed("invalid credentials")
 		return
+	}
+
+	// 成功登录清零失败计数；写失败只记日志，不能把已通过的密码校验挡回去。
+	if user.FailedLoginAttempts > 0 || user.LockedUntil != 0 {
+		if err := h.q.ClearLoginFailures(r.Context(), store.ClearLoginFailuresParams{
+			UpdatedAt: now, ID: user.ID,
+		}); err != nil {
+			h.log.Error("clear login failures", "error", err, "user_id", user.ID)
+		}
 	}
 
 	token, _, err := h.sm.Create(r.Context(), user.ID, ip, r.UserAgent())
@@ -183,6 +240,53 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// rejectLogin 按登录表单的渲染方式返回错误：HTMX 请求回字段错误片段，
+// 普通请求回纯文本。统一 422，避免 HTMX 的 4xx 策略把错误吞掉。
+func (h *Handler) rejectLogin(w http.ResponseWriter, r *http.Request, message string) {
+	if httpx.IsHTMX(r) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = components.Errors(message).Render(r.Context(), w)
+		return
+	}
+	httpx.Error(w, r, http.StatusUnprocessableEntity, message)
+}
+
+// registerLoginFailure 原子地累加失败次数，达到阈值时写入锁定截止时间。
+// 阈值 0 表示关闭；时长 0 表示永久锁定（-1），由管理员解锁或重置密码解除。
+func (h *Handler) registerLoginFailure(r *http.Request, user store.User, now int64) {
+	threshold := h.st.LoginLockThreshold()
+	if threshold <= 0 {
+		return
+	}
+	lockUntil := int64(-1)
+	if minutes := h.st.LoginLockMinutes(); minutes > 0 {
+		lockUntil = time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+	}
+	result, err := h.q.RecordLoginFailure(r.Context(), store.RecordLoginFailureParams{
+		Threshold: int64(threshold), LockUntil: lockUntil, Now: now, ID: user.ID,
+	})
+	if err != nil {
+		h.log.Error("record login failure", "error", err, "user_id", user.ID)
+		return
+	}
+	if result.LockedUntil == 0 {
+		return
+	}
+	// 只在本轮锁定真正生效时写一条安全事件，之后的每次尝试不再重复刷屏。
+	if err := h.rec.Record(r.Context(), audit.Event{
+		EventType: "security", Module: "auth", Action: "lock", Outcome: "success",
+		ActorID: user.ID, ActorName: user.Username, IP: ctxutil.ClientIP(r.Context()),
+		UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10),
+		Detail: map[string]any{
+			"failed_attempts": result.FailedLoginAttempts,
+			"locked_until":    result.LockedUntil,
+		},
+	}); err != nil {
+		h.log.Error("audit account lock", "error", err, "user_id", user.ID)
+	}
 }
 
 // logout 先撤销会话、再在同一个事务里写成功审计。

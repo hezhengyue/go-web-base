@@ -62,13 +62,10 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 
 ## 数据结构与升级
 
-`db/migrations/` 只有**一份基线** `00001_init.sql`，建出当前最终结构；内置角色（超级管理员 / 业务管理员）和权限由 `Seed()` 写入，不在迁移里。
+`db/migrations/` 以 `00001_init.sql` 为基线，后续只做增量迁移（当前为 `00002_login_guard.sql`，给 `users` 增加失败计数与锁定截止时间）。内置角色（超级管理员 / 业务管理员）和权限由 `Seed()` 写入，不在迁移里。
 
-这是有意的取舍：模板还在测试阶段，历史库没有保留价值，所以**不做旧库兼容**。好处是彻底消灭“升级迁移把旧 viewer 账号并进 operator、把细粒度权限合并成 users:write，从而静默扩大权限”这类问题——库里根本不存在需要“猜”的老数据。
-
-- 升级方式：**删掉 `data/` 下的数据库文件，让程序重建**（会重新创建 admin，初始密码仍来自 `.env`）。
-- 如果你的库里有想保留的数据，先导出再手工迁移，不要指望自动升级。
-- 结构上加了两道硬约束：`user_roles.user_id` 是主键（一用户一角色），`roles.name` 是 `COLLATE NOCASE` 的唯一索引（名称唯一且忽略大小写）。
+- 升级方式：保留 `data/` 下的数据库，启动时 Goose 自动应用未执行的增量迁移；`00002` 是纯加列，不破坏已有账号。
+- 结构上仍保留两道硬约束：`user_roles.user_id` 是主键（一用户一角色），`roles.name` 是 `COLLATE NOCASE` 的唯一索引（名称唯一且忽略大小写）。
 
 ## 发布打包
 
@@ -105,7 +102,35 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 
 它会做三件事：把密码写回 `.env` 里的 `ADMIN_INIT_PASSWORD`、删除该账号全部会话（旧 Cookie 立即失效）、写一条 `security` 审计。随后下次登录会强制改密。重置前请先停掉正在运行的服务，并确保窗口/终端里能看到输出（`-reset-admin` 不打印密码本身，避免口令进入回滚缓冲区）。
 
-想设成某个特定口令，就先改 `.env` 的 `ADMIN_INIT_PASSWORD`，再执行上面的命令。
+想设成某个特定口令，就先改 `.env` 的 `ADMIN_INIT_PASSWORD`，再执行上面的命令。重置密码会同时清零失败计数与锁定时间，所以账号被锁时也能用它解锁。
+
+## 登录安全
+
+### IP 白名单
+
+`系统设置 → 登录 IP 白名单` 是全局一份，支持 IPv4 / IPv6、单 IP 和 CIDR，每行一个或逗号分隔；留空表示不限制。登录时先校验来源 IP，不在名单内直接拒绝，**不计入密码错误次数**，避免有人从非法地址故意锁死账号。校验使用中间件解析出的 `ClientIP`，只有直连对端是可信代理时才采信 `X-Forwarded-For`。
+
+保存白名单时必须包含**当前操作者自己的 IP**，否则整次保存被拒绝——防止一次误配把管理员自己锁在门外。
+
+### 失败锁定
+
+`登录失败锁定次数` 默认 5，`锁定时长（分钟）` 默认 15，都在系统设置里改，保存后立即生效；次数填 0 关闭锁定，时长填 0 表示永久锁定。
+
+- 只统计**存在且启用**的账号的密码错误；未知用户名、已停用账号和白名单拦截都不计数。
+- 达到阈值后用户列表显示「已锁定」，行内出现「解锁」按钮（`users:write`），解锁写一条 `security/unlock` 审计。
+- 锁定到期自动清零，重新获得完整的尝试次数；登录成功也会清零。
+- 管理员重置密码、命令行 `-reset-admin` 都会清空锁定，所以“重置密码”本身也是解锁手段。
+
+### 密码强度
+
+规则集中在 `security.ValidatePasswordStrength`，建号、管理员重置、个人改密和 `.env` 初始化管理员共用同一套：
+
+- 至少 12 位，且不超过 bcrypt 的 72 字节上限；
+- 大写字母、小写字母、数字、符号四类中至少包含三类；
+- 不允许空格；
+- 不能与用户名相同。
+
+页面只负责显示提示，真正的拒绝发生在服务层，绕过前端直接提交也无效。
 
 ## 目录
 
@@ -130,11 +155,12 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 | `GET /admin/users/new`、`POST /admin/users` | `users:write` | 建号；可同时指定一个角色，该角色必须能被操作者分配 |
 | `GET/POST /admin/users/{id}/edit` | `users:write` | 修改资料（显示名）；不能动超级管理员账号，也不能动权限高于自己的账号 |
 | `POST /admin/users/{id}/status` | `users:write` | 启用/停用；不能停用超级管理员，最后一个启用的管理员受保护 |
-| `GET/POST /admin/users/{id}/password` | `users:write` | 重置密码；不能重置超级管理员密码 |
+| `POST /admin/users/{id}/password` | `users:write` | 重置密码；不能重置超级管理员密码；同时清零失败计数与锁定 |
+| `POST /admin/users/{id}/unlock` | `users:write` | 解除登录锁定，不改密码；写 `security/unlock` 审计 |
 | `GET/POST /admin/users/{id}/roles` | `users:write` | 下拉选择唯一角色；不能分配 admin、不能分配超出自己权限的角色、不能改自己的角色 |
 | `/admin/roles`、`/admin/roles/new`、`POST /admin/roles`、`/admin/roles/{id}` | 仅超级管理员 | 角色与权限配置：模块三态（无/只读/管理）、改说明与权限、删除；名称创建后不可改、不可重名；不注册 roles:* 权限点 |
 | `/admin/audit` | `audit:read` | 审计日志（只读） |
-| `/admin/settings` | `settings:read` / `settings:write` | 系统设置：站点名称；保存立即生效 |
+| `/admin/settings` | `settings:read` / `settings:write` | 系统设置：站点名称、登录 IP 白名单、失败锁定次数与时长；保存立即生效 |
 
 约定：业务路由占根路径（`/orders`、`/projects`…），系统内置模块统一收口到 `/admin/*`。导航由 `internal/web/layouts/nav.go` 的 `NavItem` 表驱动 —— `Group` 决定归入「业务」还是「系统管理」分组，`Permission` 为空表示所有已登录用户可见，`AdminOnly` 表示只对超级管理员渲染；渲染时按 session 权限过滤并按当前路径加 `active` 高亮。
 
@@ -181,13 +207,17 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 
 ### 系统设置：键由代码登记，值存数据库
 
-`/admin/settings` 只放**改完立即生效的文案类配置**，并且同样遵守「代码定键、数据库存值」：
+`/admin/settings` 放**改完立即生效的配置**，并且同样遵守「代码定键、数据库存值」：
 
 | 配置键 | 作用 |
 | --- | --- |
 | `site_name` | 导航左上角与浏览器标题的站点名称（进程内缓存，保存后立刻换） |
+| `login_ip_whitelist` | 登录 IP 白名单，单 IP / CIDR，一行一个；留空不限制 |
+| `login_lock_threshold` | 连续密码错误多少次锁定账号，默认 5，0 关闭 |
+| `login_lock_minutes` | 锁定时长（分钟），默认 15，0 表示永久锁定 |
 
-- 提交未登记的键、超长文本都会被拒绝，事务回滚，库里保持原值；站点名称**留空表示恢复默认的 `GoWeb`**。
+- 提交未登记的键、超长文本、越界数值、非法 IP/CIDR 都会被拒绝，事务回滚，库里保持原值；站点名称**留空表示恢复默认的 `GoWeb`**，白名单留空表示不限制。
+- 保存白名单时会检查是否包含当前操作者 IP，不包含直接拒绝，避免自锁。
 - 保存只有真正发生变化的键才落库并写一条 `settings/update` 审计（`changed` 列出改动的键）；无变化的保存不产生审计噪声。
 - 端口、Cookie、限流、数据库路径这类**改了要重启甚至会让服务起不来**的参数刻意不放进网页，仍然只在 `.env` 里。
 - 新增一项配置：在 `internal/platform/settings/settings.go` 的 `definitions` 里加一行即可，页面与校验自动跟上。
@@ -200,14 +230,14 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
    `{Label: "项目管理", Href: "/projects", Permission: "projects:read", Group: GroupMain}`；只有所有登录用户都能看的页面才留空字符串。
 4. 需要权限点就在 `internal/platform/rbac/rbac.go` 的 `modules` 里登记一对（例如 `projects:read` / `projects:write`）；登记后「角色与权限」页会自动多出一行「项目模块 × 无/只读/管理」，已有角色不会自动获得，需要超级管理员配置。
 
-首页默认只有指标卡与最近动态；需要业务首页时，把登录落地点改指到主业务路由。
+登录成功后默认落在 `/account` 个人中心；业务首页要从这里接手，就把登录跳转目标改到主业务路由。
 
 ## 配置要点
 
 配置来源是进程环境变量；`dev` / `staging` 下程序启动时会用 `.env` 补全未设置的变量（查找规则见上）。完整变量见 `.env.example`。
 
 - `APP_ENV=production` 时 `COOKIE_SECURE` 必须为 `true`，否则拒绝启动。
-- `ADMIN_INIT_PASSWORD` 至少 12 字符且不超过 72 字节（bcrypt 上限）。
+- `ADMIN_INIT_PASSWORD` 至少 12 字符、不超过 72 字节，且满足密码复杂度（大小写/数字/符号至少三类、无空格、不等于用户名）。
 - `RATE_LIMIT_RPS`、`RATE_LIMIT_BURST`、`MAX_BODY_BYTES` 必须大于 0。
 - `TRUSTED_ORIGINS` 逐条交给 `http.NewCrossOriginProtection().AddTrustedOrigin` 校验，非法即启动失败。
 - `TRUSTED_PROXY_CIDRS` 默认为 `127.0.0.1/32,::1/128`。只有直连 IP 落在可信网段时才解析 `X-Forwarded-For` / `X-Real-Ip`，客户端 IP 从右向左按可信边界解析。
@@ -221,10 +251,10 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 - **错误边界**：`session.Manager.GetSession` 返回 `(SessionInfo, error)`，严格区分 `ErrSessionNotFound` 与数据库故障；仅前者或用户 `disabled` 才清 Cookie，数据库故障返回 503 且保留 Cookie。
 - **事务**：创建用户（users + user_roles + audit_logs）、启停用户（users + sessions + audit_logs）、重置密码、改密换 Session、**退出登录**（sessions 撤销 + audit_logs）均在单个 `sql.Tx` 中提交或整体回滚。`-reset-admin` 命令行重置也复用 `users.ResetPasswordTx`，不另写一套 SQL。
 - **审计**：detail 字段有白名单 + 敏感键脱敏 + 长度上限，绝不记录密码 / Session token / CSRF token。`actor_name`、`target_id` 各截断到 128 字符，`user_agent` 256、`ip` / `request_id` 64，事件/模块/动作等代码字段 32，避免超长请求头把行撑大。列表排序 `created_at DESC, id DESC` 并有匹配复合索引。
-- **登录入口**：先 `ValidateUsername`（3–64 字符、仅字母数字与 `._-`）再进限流，格式不合法直接 422 且不查库、不写审计，避免超长用户名污染限流键或绕过针对真实账号的计数。
+- **登录入口**：先 `ValidateUsername`（3–64 字符、仅字母数字与 `._-`）再进限流，格式不合法直接 422 且不查库、不写审计，避免超长用户名污染限流键或绕过针对真实账号的计数。限流前先查 IP 白名单；通过后检查锁定状态；密码错误达到阈值才累加并锁定，锁定与解锁分别写 `security/lock`、`security/unlock` 审计。
 - **退出登录**：先撤销会话，成功后才在与撤销同一事务里写 `logout/success`；撤销失败只写 `failure` 并保留 Cookie，绝不出现“审计说已退出、会话其实还活着”。
 - **RBAC 管理**：角色与权限配置**只对超级管理员开放**（路由 `RequireAdmin` + 服务层 `ErrForbidden` 双保险），普通管理员只能在用户管理里分配「现有且不高于自己」的角色；角色创建、改权限、删除与用户角色分配都在单个 `sql.Tx` 内完成并写审计（含改动前后角色与权限集）；提交未知级别或给只读模块提「管理」直接 400。内置 `admin` 角色不能改名/改权限/删除；非管理员不能操作超级管理员账号、也不能改自己的角色；停用、降级时若会导致「没有启用的管理员」则整体拒绝。
-- **系统设置**：只接受代码登记过的键与长度上限，保存与审计同事务；读取走进程内缓存（单实例 SQLite 前提下成立），保存后刷新，无需重启。
+- **系统设置**：只接受代码登记过的键，按类型校验（文本长度、整数范围、IP/CIDR 列表），保存与审计同事务；读取走进程内缓存（单实例 SQLite 前提下成立），保存后刷新，无需重启。
 - **限流**：全局与登录防爆破均使用有界 LRU + 空闲淘汰的令牌桶，防止随机源 IP 耗尽内存。登录限流键为 `ClientIP|username`。`/healthz`、`/readyz`、`/static/` 独立挂载，不进入业务限流。
 - **渲染**：`httpx.Render` 先渲染到 `bytes.Buffer`，成功后才写 Content-Type、状态码和字节流。`statusRecorder` 实现 `Unwrap`，`Recover` 仅在响应未提交时写 500。
 - **SQLite 适用边界**：SQLite 仅适用于**单机单实例、本地磁盘**。严禁在 NFS / SMB 等网络文件系统上共享数据库或 WAL 文件，也严禁多实例共享同一库。连接池限制为单连接以降低写锁竞争；`StrictPragmas(true)` 已启用，DSN 显式设置 `journal_mode=WAL` + `busy_timeout=5000` + `foreign_keys=1`。数据目录与数据库文件在启动时被收紧为 0700 / 0600（对已存在的目录同样生效）。

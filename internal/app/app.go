@@ -144,7 +144,7 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	// 站点名称由系统设置决定；缓存一份供布局渲染，保存后立即刷新。
 	layouts.SetSiteName(settingsStore.Get("site_name"))
 
-	authH := auth.New(db, q, sm, rec, loginLimiter, cfg, log)
+	authH := auth.New(db, q, sm, rec, settingsStore, loginLimiter, cfg, log)
 	usersH := users.New(db, q, sm, rec, cfg, log)
 	auditH := auditview.New(q, log)
 	settingsH := settingsview.New(db, q, settingsStore, log)
@@ -187,6 +187,7 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users/{id}/status", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("POST /admin/users/{id}/unlock", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("GET /admin/users/{id}/password", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("GET /admin/users/{id}/password/dialog", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users/{id}/password", need(rbac.PermUsersWrite, usersRoutes))

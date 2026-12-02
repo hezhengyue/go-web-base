@@ -2,6 +2,7 @@ package settingsview
 
 import (
 	"strconv"
+	"strings"
 
 	"goweb/internal/platform/settings"
 	"goweb/internal/web/components"
@@ -20,7 +21,13 @@ templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 					for _, it := range items {
 						<tr>
 							<td class="nowrap">{ it.Label }</td>
-							<td>{ it.Value }</td>
+							if it.Kind == settings.KindIPList && strings.TrimSpace(it.Value) == "" {
+								<td><span class="muted">不限制</span></td>
+							} else if it.Multiline {
+								<td class="pre">{ it.Value }</td>
+							} else {
+								<td>{ it.Value }</td>
+							}
 							<td class="muted">
 								{ it.Help }
 								if it.Updated != "" {
@@ -54,7 +61,9 @@ templ Dialog(csrf string, items []settings.Item) {
 				for _, it := range items {
 					<label for={ "dialog-" + it.Key }>{ it.Label }</label>
 					if it.Multiline {
-						<textarea id={ "dialog-" + it.Key } name={ it.Key } rows="3" maxlength={ strconv.Itoa(it.MaxRunes) }>{ it.Value }</textarea>
+						<textarea id={ "dialog-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) }>{ it.Value }</textarea>
+					} else if it.Kind == settings.KindInt {
+						<input id={ "dialog-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value }/>
 					} else {
 						<input id={ "dialog-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off"/>
 					}

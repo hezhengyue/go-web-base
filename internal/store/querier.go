@@ -10,6 +10,7 @@ import (
 
 type Querier interface {
 	AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error
+	ClearLoginFailures(ctx context.Context, arg ClearLoginFailuresParams) error
 	// Counts active users holding the admin role. Used inside transactions to
 	// protect the last remaining administrator from being disabled or demoted.
 	CountActiveAdmins(ctx context.Context) (int64, error)
@@ -43,6 +44,7 @@ type Querier interface {
 	ListSettings(ctx context.Context) ([]AppSetting, error)
 	// A user may hold multiple roles; aggregate them so each user yields exactly one row.
 	ListUsersFiltered(ctx context.Context, arg ListUsersFilteredParams) ([]ListUsersFilteredRow, error)
+	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (RecordLoginFailureRow, error)
 	UpdateRole(ctx context.Context, arg UpdateRoleParams) error
 	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) error
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error

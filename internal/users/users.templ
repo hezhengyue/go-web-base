@@ -28,6 +28,28 @@ func statusConfirmTone(status string) string {
 	return ""
 }
 
+// isLocked 判断登录锁定是否仍在生效：-1 是永久锁定，正数是截止时间。
+func isLocked(until int64) bool {
+	if until == 0 {
+		return false
+	}
+	if until < 0 {
+		return true
+	}
+	return until > time.Now().Unix()
+}
+
+// lockHint 给锁定标签提供悬停说明，避免用户只能看到「已锁定」三个字。
+func lockHint(until int64) string {
+	if until < 0 {
+		return "登录已永久锁定，需管理员解锁或重置密码"
+	}
+	if until > 0 {
+		return "锁定至 " + time.Unix(until, 0).Format("2006-01-02 15:04")
+	}
+	return ""
+}
+
 // List 是用户列表。只有两种权限：users:read 看列表，users:write 才出现
 // 建号与行内操作。所有写操作共用同一个权限点，不再按按钮拆分。
 templ List(rows []store.ListUsersFilteredRow, csrf string, q string, status string, page int, totalPages int, total int64, canWrite bool) {
@@ -66,7 +88,12 @@ templ List(rows []store.ListUsersFilteredRow, csrf string, q string, status stri
 								<span class="pill">{ strings.TrimSpace(row.RoleNames) }</span>
 							}
 						</td>
-						<td><span class={ "pill " + row.Status }>{ statusLabel(row.Status) }</span></td>
+						<td>
+							<span class={ "pill " + row.Status }>{ statusLabel(row.Status) }</span>
+							if isLocked(row.LockedUntil) {
+								<span class="pill disabled" title={ lockHint(row.LockedUntil) }>已锁定</span>
+							}
+						</td>
 						<td>
 							<div class="actions">
 								if canWrite {
@@ -79,6 +106,15 @@ templ List(rows []store.ListUsersFilteredRow, csrf string, q string, status stri
 										<input type="hidden" name="next_status" value={ nextStatus(row.Status) }/>
 										<button type="submit" class="btn secondary">{ actionLabel(row.Status) }</button>
 									</form>
+									if isLocked(row.LockedUntil) {
+										<form method="post" action={ templpkg.URL(userPath(row.ID, "unlock")) } hx-post={ templpkg.URL(userPath(row.ID, "unlock")) } hx-target="#toast-stack" hx-swap="beforeend">
+											<input type="hidden" name="_csrf" value={ csrf }/>
+											<input type="hidden" name="q" value={ q }/>
+											<input type="hidden" name="status" value={ status }/>
+											<input type="hidden" name="page" value={ strconv.Itoa(page) }/>
+											<button type="submit" class="btn secondary">解锁</button>
+										</form>
+									}
 									<button type="button" class="btn secondary" hx-get={ templpkg.URL(userPath(row.ID, "password") + "/dialog") } hx-target="#dialog-slot" hx-swap="innerHTML">重置密码</button>
 									<button type="button" class="btn secondary" hx-get={ templpkg.URL(userPath(row.ID, "roles") + "/dialog") } hx-target="#dialog-slot" hx-swap="innerHTML">角色</button>
 								} else {
@@ -108,6 +144,7 @@ templ NewUser(csrf string, roles []store.Role, message string) {
 				<input id="display_name" name="display_name" type="text" autocomplete="off" required/>
 				<label for="password">初始密码</label>
 				<input id="password" name="password" type="password" autocomplete="new-password" required/>
+				<p class="muted">至少 12 位，包含大写、小写、数字、符号中的至少三类。</p>
 				<label for="role">角色</label>
 				<select id="role" name="role_id">
 					<option value="">暂不分配</option>
@@ -173,6 +210,7 @@ templ ResetPassword(csrf string, userID int64, username string, message string) 
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				<label for="password">新密码</label>
 				<input id="password" name="password" type="password" autocomplete="new-password" required/>
+				<p class="muted">至少 12 位，包含大写、小写、数字、符号中的至少三类。</p>
 				<label class="check"><input type="checkbox" name="must_change" value="1"/> 下次登录要求修改密码</label>
 				<p class="muted">勾选则把新密码当临时密码，登录后必须先改密；不勾选则直接作为长期密码。</p>
 				@components.Errors(message)
@@ -194,6 +232,7 @@ templ ResetPasswordDialog(csrf string, userID int64, username string, message st
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				<label for="dialog-password">新密码</label>
 				<input id="dialog-password" name="password" type="password" autocomplete="new-password" required/>
+					<p class="muted">至少 12 位，包含大写、小写、数字、符号中的至少三类。</p>
 				<label class="check"><input type="checkbox" name="must_change" value="1"/> 下次登录要求修改密码</label>
 				<p class="muted">勾选则把新密码当临时密码，登录后必须先改密。</p>
 				<div class="modal-acts">
@@ -271,6 +310,7 @@ templ Account(csrf string, username string, displayName string, status string, r
 					<input id="current_password" name="current_password" type="password" autocomplete="current-password" required/>
 					<label for="new_password">新密码</label>
 					<input id="new_password" name="new_password" type="password" autocomplete="new-password" required/>
+					<p class="muted">至少 12 位，包含大写、小写、数字、符号中的至少三类。</p>
 					<label for="new_password_confirm">确认新密码</label>
 					<input id="new_password_confirm" name="new_password_confirm" type="password" autocomplete="new-password" required/>
 					@components.Errors(message)

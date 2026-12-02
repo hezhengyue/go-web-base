@@ -26,6 +26,7 @@ header.top .brand{font-weight:700;font-size:17px;letter-spacing:.01em}
 .page-mid{max-width:760px;margin:0 auto}
 .page-mid form input{max-width:none}
 .muted{color:var(--muted)}
+.pre{white-space:pre-wrap;word-break:break-all}
 .empty{border:1px dashed var(--line);border-radius:10px;padding:22px;text-align:center;color:var(--muted)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-bottom:18px}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:18px}
@@ -83,7 +84,7 @@ code{background:#eef2f7;padding:2px 5px;border-radius:4px}
 /* 统一弹框：二次确认、表单弹框、整页错误都用同一套壳 */
 dialog.modal{border:0;padding:0;background:transparent;max-width:min(440px,calc(100vw - 32px));width:100%;color:var(--fg)}
 dialog.modal::backdrop{background:rgba(15,23,42,.45);backdrop-filter:blur(1px)}
-dialog.modal .modal-card{background:#fff;border-radius:10px;padding:20px 22px 18px;box-shadow:0 18px 50px rgba(15,23,42,.25)}
+dialog.modal .modal-card{background:#fff;border-radius:10px;padding:20px 22px 18px;box-shadow:0 18px 50px rgba(15,23,42,.25);max-height:calc(100vh - 40px);overflow:auto}
 dialog.modal .modal-head{display:flex;align-items:center;gap:10px;font-size:16px}
 dialog.modal .modal-icon{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;background:#16a34a;color:#fff;font-size:14px;line-height:1;flex:0 0 auto}
 dialog.modal.warn .modal-icon{background:#d97706}
