@@ -237,71 +237,73 @@ templ Account(csrf string, username string, displayName string, status string, r
 		if mustChange {
 			<div class="alert-warn" role="alert">
 				<strong>请先设置新密码</strong>
-				<p>你当前使用的是管理员分配的临时密码，修改前无法使用其他功能。请在下方「修改密码」里填写当前密码并设置新密码，保存后即可正常使用系统。</p>
+				<p>你当前使用的是管理员分配的临时密码，修改前无法使用其他功能。请在「修改密码」里填写当前密码并设置新密码，保存后即可正常使用系统。</p>
 			</div>
 		}
-		<div class="card">
-		<h2>账号信息</h2>
-		<table>
-			<tbody>
-				<tr><th>用户名</th><td>{ username }</td></tr>
-				<tr><th>显示名</th><td>{ displayName }</td></tr>
-				<tr><th>状态</th><td><span class={ "pill " + status }>{ statusLabel(status) }</span></td></tr>
-				<tr>
-					<th>角色</th>
-					<td>
-						if len(roleNames) == 0 {
-							<span class="muted">未分配角色，请联系管理员</span>
-						} else {
-							for _, role := range roleNames {
-								<span class="pill">{ role }</span>
-							}
-						}
-					</td>
-				</tr>
-			</tbody>
-		</table>
-	</div>
-	<div class="card">
-		<h2>最近登录</h2>
-		if len(logins) == 0 {
-			<p class="muted">暂无登录记录</p>
-		} else {
-			<table>
-				<thead><tr><th>时间</th><th>来源 IP</th><th>结果</th><th>客户端</th></tr></thead>
-				<tbody>
-					for _, login := range logins {
+		<div class="split">
+			<div class="card">
+				<h2>账号信息</h2>
+				<table>
+					<tbody>
+						<tr><th>用户名</th><td>{ username }</td></tr>
+						<tr><th>显示名</th><td>{ displayName }</td></tr>
+						<tr><th>状态</th><td><span class={ "pill " + status }>{ statusLabel(status) }</span></td></tr>
 						<tr>
-							<td class="nowrap">{ time.Unix(login.CreatedAt, 0).Format("2006-01-02 15:04") }</td>
-							<td class="nowrap">{ login.Ip }</td>
+							<th>角色</th>
 							<td>
-								if login.Outcome == "success" {
-									<span class="pill active">成功</span>
+								if len(roleNames) == 0 {
+									<span class="muted">未分配角色，请联系管理员</span>
 								} else {
-									<span class="pill disabled">失败</span>
+									for _, role := range roleNames {
+										<span class="pill">{ role }</span>
+									}
 								}
 							</td>
-							<td class="detail">{ login.UserAgent }</td>
 						</tr>
-					}
-				</tbody>
-			</table>
-		}
-	</div>
-	<div class="card">
-		<h2>修改密码</h2>
-		<form method="post" action="/account/password" hx-post="/account/password" hx-target="#form-errors" hx-swap="outerHTML">
-			<input type="hidden" name="_csrf" value={ csrf }/>
-			<label for="current_password">当前密码</label>
-			<input id="current_password" name="current_password" type="password" autocomplete="current-password" required/>
-			<label for="new_password">新密码</label>
-			<input id="new_password" name="new_password" type="password" autocomplete="new-password" required/>
-			<label for="new_password_confirm">确认新密码</label>
-			<input id="new_password_confirm" name="new_password_confirm" type="password" autocomplete="new-password" required/>
-			@components.Errors(message)
-			<p><button type="submit">保存新密码</button></p>
-		</form>
-	</div>
+					</tbody>
+				</table>
+			</div>
+			<div class="card">
+				<h2>修改密码</h2>
+				<form method="post" action="/account/password" hx-post="/account/password" hx-target="#form-errors" hx-swap="outerHTML">
+					<input type="hidden" name="_csrf" value={ csrf }/>
+					<label for="current_password">当前密码</label>
+					<input id="current_password" name="current_password" type="password" autocomplete="current-password" required/>
+					<label for="new_password">新密码</label>
+					<input id="new_password" name="new_password" type="password" autocomplete="new-password" required/>
+					<label for="new_password_confirm">确认新密码</label>
+					<input id="new_password_confirm" name="new_password_confirm" type="password" autocomplete="new-password" required/>
+					@components.Errors(message)
+					<p><button type="submit">保存新密码</button></p>
+				</form>
+			</div>
+		</div>
+		<div class="card">
+			<h2>最近登录</h2>
+			if len(logins) == 0 {
+				<p class="muted">暂无登录记录</p>
+			} else {
+				<table>
+					<thead><tr><th>时间</th><th>来源 IP</th><th>结果</th><th>客户端</th></tr></thead>
+					<tbody>
+						for _, login := range logins {
+							<tr>
+								<td class="nowrap">{ time.Unix(login.CreatedAt, 0).Format("2006-01-02 15:04") }</td>
+								<td class="nowrap">{ login.Ip }</td>
+								<td>
+									if login.Outcome == "success" {
+										<span class="pill active">成功</span>
+									} else {
+										<span class="pill disabled">失败</span>
+									}
+								</td>
+								<td class="detail">{ login.UserAgent }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
 	</div>
 }
 
