@@ -11,11 +11,13 @@ import (
 )
 
 // names 由 handler 预先解析：优先审计行里保存的目标名，其次当前库里的名称。
-templ List(rows []store.AuditLog, names map[string]string, q string, eventType string, outcome string, page int, totalPages int, total int64) {
+templ List(rows []store.AuditLog, names map[string]string, q string, eventType string, outcome string, from string, to string, page int, totalPages int, total int64) {
 	<h1>审计日志</h1>
 	<div class="card">
 		<form method="get" action="/admin/audit" class="row">
 			<div><label for="q">搜索</label><input id="q" name="q" value={ q } placeholder="操作者、目标或用户名"/></div>
+			<div><label for="from">起始日期</label><input id="from" name="from" type="date" value={ from }/></div>
+			<div><label for="to">结束日期</label><input id="to" name="to" type="date" value={ to }/></div>
 			<div>
 				<label for="event_type">事件类型</label>
 				<select id="event_type" name="event_type">
@@ -79,7 +81,7 @@ templ List(rows []store.AuditLog, names map[string]string, q string, eventType s
 				}
 			</tbody>
 		</table>
-		@components.Pagination("/admin/audit", url.Values{"q": {q}, "event_type": {eventType}, "outcome": {outcome}}, page, totalPages)
+		@components.Pagination("/admin/audit", url.Values{"q": {q}, "event_type": {eventType}, "outcome": {outcome}, "from": {from}, "to": {to}}, page, totalPages)
 	</div>
 }
 

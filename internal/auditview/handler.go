@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/store"
@@ -88,10 +89,28 @@ func detailTargetName(raw string) string {
 	return ""
 }
 
+// dayRange 把两个 YYYY-MM-DD 日期转成 [起, 止) 的 Unix 秒区间，按服务器
+// 本地时区解释；解析失败或为空都返回 0（表示该侧不限制）。
+func dayRange(from, to string) (int64, int64) {
+	var start, end int64
+	if t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(from), time.Local); err == nil {
+		start = t.Unix()
+	}
+	if t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(to), time.Local); err == nil {
+		end = t.AddDate(0, 0, 1).Unix()
+	}
+	return start, end
+}
+
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	q, eventType, outcome := values.Get("q"), values.Get("event_type"), values.Get("outcome")
-	params := store.CountAuditLogsFilteredParams{Q: q, EventType: eventType, Outcome: outcome}
+	from, to := values.Get("from"), values.Get("to")
+	createdFrom, createdTo := dayRange(from, to)
+	params := store.CountAuditLogsFilteredParams{
+		Q: q, EventType: eventType, Outcome: outcome,
+		CreatedFrom: createdFrom, CreatedTo: createdTo,
+	}
 	count, err := h.q.CountAuditLogsFiltered(r.Context(), params)
 	if err != nil {
 		h.log.Error("audit count", "error", err)
@@ -105,6 +124,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	page := components.ParsePage(values.Get("page"), totalPages)
 	rows, err := h.q.ListAuditLogsFiltered(r.Context(), store.ListAuditLogsFilteredParams{
 		Q: q, EventType: eventType, Outcome: outcome,
+		CreatedFrom: createdFrom, CreatedTo: createdTo,
 		Limit: pageSize, Offset: int64((page - 1) * pageSize),
 	})
 	if err != nil {
@@ -114,7 +134,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	s := ctxutil.Session(r.Context())
 	names := h.resolveTargets(r.Context(), rows)
-	view := List(rows, names, q, eventType, outcome, page, totalPages, count)
+	view := List(rows, names, q, eventType, outcome, from, to, page, totalPages, count)
 	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("审计日志", r.URL.Path, s, view)); err != nil {
 		h.log.Error("render audit", "error", err)
 	}

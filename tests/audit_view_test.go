@@ -1,11 +1,15 @@
 package tests
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"goweb/internal/platform/audit"
+	"goweb/internal/store"
 )
 
 // 审计页要显示来源 IP，并把「用户 #1」解析成用户名。
@@ -45,7 +49,68 @@ func TestAuditListShowsIPAndTargetName(t *testing.T) {
 	}
 }
 
-// 目标账号被删除后，审计仍显示写入时保存的名字，不退回裸 ID。
+// 真实写入链路必须把 TargetName 落到 detail 里：白名单漏登记会静默丢掉它，
+// 而裸 INSERT 的用例看不出来。
+func TestRecorderPersistsTargetName(t *testing.T) {
+	db, _ := newDB(t)
+	rec := audit.New(store.New(db), nil)
+	err := rec.Record(context.Background(), audit.Event{
+		EventType: "data_change", Module: "users", Action: "delete", Outcome: "success",
+		ActorID: 1, ActorName: "admin",
+		TargetType: "user", TargetID: "999", TargetName: "ghost",
+		IP: "203.0.113.12",
+		Detail: map[string]any{
+			"password": "should-not-be-stored",
+			"username": "ghost",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detail string
+	if err := db.QueryRow(`SELECT detail FROM audit_logs ORDER BY id DESC LIMIT 1`).Scan(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail, `"target_name":"ghost"`) {
+		t.Fatalf("target_name dropped by detail whitelist: %s", detail)
+	}
+	if strings.Contains(detail, "should-not-be-stored") {
+		t.Fatalf("sensitive value leaked into detail: %s", detail)
+	}
+}
+
+// 时间范围筛选按天取闭区间：起始日 00:00（含）到结束日次日 00:00（不含）。
+func TestAuditListFiltersByDateRange(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, _ := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc := time.Local
+	inside := time.Date(2026, 3, 10, 12, 0, 0, 0, loc).Unix()
+	outside := time.Date(2026, 3, 20, 12, 0, 0, 0, loc).Unix()
+	for i, ts := range []int64{inside, outside} {
+		mustExec(t, db, `INSERT INTO audit_logs
+			(event_type, module, action, outcome, actor_id, actor_name, target_type, target_id, ip, user_agent, request_id, detail, created_at)
+			VALUES ('data_change', 'users', 'update', 'success', 1, ?, 'user', '1', '203.0.113.13', 'go-test', ?, '{}', ?)`,
+			fmt.Sprintf("actor-%d", i), fmt.Sprintf("req-range-%d", i), ts)
+	}
+
+	rec := request(h, http.MethodGet, "/admin/audit?from=2026-03-09&to=2026-03-11", nil, cookie, "", false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("audit page = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "actor-0") {
+		t.Fatal("date range filter dropped the in-range record")
+	}
+	if strings.Contains(body, "actor-1") {
+		t.Fatal("date range filter kept the out-of-range record")
+	}
+}
+
 func TestAuditKeepsTargetNameAfterUserDeleted(t *testing.T) {
 	db, cfg := newDB(t)
 	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)

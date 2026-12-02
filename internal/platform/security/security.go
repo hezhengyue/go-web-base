@@ -162,6 +162,8 @@ var detailKeys = map[string]bool{
 	"previous_role": true, "new_role": true,
 	"role_name": true, "user_count": true,
 	"changed": true,
+	// 写入时快照的目标名：目标被删后审计仍能显示当时是谁。
+	"target_name": true,
 }
 
 // sensitiveKey reports whether a key name suggests a secret. It is checked

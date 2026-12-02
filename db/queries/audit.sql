@@ -12,6 +12,8 @@ WHERE (CAST(sqlc.arg(q) AS TEXT) = '' OR instr(lower(actor_name), lower(CAST(sql
        OR instr(lower(detail), lower(CAST(sqlc.arg(q) AS TEXT))) > 0)
   AND (CAST(sqlc.arg(event_type) AS TEXT) = '' OR event_type = CAST(sqlc.arg(event_type) AS TEXT))
   AND (CAST(sqlc.arg(outcome) AS TEXT) = '' OR outcome = CAST(sqlc.arg(outcome) AS TEXT))
+  AND (CAST(sqlc.arg(created_from) AS INTEGER) = 0 OR created_at >= CAST(sqlc.arg(created_from) AS INTEGER))
+  AND (CAST(sqlc.arg(created_to) AS INTEGER) = 0 OR created_at < CAST(sqlc.arg(created_to) AS INTEGER))
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(limit) OFFSET sqlc.arg(offset);
 
@@ -21,4 +23,6 @@ WHERE (CAST(sqlc.arg(q) AS TEXT) = '' OR instr(lower(actor_name), lower(CAST(sql
        OR instr(lower(target_id), lower(CAST(sqlc.arg(q) AS TEXT))) > 0
        OR instr(lower(detail), lower(CAST(sqlc.arg(q) AS TEXT))) > 0)
   AND (CAST(sqlc.arg(event_type) AS TEXT) = '' OR event_type = CAST(sqlc.arg(event_type) AS TEXT))
-  AND (CAST(sqlc.arg(outcome) AS TEXT) = '' OR outcome = CAST(sqlc.arg(outcome) AS TEXT));
+  AND (CAST(sqlc.arg(outcome) AS TEXT) = '' OR outcome = CAST(sqlc.arg(outcome) AS TEXT))
+  AND (CAST(sqlc.arg(created_from) AS INTEGER) = 0 OR created_at >= CAST(sqlc.arg(created_from) AS INTEGER))
+  AND (CAST(sqlc.arg(created_to) AS INTEGER) = 0 OR created_at < CAST(sqlc.arg(created_to) AS INTEGER));

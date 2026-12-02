@@ -17,16 +17,26 @@ WHERE (CAST(?1 AS TEXT) = '' OR instr(lower(actor_name), lower(CAST(?1 AS TEXT))
        OR instr(lower(detail), lower(CAST(?1 AS TEXT))) > 0)
   AND (CAST(?2 AS TEXT) = '' OR event_type = CAST(?2 AS TEXT))
   AND (CAST(?3 AS TEXT) = '' OR outcome = CAST(?3 AS TEXT))
+  AND (CAST(?4 AS INTEGER) = 0 OR created_at >= CAST(?4 AS INTEGER))
+  AND (CAST(?5 AS INTEGER) = 0 OR created_at < CAST(?5 AS INTEGER))
 `
 
 type CountAuditLogsFilteredParams struct {
-	Q         string
-	EventType string
-	Outcome   string
+	Q           string
+	EventType   string
+	Outcome     string
+	CreatedFrom int64
+	CreatedTo   int64
 }
 
 func (q *Queries) CountAuditLogsFiltered(ctx context.Context, arg CountAuditLogsFilteredParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countAuditLogsFiltered, arg.Q, arg.EventType, arg.Outcome)
+	row := q.db.QueryRowContext(ctx, countAuditLogsFiltered,
+		arg.Q,
+		arg.EventType,
+		arg.Outcome,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -82,16 +92,20 @@ WHERE (CAST(?1 AS TEXT) = '' OR instr(lower(actor_name), lower(CAST(?1 AS TEXT))
        OR instr(lower(detail), lower(CAST(?1 AS TEXT))) > 0)
   AND (CAST(?2 AS TEXT) = '' OR event_type = CAST(?2 AS TEXT))
   AND (CAST(?3 AS TEXT) = '' OR outcome = CAST(?3 AS TEXT))
+  AND (CAST(?4 AS INTEGER) = 0 OR created_at >= CAST(?4 AS INTEGER))
+  AND (CAST(?5 AS INTEGER) = 0 OR created_at < CAST(?5 AS INTEGER))
 ORDER BY created_at DESC, id DESC
-LIMIT ?5 OFFSET ?4
+LIMIT ?7 OFFSET ?6
 `
 
 type ListAuditLogsFilteredParams struct {
-	Q         string
-	EventType string
-	Outcome   string
-	Offset    int64
-	Limit     int64
+	Q           string
+	EventType   string
+	Outcome     string
+	CreatedFrom int64
+	CreatedTo   int64
+	Offset      int64
+	Limit       int64
 }
 
 func (q *Queries) ListAuditLogsFiltered(ctx context.Context, arg ListAuditLogsFilteredParams) ([]AuditLog, error) {
@@ -99,6 +113,8 @@ func (q *Queries) ListAuditLogsFiltered(ctx context.Context, arg ListAuditLogsFi
 		arg.Q,
 		arg.EventType,
 		arg.Outcome,
+		arg.CreatedFrom,
+		arg.CreatedTo,
 		arg.Offset,
 		arg.Limit,
 	)
