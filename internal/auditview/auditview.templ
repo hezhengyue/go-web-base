@@ -37,7 +37,10 @@ templ List(rows []store.AuditLog, names map[string]string, q string, eventType s
 					<option value="failure" selected?={ outcome == "failure" }>失败</option>
 				</select>
 			</div>
-			<div class="acts"><button type="submit">筛选</button></div>
+			<div class="acts">
+				<button type="submit">筛选</button>
+				<a class="btn secondary" href="/admin/audit" title="清除全部筛选">默认</a>
+			</div>
 		</form>
 		<p class="pill">共 { strconv.FormatInt(total, 10) } 条记录</p>
 		<table>

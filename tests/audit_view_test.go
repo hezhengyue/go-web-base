@@ -43,6 +43,10 @@ func TestAuditListShowsIPAndTargetName(t *testing.T) {
 	if !strings.Contains(flat, "用户 admin") {
 		t.Fatal("audit page does not resolve target id to username")
 	}
+	// 「默认」是纯链接，回到无查询串的审计页即清空全部筛选。
+	if !strings.Contains(body, `title="清除全部筛选"`) {
+		t.Fatal("audit page has no reset-to-default button")
+	}
 	// 名称已解析时不应再暴露内部 ID。
 	if strings.Contains(flat, "#1") {
 		t.Fatal("audit page still exposes the internal target id")
