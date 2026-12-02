@@ -122,7 +122,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		if err := h.rec.Record(r.Context(), audit.Event{
 			EventType: "authentication", Module: "auth", Action: "login", Outcome: "failure",
 			ActorName: username, IP: ip, UserAgent: r.UserAgent(), TargetType: "user",
-			TargetID: username, Detail: map[string]any{"error": reason},
+			TargetID: username, TargetName: username, Detail: map[string]any{"error": reason},
 		}); err != nil {
 			h.log.Error("audit login failure", "error", err, "username", username, "reason", reason)
 		}

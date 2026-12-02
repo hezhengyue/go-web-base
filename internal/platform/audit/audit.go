@@ -23,6 +23,9 @@ type Event struct {
 	ActorName  string
 	TargetType string
 	TargetID   string
+	// TargetName 是目标的可读名称（用户名、角色名）。写进 detail 一起落库，
+	// 这样目标以后被删掉，审计页仍能显示当时是谁，不会只剩一个 ID。
+	TargetName string
 	IP         string
 	UserAgent  string
 	RequestID  string
@@ -74,6 +77,17 @@ func (r *Recorder) Record(ctx context.Context, ev Event) error {
 	if ev.IP == "" {
 		ev.IP = ctxutil.ClientIP(ctx)
 	}
+	detail := ev.Detail
+	if ev.TargetName != "" {
+		// 复制一份再写，避免改动调用方传入的 map。
+		detail = make(map[string]any, len(ev.Detail)+1)
+		for k, v := range ev.Detail {
+			detail[k] = v
+		}
+		if _, ok := detail["target_name"]; !ok {
+			detail["target_name"] = ev.TargetName
+		}
+	}
 	params := store.CreateAuditLogParams{
 		EventType:  security.TruncateRunes(ev.EventType, maxCodeRunes),
 		Module:     security.TruncateRunes(ev.Module, maxCodeRunes),
@@ -86,7 +100,7 @@ func (r *Recorder) Record(ctx context.Context, ev Event) error {
 		Ip:         security.TruncateRunes(ev.IP, maxIPRunes),
 		UserAgent:  security.TruncateRunes(ev.UserAgent, maxUserAgentRunes),
 		RequestID:  security.TruncateRunes(ev.RequestID, maxRequestIDRunes),
-		Detail:     security.BuildDetail(ev.Detail),
+		Detail:     security.BuildDetail(detail),
 		CreatedAt:  time.Now().Unix(),
 	}
 	if err := r.q.CreateAuditLog(ctx, params); err != nil {

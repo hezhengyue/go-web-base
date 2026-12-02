@@ -77,7 +77,7 @@ func CreateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		EventType: "data_change", Module: "roles", Action: "create", Outcome: "success",
 		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
 		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
-		TargetType: "role", TargetID: fmt.Sprint(id),
+		TargetType: "role", TargetID: fmt.Sprint(id), TargetName: name,
 		Detail: map[string]any{"role_name": name, "permissions": perms},
 	}); err != nil {
 		return 0, fmt.Errorf("audit create role: %w", err)
@@ -145,7 +145,7 @@ func UpdateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		EventType: "data_change", Module: "roles", Action: "update", Outcome: "success",
 		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
 		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
-		TargetType: "role", TargetID: fmt.Sprint(roleID),
+		TargetType: "role", TargetID: fmt.Sprint(roleID), TargetName: role.Name,
 		Detail: map[string]any{
 			"role_name":   role.Name,
 			"permissions": perms, "previous_permissions": before,
@@ -195,7 +195,7 @@ func DeleteRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		EventType: "data_change", Module: "roles", Action: "delete", Outcome: "success",
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
-		TargetType: "role", TargetID: fmt.Sprint(roleID),
+		TargetType: "role", TargetID: fmt.Sprint(roleID), TargetName: role.Name,
 		Detail: map[string]any{"role_name": role.Name},
 	}); err != nil {
 		return fmt.Errorf("audit delete role: %w", err)

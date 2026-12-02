@@ -3,9 +3,11 @@ package auditview
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/store"
@@ -32,8 +34,9 @@ func (h *Handler) Routes() http.Handler {
 	return mux
 }
 
-// resolveTargets 把 target_id 翻成可读名称，避免页面只显示「用户 #1」。
-// 同一页里同一个目标只查一次；查不到（已删除）就保持空，退回显示 ID。
+// resolveTargets 把 target_id 翻成可读名称，避免页面只显示一个裸 ID。
+// 优先级：审计行里存的目标名（账号删了也还在）→ 当前库里的用户名/角色名
+// → target_id 本身（登录失败这类记录存的就是用户名）。
 func (h *Handler) resolveTargets(ctx context.Context, rows []store.AuditLog) map[string]string {
 	out := make(map[string]string, len(rows))
 	for _, row := range rows {
@@ -44,9 +47,12 @@ func (h *Handler) resolveTargets(ctx context.Context, rows []store.AuditLog) map
 		if _, ok := out[key]; ok {
 			continue
 		}
+		if name := detailTargetName(row.Detail); name != "" {
+			out[key] = name
+			continue
+		}
 		id, err := strconv.ParseInt(row.TargetID, 10, 64)
 		if err != nil {
-			// 登录失败等事件直接把用户名写在 target_id 里，本身就可读。
 			out[key] = row.TargetID
 			continue
 		}
@@ -62,6 +68,24 @@ func (h *Handler) resolveTargets(ctx context.Context, rows []store.AuditLog) map
 		}
 	}
 	return out
+}
+
+// detailTargetName 从审计明细里取写入时保存的目标名。
+// 新记录带 target_name，早期记录用 username / role_name 兜底。
+func detailTargetName(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		return ""
+	}
+	for _, key := range []string{"target_name", "username", "role_name"} {
+		if v, ok := fields[key].(string); ok && strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {

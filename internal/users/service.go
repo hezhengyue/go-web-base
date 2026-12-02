@@ -234,7 +234,7 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		EventType: "data_change", Module: "users", Action: "create", Outcome: "success",
 		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
 		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
-		TargetType: "user", TargetID: fmt.Sprint(user.ID),
+		TargetType: "user", TargetID: fmt.Sprint(user.ID), TargetName: user.Username,
 		Detail: map[string]any{"username": user.Username, "role_name": role.Name},
 	}); err != nil {
 		return 0, fmt.Errorf("audit create user: %w", err)
@@ -280,7 +280,7 @@ func UpdateProfileTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 		EventType: "data_change", Module: "users", Action: "update", Outcome: "success",
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
-		TargetType: "user", TargetID: fmt.Sprint(userID),
+		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
 		Detail: map[string]any{"username": user.Username, "display_name": displayName},
 	}); err != nil {
 		return fmt.Errorf("audit update profile: %w", err)
@@ -338,7 +338,7 @@ func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Lo
 		EventType: "data_change", Module: "users", Action: action, Outcome: "success",
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
-		TargetType: "user", TargetID: fmt.Sprint(userID),
+		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
 		Detail: map[string]any{"previous_status": user.Status, "new_status": status},
 	}); err != nil {
 		return fmt.Errorf("audit status change: %w", err)
@@ -395,7 +395,7 @@ func ResetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 		EventType: "data_change", Module: "users", Action: "reset_password", Outcome: "success",
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
-		TargetType: "user", TargetID: fmt.Sprint(userID),
+		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
 		Detail: map[string]any{"username": user.Username, "must_change_password": forceChange},
 	}); err != nil {
 		return fmt.Errorf("audit reset password: %w", err)
@@ -460,7 +460,7 @@ func SetRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logg
 		EventType: "data_change", Module: "users", Action: "assign_role", Outcome: "success",
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
-		TargetType: "user", TargetID: fmt.Sprint(userID),
+		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
 		Detail: map[string]any{
 			"username":      user.Username,
 			"previous_role": beforeName,
@@ -544,7 +544,7 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
 		EventType: "authentication", Module: "auth", Action: "change_password", Outcome: "success",
 		ActorID: userID, ActorName: user.Username, IP: ip, UserAgent: ua,
-		TargetType: "user", TargetID: fmt.Sprint(userID),
+		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
 	}); err != nil {
 		return "", "", fmt.Errorf("audit change password: %w", err)
 	}

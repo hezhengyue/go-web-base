@@ -52,6 +52,9 @@ var detailValues = map[string]string{
 	"false":    "否",
 }
 
+// hiddenDetailKeys 只用于定位目标，已在「目标」列展示，不在明细里重复一遍。
+var hiddenDetailKeys = map[string]bool{"target_name": true}
+
 // Detail 把审计明细的 JSON 渲染成「键：值；键：值」。
 // 空对象返回空串，解析失败时原样返回，方便发现格式异常而不是静默丢弃。
 func Detail(raw string) string {
@@ -71,6 +74,9 @@ func Detail(raw string) string {
 			continue
 		}
 		seen[item.Key] = true
+		if hiddenDetailKeys[item.Key] {
+			continue
+		}
 		if text := formatDetailValue(value); text != "" {
 			parts = append(parts, item.Label+"："+text)
 		}
@@ -78,7 +84,7 @@ func Detail(raw string) string {
 	// 未登记的新字段按字母序追加，既不丢信息，也不打乱已知字段的顺序。
 	rest := make([]string, 0, len(fields))
 	for key := range fields {
-		if !seen[key] {
+		if !seen[key] && !hiddenDetailKeys[key] {
 			rest = append(rest, key)
 		}
 	}

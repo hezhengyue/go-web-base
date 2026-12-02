@@ -10,13 +10,7 @@ import (
 	"goweb/internal/web/labels"
 )
 
-// targetNames 把 targetID 翻成可读名称：用户取用户名、角色取角色名。
-// 登录失败这类事件直接把用户名写在 target_id 里，非数字就原样展示。
-func numericID(s string) bool {
-	_, err := strconv.Atoi(s)
-	return err == nil
-}
-
+// names 由 handler 预先解析：优先审计行里保存的目标名，其次当前库里的名称。
 templ List(rows []store.AuditLog, names map[string]string, q string, eventType string, outcome string, page int, totalPages int, total int64) {
 	<h1>审计日志</h1>
 	<div class="card">
@@ -66,13 +60,11 @@ templ List(rows []store.AuditLog, names map[string]string, q string, eventType s
 								<span class="muted">—</span>
 							} else {
 								{ labels.TargetType(row.TargetType) }
+								// 能查到名称就只显示名称；ID 是内部标识，不往外露。
 								if name := names[row.TargetType+":"+row.TargetID]; name != "" {
 									{ " " + name }
-									if numericID(row.TargetID) {
-										<span class="muted">{ " #" + row.TargetID }</span>
-									}
 								} else {
-									<span class="muted">{ " #" + row.TargetID }</span>
+									<span class="muted">（已删除）</span>
 								}
 							}
 						</td>
