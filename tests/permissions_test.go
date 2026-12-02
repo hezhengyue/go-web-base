@@ -14,6 +14,25 @@ import (
 	"goweb/internal/users"
 )
 
+// 工作台只保留指标卡与最近动态，不再有业务概览占位区。
+func TestDashboardHasNoPlaceholderCard(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, _ := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := request(h, http.MethodGet, "/dashboard", nil, cookie, "", false)
+	body := rec.Body.String()
+	if strings.Contains(body, "业务概览") || strings.Contains(body, "业务内容占位区") {
+		t.Fatal("dashboard still renders the placeholder card")
+	}
+	if !strings.Contains(body, "最近动态") {
+		t.Fatal("dashboard lost the recent activity card")
+	}
+}
+
 // 没有任何角色的账号只能进工作台和个人中心：系统管理区既看不到入口，
 // 直接打 URL 也会被 403 拦下。
 func TestNoRoleUserHasNoAdminArea(t *testing.T) {

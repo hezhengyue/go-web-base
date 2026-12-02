@@ -125,7 +125,7 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 | 路径 | 权限 | 说明 |
 | --- | --- | --- |
 | `/login`、`POST /login` | 公开 | 登录 |
-| `/dashboard` | 仅需登录 | 工作台：按权限展示指标卡、业务概览占位区、最近 5 条动态；无角色用户看到引导空状态而非 403 |
+| `/dashboard` | 仅需登录 | 工作台：按权限展示指标卡与最近 5 条动态；无角色用户看到引导空状态而非 403 |
 | `/account`、`POST /account/password` | 仅需登录 | 个人中心：基本信息、当前角色（显示角色名称）、修改密码 |
 | `/admin/users` | `users:read` | 用户列表（行内操作在 `users:write` 下才渲染） |
 | `GET /admin/users/new`、`POST /admin/users` | `users:write` | 建号；可同时指定一个角色，该角色必须能被操作者分配 |
@@ -201,7 +201,7 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
    `{Label: "项目管理", Href: "/projects", Permission: "projects:read", Group: GroupMain}`；只有所有登录用户都能看的页面才留空字符串。
 4. 需要权限点就在 `internal/platform/rbac/rbac.go` 的 `modules` 里登记一对（例如 `projects:read` / `projects:write`）；登记后「角色与权限」页会自动多出一行「项目模块 × 无/只读/管理」，已有角色不会自动获得，需要超级管理员配置。
 
-首页要换成业务概览时，改 `internal/dashboard/dashboard.templ` 里「业务概览」占位区，或把登录落地点改指到主业务路由。
+首页默认只有指标卡与最近动态；需要业务首页时，把登录落地点改指到主业务路由。
 
 ## 配置要点
 

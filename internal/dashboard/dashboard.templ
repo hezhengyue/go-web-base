@@ -7,10 +7,9 @@ import (
 	"goweb/internal/web/labels"
 )
 
-// Index 是工作台首页。结构上分三段：
+// Index 是工作台首页。结构上分两段：
 //  1. 指标卡（按权限出现，无权限则整卡不渲染）
-//  2. 业务主内容区（新项目在这里填自己的领域概览）
-//  3. 最近动态（仅 audit:read 可见）
+//  2. 最近动态（仅 audit:read 可见）
 templ Index(v View) {
 	<h1>工作台</h1>
 	<p class="muted">你好，{ v.DisplayName }。</p>
@@ -38,18 +37,6 @@ templ Index(v View) {
 			}
 		</div>
 	}
-
-	<div class="card">
-		<h2>业务概览</h2>
-		<!-- Replace with your domain overview: 新项目把业务卡片、待办列表、
-		     关键指标都填在这个区块里，不要改动上面的权限与导航结构。 -->
-		<p class="muted">这里是业务内容占位区。接入自己的业务只要三步：</p>
-		<ol class="guide">
-			<li>在 <code>internal/&lt;domain&gt;</code> 新建模块，用 <code>layouts.Layout(...)</code> 渲染页面。</li>
-			<li>在 <code>internal/app/app.go</code> 的 business 路由上挂载入口。</li>
-			<li>在 <code>internal/web/layouts/nav.go</code> 的 navItems 加一行菜单。</li>
-		</ol>
-	</div>
 
 	if v.ShowAudit {
 		<div class="card">
