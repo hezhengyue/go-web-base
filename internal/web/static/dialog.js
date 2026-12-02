@@ -26,6 +26,9 @@
 		openAll();
 	}
 
+	// htmx 换进来的错误片段也带 data-auto-open，替换完成后补一次打开。
+	document.addEventListener("htmx:afterSwap", openAll);
+
 	// 点击遮罩（dialog 自身，而不是里面的卡片）就关闭。
 	document.addEventListener("click", function (event) {
 		var dialog = event.target;

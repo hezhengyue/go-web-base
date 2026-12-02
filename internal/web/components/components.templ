@@ -7,9 +7,12 @@ import (
 	templpkg "github.com/a-h/templ"
 )
 
-// Errors is the htmx retarget for form validation feedback.
+// Errors 是 htmx 表单错误的落点。外层保留 #form-errors 供 htmx 替换，
+// 里面用统一弹框展示，避免同一件事有的地方横幅、有的地方弹框。
 templ Errors(message string) {
-	<div id="form-errors" class="errors" role="alert">{ message }</div>
+	<div id="form-errors" class="errors modal-host" role="alert">
+		@Modal("warn", "操作未完成", message)
+	</div>
 }
 
 // Modal 是全站统一的提示框：成功、告警、失败都用同一个壳，避免有的页面

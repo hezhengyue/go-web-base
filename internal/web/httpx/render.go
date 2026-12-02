@@ -69,7 +69,12 @@ func Error(w http.ResponseWriter, r *http.Request, status int, message string) {
 	w.WriteHeader(status)
 	msg := htmlEscape(message)
 	if IsHTMX(r) {
-		_, _ = fmt.Fprintf(w, `<div id="form-errors" class="errors" role="alert">%s</div>`, msg)
+		// 片段仍落在 #form-errors 上，但内容改成弹框，和整页错误、flash 一致。
+		_, _ = fmt.Fprintf(w, `<div id="form-errors" class="errors modal-host" role="alert">`+
+			`<dialog class="modal warn" data-auto-open><div class="modal-card">`+
+			`<div class="modal-head"><span class="modal-icon" aria-hidden="true">!</span><strong>操作未完成</strong></div>`+
+			`<p class="modal-body">%s</p><form method="dialog" class="modal-acts"><button type="submit">知道了</button></form>`+
+			`</div></dialog></div>`, msg)
 		return
 	}
 	// 整页错误也走弹框，和成功提示、二次确认保持一致的观感。
