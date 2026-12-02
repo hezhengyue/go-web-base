@@ -10,7 +10,14 @@ import (
 	"goweb/internal/web/labels"
 )
 
-templ List(rows []store.AuditLog, q string, eventType string, outcome string, page int, totalPages int, total int64) {
+// targetNames 把 targetID 翻成可读名称：用户取用户名、角色取角色名。
+// 登录失败这类事件直接把用户名写在 target_id 里，非数字就原样展示。
+func numericID(s string) bool {
+	_, err := strconv.Atoi(s)
+	return err == nil
+}
+
+templ List(rows []store.AuditLog, names map[string]string, q string, eventType string, outcome string, page int, totalPages int, total int64) {
 	<h1>审计日志</h1>
 	<div class="card">
 		<form method="get" action="/admin/audit" class="row">
@@ -38,7 +45,7 @@ templ List(rows []store.AuditLog, q string, eventType string, outcome string, pa
 		</form>
 		<p class="pill">共 { strconv.FormatInt(total, 10) } 条记录</p>
 		<table>
-			<thead><tr><th>时间</th><th>事件</th><th>动作</th><th>结果</th><th>操作者</th><th>目标</th><th>明细</th></tr></thead>
+			<thead><tr><th>时间</th><th>事件</th><th>动作</th><th>结果</th><th>操作者</th><th>来源 IP</th><th>目标</th><th>明细</th></tr></thead>
 			<tbody>
 				for _, row := range rows {
 					<tr>
@@ -48,10 +55,25 @@ templ List(rows []store.AuditLog, q string, eventType string, outcome string, pa
 						<td><span class={ "pill " + row.Outcome }>{ labels.Outcome(row.Outcome) }</span></td>
 						<td>{ row.ActorName }</td>
 						<td class="nowrap">
+							if row.Ip == "" {
+								<span class="muted">—</span>
+							} else {
+								{ row.Ip }
+							}
+						</td>
+						<td class="nowrap">
 							if row.TargetType == "" {
 								<span class="muted">—</span>
 							} else {
-								{ labels.TargetType(row.TargetType) } #{ row.TargetID }
+								{ labels.TargetType(row.TargetType) }
+								if name := names[row.TargetType+":"+row.TargetID]; name != "" {
+									{ " " + name }
+									if numericID(row.TargetID) {
+										<span class="muted">{ " #" + row.TargetID }</span>
+									}
+								} else {
+									<span class="muted">{ " #" + row.TargetID }</span>
+								}
 							}
 						</td>
 						<td>

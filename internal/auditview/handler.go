@@ -2,8 +2,10 @@
 package auditview
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/store"
@@ -28,6 +30,38 @@ func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/audit", h.list)
 	return mux
+}
+
+// resolveTargets 把 target_id 翻成可读名称，避免页面只显示「用户 #1」。
+// 同一页里同一个目标只查一次；查不到（已删除）就保持空，退回显示 ID。
+func (h *Handler) resolveTargets(ctx context.Context, rows []store.AuditLog) map[string]string {
+	out := make(map[string]string, len(rows))
+	for _, row := range rows {
+		if row.TargetType == "" || row.TargetID == "" {
+			continue
+		}
+		key := row.TargetType + ":" + row.TargetID
+		if _, ok := out[key]; ok {
+			continue
+		}
+		id, err := strconv.ParseInt(row.TargetID, 10, 64)
+		if err != nil {
+			// 登录失败等事件直接把用户名写在 target_id 里，本身就可读。
+			out[key] = row.TargetID
+			continue
+		}
+		switch row.TargetType {
+		case "user":
+			if u, err := h.q.GetUserByID(ctx, id); err == nil {
+				out[key] = u.Username
+			}
+		case "role":
+			if rl, err := h.q.GetRoleByID(ctx, id); err == nil {
+				out[key] = rl.Name
+			}
+		}
+	}
+	return out
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +89,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := ctxutil.Session(r.Context())
-	view := List(rows, q, eventType, outcome, page, totalPages, count)
+	names := h.resolveTargets(r.Context(), rows)
+	view := List(rows, names, q, eventType, outcome, page, totalPages, count)
 	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("审计日志", r.URL.Path, s, view)); err != nil {
 		h.log.Error("render audit", "error", err)
 	}

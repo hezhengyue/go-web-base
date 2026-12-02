@@ -11,7 +11,6 @@ import (
 // 增加一项配置只需要在登记表里加一行，页面与校验自动跟上。
 templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 	<h1>系统设置</h1>
-	<p class="muted">这里只放改完立即生效的文案类配置。端口、Cookie、限流等启动参数仍只在 <code>.env</code> 里，改它们需要重启进程。</p>
 	<div class="page-mid">
 		<div class="card">
 			@components.Errors(message)

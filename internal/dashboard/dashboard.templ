@@ -13,7 +13,7 @@ import (
 //  3. 最近动态（仅 audit:read 可见）
 templ Index(v View) {
 	<h1>工作台</h1>
-	<p class="muted">你好，{ v.DisplayName }。这里是你登录后的起点。</p>
+	<p class="muted">你好，{ v.DisplayName }。</p>
 
 	if len(v.Roles) == 0 {
 		<div class="empty">
@@ -58,7 +58,7 @@ templ Index(v View) {
 				<p class="muted">暂无记录。</p>
 			} else {
 				<table>
-					<thead><tr><th>时间</th><th>事件</th><th>动作</th><th>操作者</th><th>结果</th></tr></thead>
+					<thead><tr><th>时间</th><th>事件</th><th>动作</th><th>操作者</th><th>来源 IP</th><th>结果</th></tr></thead>
 					<tbody>
 						for _, row := range v.Recent {
 							<tr>
@@ -66,6 +66,13 @@ templ Index(v View) {
 								<td>{ labels.EventType(row.EventType) }</td>
 								<td>{ labels.Action(row.Action) }</td>
 								<td>{ row.ActorName }</td>
+								<td class="nowrap">
+									if row.Ip == "" {
+										<span class="muted">—</span>
+									} else {
+										{ row.Ip }
+									}
+								</td>
 								<td><span class={ "pill " + row.Outcome }>{ labels.Outcome(row.Outcome) }</span></td>
 							</tr>
 						}
