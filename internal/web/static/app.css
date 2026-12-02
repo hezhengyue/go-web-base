@@ -32,6 +32,9 @@ header.top .brand{font-weight:700;font-size:17px;letter-spacing:.01em}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-bottom:18px}
 h1{font-size:24px;margin:0 0 16px}h2{font-size:17px;margin:0 0 12px}
 label{display:block;font-weight:600;margin:14px 0 4px}
+/* 必填项统一在标签后加红色星号 */
+label:has(+ input[required])::after,label:has(+ select[required])::after,label:has(+ textarea[required])::after{content:" *";color:var(--danger);font-weight:700}
+input:user-invalid,select:user-invalid,textarea:user-invalid{border-color:var(--danger)}
 input,select{width:100%;max-width:420px;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg);font:inherit}
 textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg);font:inherit;resize:vertical}
 button,.btn{display:inline-block;padding:8px 14px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:#fff;font:inherit;line-height:1.2;cursor:pointer;text-decoration:none;white-space:nowrap}
@@ -68,16 +71,25 @@ input[type=checkbox],input[type=radio]{width:auto;max-width:none;margin:0}
 .pagination{display:flex;gap:8px;align-items:center;margin-top:16px}
 code{background:#eef2f7;padding:2px 5px;border-radius:4px}
 
-/* 统一弹框：操作结果提示、二次确认、整页错误都用同一套壳 */
+/* Toast：固定右上角，成功 3 秒、失败 5 秒，重要错误 duration=0 常驻 */
+.toast-stack{position:fixed;top:64px;right:16px;z-index:60;display:flex;flex-direction:column;gap:10px;width:min(360px,calc(100vw - 32px));pointer-events:none}
+.toast{pointer-events:auto;display:flex;align-items:flex-start;gap:10px;background:#fff;border-left:4px solid #16a34a;border-radius:8px;padding:12px 14px;box-shadow:0 10px 30px rgba(15,23,42,.18);font-size:14px;line-height:1.5;animation:toast-in .18s ease-out}
+.toast.error{border-left-color:var(--danger)}
+.toast-text{flex:1;word-break:break-word}
+.toast-close{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;padding:0 2px;cursor:pointer}
+.toast-close:hover{color:var(--fg)}
+@keyframes toast-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+/* 统一弹框：二次确认、表单弹框、整页错误都用同一套壳 */
 dialog.modal{border:0;padding:0;background:transparent;max-width:min(440px,calc(100vw - 32px));width:100%;color:var(--fg)}
 dialog.modal::backdrop{background:rgba(15,23,42,.45);backdrop-filter:blur(1px)}
 dialog.modal .modal-card{background:#fff;border-radius:10px;padding:20px 22px 18px;box-shadow:0 18px 50px rgba(15,23,42,.25)}
 dialog.modal .modal-head{display:flex;align-items:center;gap:10px;font-size:16px}
 dialog.modal .modal-icon{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;background:#16a34a;color:#fff;font-size:14px;line-height:1;flex:0 0 auto}
 dialog.modal.warn .modal-icon{background:#d97706}
+dialog.modal.danger .modal-icon{background:var(--danger)}
 dialog.modal.error .modal-icon{background:var(--danger)}
 dialog.modal .modal-body{margin:12px 0 18px;color:var(--muted);line-height:1.65;word-break:break-word}
-dialog.modal .modal-acts{display:flex;justify-content:flex-end;gap:10px;margin:0}
+dialog.modal .modal-acts{display:flex;justify-content:flex-end;gap:10px;margin:18px 0 0}
 dialog.modal .modal-acts button{min-width:88px}
 /* 强制改密提示：比普通提示更醒目，避免用户不知道要先做什么 */
 .alert-warn{background:#fffbeb;border:1px solid #fcd34d;color:#92400e;padding:14px 16px;border-radius:6px;margin:0 0 16px}

@@ -17,7 +17,7 @@ const (
 	HTMXSRI     = "sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg"
 )
 
-//go:embed htmx.min.js app.css confirm.js dialog.js
+//go:embed htmx.min.js app.css confirm.js dialog.js toast.js submit.js
 var FS embed.FS
 
 // Asset 返回带内容指纹的资源地址，例如 /static/app.css?v=1a2b3c4d5e6f。

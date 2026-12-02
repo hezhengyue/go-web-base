@@ -33,6 +33,8 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 			<!-- 外部脚本提供 data-confirm 二次确认：页面 CSP 为 script-src 'self'，内联事件不会被执行。 -->
 			<script src={ static.Asset("confirm.js") } defer></script>
 			<script src={ static.Asset("dialog.js") } defer></script>
+			<script src={ static.Asset("toast.js") } defer></script>
+			<script src={ static.Asset("submit.js") } defer></script>
 		</head>
 		<body hx-headers={ fmt.Sprintf(`{"X-CSRF-Token":%q}`, s.CSRF) }>
 			<header class="top">
@@ -60,10 +62,13 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 				}
 			</header>
 			<main class="wrap">
-				if msg := flash.Message(s.Flash); msg != "" {
-					@components.Modal("success", "操作成功", msg)
-				}
+				<div id="toast-stack" class="toast-stack" aria-live="polite">
+					if n := flash.Lookup(s.Flash); n.Text != "" {
+						@components.Toast(n.Tone, n.Text, n.Duration)
+					}
+				</div>
 				@content
+				<div id="dialog-slot"></div>
 			</main>
 		</body>
 	</html>

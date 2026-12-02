@@ -7,11 +7,16 @@ import (
 	templpkg "github.com/a-h/templ"
 )
 
-// Errors 是 htmx 表单错误的落点。外层保留 #form-errors 供 htmx 替换，
-// 里面用统一弹框展示，避免同一件事有的地方横幅、有的地方弹框。
+// Errors 是 htmx 表单错误的落点：贴在表单字段下方，不再弹框。
 templ Errors(message string) {
-	<div id="form-errors" class="errors modal-host" role="alert">
-		@Modal("warn", "操作未完成", message)
+	<div id="form-errors" class="errors" role="alert">{ message }</div>
+}
+
+// Toast 是右上角的一次性提示。duration 单位为毫秒，0 表示不自动消失。
+templ Toast(tone string, message string, duration int) {
+	<div class={ "toast " + tone } role="status" data-toast data-duration={ strconv.Itoa(duration) }>
+		<span class="toast-text">{ message }</span>
+		<button type="button" class="toast-close" data-toast-close aria-label="关闭">×</button>
 	</div>
 }
 

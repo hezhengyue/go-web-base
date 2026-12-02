@@ -11,7 +11,13 @@ import (
 
 const cookieName = "gw_flash"
 
-// messages 是操作结果代码到中文文案的映射。加新操作时在这里补一行即可。
+// Notice 是一次性提示的完整信息：文案、语气和自动消失时间。
+type Notice struct {
+	Text     string
+	Tone     string // success / error
+	Duration int    // 毫秒；0 表示不自动消失
+}
+
 var messages = map[string]string{
 	"user_created":     "用户创建成功。新账号首次登录需要先修改密码。",
 	"profile_saved":    "用户资料已保存。",
@@ -25,9 +31,18 @@ var messages = map[string]string{
 	"password_changed": "密码修改成功。",
 }
 
+// Lookup 返回提示的完整信息。成功提示统一 3 秒自动消失。
+func Lookup(code string) Notice {
+	text := messages[code]
+	if text == "" {
+		return Notice{}
+	}
+	return Notice{Text: text, Tone: "success", Duration: 3000}
+}
+
 // Message 把代码翻译成文案；未知代码返回空串，页面就不会渲染空提示。
 func Message(code string) string {
-	return messages[code]
+	return Lookup(code).Text
 }
 
 // Set 写入一次性提示。secure 与 Session Cookie 保持一致（生产为 __Host- 时开启）。

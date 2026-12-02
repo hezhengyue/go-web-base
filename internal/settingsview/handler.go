@@ -33,6 +33,7 @@ func New(db *sql.DB, q *store.Queries, st *settings.Store, log *slog.Logger) *Ha
 func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/settings", h.form)
+	mux.HandleFunc("GET /admin/settings/dialog", h.dialog)
 	mux.HandleFunc("POST /admin/settings", h.save)
 	return mux
 }
@@ -42,6 +43,14 @@ func (h *Handler) form(w http.ResponseWriter, r *http.Request) {
 	view := Form(s.CSRF, h.st.Items(), s.HasPermission("settings:write"), "")
 	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("系统设置", r.URL.Path, s, view)); err != nil {
 		h.log.Error("render settings", "error", err)
+	}
+}
+
+// dialog 只渲染修改配置弹框，由设置页 hx-get 到 #dialog-slot。
+func (h *Handler) dialog(w http.ResponseWriter, r *http.Request) {
+	s := ctxutil.Session(r.Context())
+	if err := httpx.RenderOr500(w, r, http.StatusOK, Dialog(s.CSRF, h.st.Items())); err != nil {
+		h.log.Error("render settings dialog", "error", err)
 	}
 }
 

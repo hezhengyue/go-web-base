@@ -194,8 +194,10 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("POST /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users/{id}/status", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("GET /admin/users/{id}/password", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("GET /admin/users/{id}/password/dialog", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users/{id}/password", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("GET /admin/users/{id}/roles", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("GET /admin/users/{id}/roles/dialog", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users/{id}/roles", need(rbac.PermUsersWrite, usersRoutes))
 	// 角色与权限定义属于系统安全配置：只允许超级管理员操作，不注册
 	// roles:write 之类的权限点，普通管理员只能在用户管理里分配现有角色。
@@ -208,6 +210,7 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /admin/audit", need(rbac.PermAuditRead, auditH.Routes()))
 	// 系统设置：读权限看表单，写权限才能保存。保存立即生效，无需重启。
 	business.Handle("GET /admin/settings", need(rbac.PermSettingsRead, settingsRoutes))
+	business.Handle("GET /admin/settings/dialog", need(rbac.PermSettingsWrite, settingsRoutes))
 	business.Handle("POST /admin/settings", need(rbac.PermSettingsWrite, settingsRoutes))
 
 	isTrusted := cfg.IsTrustedProxy

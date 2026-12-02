@@ -7,33 +7,64 @@ import (
 	"goweb/internal/web/components"
 )
 
-// Form 是系统设置表单。字段完全由 settings.Definitions() 驱动：
-// 增加一项配置只需要在登记表里加一行，页面与校验自动跟上。
+// Form 是系统设置页：只读展示当前值，修改走弹框（简单配置修改）。
+// 字段完全由 settings.Definitions() 驱动，加一项配置只需登记一行。
 templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 	<h1>系统设置</h1>
 	<div class="page-mid">
 		<div class="card">
 			@components.Errors(message)
-			<form method="post" action="/admin/settings" hx-post="/admin/settings" hx-target="#form-errors" hx-swap="outerHTML">
-				<input type="hidden" name="_csrf" value={ csrf }/>
-				for _, it := range items {
-					<label for={ it.Key }>{ it.Label }</label>
-					if it.Multiline {
-						<textarea id={ it.Key } name={ it.Key } rows="3" maxlength={ strconv.Itoa(it.MaxRunes) } disabled?={ !canWrite }>{ it.Value }</textarea>
-					} else {
-						<input id={ it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite }/>
+			<table>
+				<thead><tr><th>配置项</th><th>当前值</th><th>说明</th></tr></thead>
+				<tbody>
+					for _, it := range items {
+						<tr>
+							<td class="nowrap">{ it.Label }</td>
+							<td>{ it.Value }</td>
+							<td class="muted">
+								{ it.Help }
+								if it.Updated != "" {
+									<span> 最后更新：{ it.Updated }</span>
+								}
+							</td>
+						</tr>
 					}
-					<p class="muted">{ it.Help }</p>
-					if it.Updated != "" {
-						<p class="muted">最后更新：{ it.Updated }</p>
-					}
-				}
-				if canWrite {
-					<p><button type="submit">保存设置</button></p>
-				} else {
-					<p class="muted">当前账号只有查看权限（settings:read）。</p>
-				}
-			</form>
+				</tbody>
+			</table>
+			if canWrite {
+				<div class="acts" style="margin-top:14px">
+					<button type="button" hx-get="/admin/settings/dialog" hx-target="#dialog-slot" hx-swap="innerHTML">修改配置</button>
+				</div>
+			} else {
+				<p class="muted">当前账号只有查看权限（settings:read）。</p>
+			}
 		</div>
 	</div>
+}
+
+// Dialog 是修改配置的弹框；保存成功由服务端 HX-Redirect 回设置页并带 Toast。
+templ Dialog(csrf string, items []settings.Item) {
+	<dialog class="modal" data-auto-open>
+		<div class="modal-card">
+			<div class="modal-head"><strong>修改配置</strong></div>
+			<p class="muted">保存后立即生效，无需重启进程。</p>
+			<div id="dialog-errors" class="errors" role="alert"></div>
+			<form method="post" action="/admin/settings" hx-post="/admin/settings" hx-target="#dialog-errors" hx-swap="innerHTML">
+				<input type="hidden" name="_csrf" value={ csrf }/>
+				for _, it := range items {
+					<label for={ "dialog-" + it.Key }>{ it.Label }</label>
+					if it.Multiline {
+						<textarea id={ "dialog-" + it.Key } name={ it.Key } rows="3" maxlength={ strconv.Itoa(it.MaxRunes) }>{ it.Value }</textarea>
+					} else {
+						<input id={ "dialog-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off"/>
+					}
+					<p class="muted">{ it.Help }</p>
+				}
+				<div class="modal-acts">
+					<button type="button" class="secondary" data-dialog-close>取消</button>
+					<button type="submit">保存</button>
+				</div>
+			</form>
+		</div>
+	</dialog>
 }

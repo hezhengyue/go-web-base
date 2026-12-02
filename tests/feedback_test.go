@@ -14,7 +14,56 @@ import (
 )
 
 // 写操作成功后要有可见反馈：跳转回来的页面显示一次绿色提示，并立刻把提示
-// cookie 清掉，刷新不会重复出现。
+// 动作类失败（例如停用最后一个超管）不跳页，用 HX-Trigger 发常驻红色 Toast。
+// 头部必须是纯 ASCII 的 \uXXXX，否则浏览器按 ISO-8859-1 解码会变乱码。
+func TestActionFailureSendsToastTrigger(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := request(h, http.MethodPost, "/admin/users/1/status",
+		strings.NewReader("next_status=disabled"), cookie, csrf, true)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", rec.Code)
+	}
+	trigger := rec.Header().Get("HX-Trigger")
+	if !strings.Contains(trigger, "gw:toast") || !strings.Contains(trigger, `"duration":0`) {
+		t.Fatalf("missing persistent toast trigger: %q", trigger)
+	}
+	for _, r := range trigger {
+		if r > 127 {
+			t.Fatalf("HX-Trigger contains non-ASCII rune: %q", trigger)
+		}
+	}
+}
+
+// 重置密码与修改角色走弹框：片段接口返回 dialog，而不是整页。
+func TestUserActionDialogsRenderFragments(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, _ := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/admin/users/1/password/dialog", "/admin/users/1/roles/dialog"} {
+		rec := request(h, http.MethodGet, path, nil, cookie, "", true)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", path, rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "<dialog") || !strings.Contains(body, "data-auto-open") {
+			t.Fatalf("%s is not a dialog fragment: %s", path, body)
+		}
+		if strings.Contains(body, "<!doctype") {
+			t.Fatalf("%s returned a full document", path)
+		}
+	}
+}
+
 func TestFlashMessageShownOnce(t *testing.T) {
 	db, cfg := newDB(t)
 	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)

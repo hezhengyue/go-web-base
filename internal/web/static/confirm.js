@@ -6,10 +6,10 @@
 (function () {
 	"use strict";
 
-	function ask(message) {
+	function ask(message, danger) {
 		return new Promise(function (resolve) {
 			var dialog = document.createElement("dialog");
-			dialog.className = "modal warn";
+			dialog.className = "modal " + (danger ? "danger" : "warn");
 			dialog.innerHTML =
 				'<div class="modal-card">' +
 				'<div class="modal-head"><span class="modal-icon" aria-hidden="true">!</span><strong>请确认</strong></div>' +
@@ -19,6 +19,9 @@
 				'<button type="button" data-act="ok">确定</button>' +
 				"</div></div>";
 			dialog.querySelector(".modal-body").textContent = message;
+			if (danger) {
+				dialog.querySelector('button[data-act="ok"]').className = "danger";
+			}
 
 			function finish(ok) {
 				if (dialog.open) {
@@ -74,7 +77,8 @@
 		// 等用户点「确定」再重新触发一次。
 		event.preventDefault();
 		event.stopImmediatePropagation();
-		ask(message).then(function (ok) {
+		var danger = form.getAttribute("data-confirm-tone") === "danger";
+		ask(message, danger).then(function (ok) {
 			if (!ok) {
 				return;
 			}

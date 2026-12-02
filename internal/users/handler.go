@@ -55,9 +55,11 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /admin/users/{id}/edit", h.editForm)
 	mux.HandleFunc("POST /admin/users/{id}/edit", h.updateProfile)
 	mux.HandleFunc("GET /admin/users/{id}/password", h.resetForm)
+	mux.HandleFunc("GET /admin/users/{id}/password/dialog", h.resetDialog)
 	mux.HandleFunc("POST /admin/users/{id}/password", h.resetPassword)
 	mux.HandleFunc("POST /admin/users/{id}/status", h.setStatus)
 	mux.HandleFunc("GET /admin/users/{id}/roles", h.rolesForm)
+	mux.HandleFunc("GET /admin/users/{id}/roles/dialog", h.rolesDialog)
 	mux.HandleFunc("POST /admin/users/{id}/roles", h.setRole)
 	mux.HandleFunc("GET /admin/roles", h.roleList)
 	mux.HandleFunc("GET /admin/roles/new", h.roleNew)
@@ -220,7 +222,7 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := SetStatusTx(r.Context(), h.db, h.q, h.log, id,
 		r.PostFormValue("next_status"), h.actor(r)); err != nil {
-		h.writeError(w, r, err)
+		h.actionError(w, r, err)
 		return
 	}
 	// Preserve the current search condition and page number.
@@ -264,6 +266,42 @@ func (h *Handler) rolesForm(w http.ResponseWriter, r *http.Request) {
 	h.page(w, r, "分配角色", EditRole(ctxutil.Session(r.Context()).CSRF, id, user.Username, roles, current, ""))
 }
 
+// rolesDialog 只渲染修改角色的弹框内容。
+func (h *Handler) rolesDialog(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	user, err := h.q.GetUserByID(r.Context(), id)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if _, err := guardTarget(r.Context(), h.q, h.actor(r), id); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	roles, err := h.assignableRoles(r)
+	if err != nil {
+		h.backendError(w, r, err)
+		return
+	}
+	assigned, err := h.q.ListRolesForUser(r.Context(), id)
+	if err != nil {
+		h.backendError(w, r, err)
+		return
+	}
+	var current int64
+	if len(assigned) > 0 {
+		current = assigned[0].ID
+	}
+	view := RoleDialog(ctxutil.Session(r.Context()).CSRF, id, user.Username, roles, current, "")
+	if err := httpx.RenderOr500(w, r, http.StatusOK, view); err != nil {
+		h.log.Error("render roles dialog", "error", err)
+	}
+}
+
 func (h *Handler) setRole(w http.ResponseWriter, r *http.Request) {
 	if !httpx.ParseForm(w, r) {
 		return
@@ -297,6 +335,28 @@ func (h *Handler) resetForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.page(w, r, "重置密码", ResetPassword(ctxutil.Session(r.Context()).CSRF, id, user.Username, ""))
+}
+
+// resetDialog 只渲染弹框内容，由列表页 hx-get 到 #dialog-slot。
+func (h *Handler) resetDialog(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	user, err := h.q.GetUserByID(r.Context(), id)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if _, err := guardTarget(r.Context(), h.q, h.actor(r), id); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	view := ResetPasswordDialog(ctxutil.Session(r.Context()).CSRF, id, user.Username, "")
+	if err := httpx.RenderOr500(w, r, http.StatusOK, view); err != nil {
+		h.log.Error("render reset dialog", "error", err)
+	}
 }
 
 func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
@@ -451,7 +511,7 @@ func (h *Handler) roleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := DeleteRoleTx(r.Context(), h.db, h.q, h.log, id, h.actor(r)); err != nil {
-		h.writeError(w, r, err)
+		h.actionError(w, r, err)
 		return
 	}
 	h.flash(w, r, "role_deleted")
@@ -560,34 +620,40 @@ func (h *Handler) backendError(w http.ResponseWriter, r *http.Request, err error
 	httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 }
 
-func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
-	var message string
-	status := http.StatusBadRequest
+// describeError 把服务层错误翻译成 HTTP 状态和可读文案；ok=false 表示应当
+// 走 503/404 分支，而不是展示业务错误。
+func describeError(err error) (int, string, bool) {
 	switch {
 	case errors.Is(err, ErrDuplicateUsername):
-		message = "用户名已存在，请换一个"
+		return http.StatusBadRequest, "用户名已存在，请换一个", true
 	case errors.Is(err, ErrDuplicateRoleName):
-		message = "角色名称已存在，请换一个"
+		return http.StatusBadRequest, "角色名称已存在，请换一个", true
 	case errors.Is(err, ErrUnknownRole):
-		message = err.Error()
+		return http.StatusBadRequest, err.Error(), true
 	case errors.Is(err, ErrInvalidPassword):
-		message = "当前密码不正确"
+		return http.StatusBadRequest, "当前密码不正确", true
 	// 越权失败一律 403，并给出可读原因（不暴露目标账号的权限清单）。
-	// ErrForbidden 同时用于"不能动超级管理员账号"和"不能改自己的角色"，
-	// 用统一文案避免把两种情形说反。
 	case errors.Is(err, ErrForbidden):
-		status = http.StatusForbidden
-		message = "权限不足，无法执行该操作"
+		return http.StatusForbidden, "权限不足，无法执行该操作", true
 	case errors.Is(err, ErrGrantScope), errors.Is(err, ErrSystemRoleAssignment):
-		status = http.StatusForbidden
-		message = err.Error()
+		return http.StatusForbidden, err.Error(), true
 	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrLastAdmin), errors.Is(err, ErrPasswordMismatch),
 		errors.Is(err, ErrSystemRole), errors.Is(err, ErrRoleInUse), errors.Is(err, ErrRoleNameImmutable):
-		message = err.Error()
+		return http.StatusBadRequest, err.Error(), true
 	case errors.Is(err, ErrUserNotFound), errors.Is(err, ErrRoleNotFound), dberr.IsNotFound(err):
-		http.NotFound(w, r)
-		return
+		return http.StatusNotFound, "", false
 	default:
+		return http.StatusServiceUnavailable, "", false
+	}
+}
+
+func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	status, message, ok := describeError(err)
+	if !ok {
+		if status == http.StatusNotFound {
+			http.NotFound(w, r)
+			return
+		}
 		h.backendError(w, r, err)
 		return
 	}
@@ -597,5 +663,26 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		_ = components.Errors(message).Render(r.Context(), w)
 		return
 	}
-	httpx.Error(w, r, status, fmt.Sprint(message))
+	httpx.Error(w, r, status, message)
+}
+
+// actionError 用于「点一下立即生效」的动作（启停、删除等）：失败不跳页，
+// 直接弹红色 Toast；重要错误不自动消失。
+func (h *Handler) actionError(w http.ResponseWriter, r *http.Request, err error) {
+	status, message, ok := describeError(err)
+	if !ok {
+		h.backendError(w, r, err)
+		return
+	}
+	if !httpx.IsHTMX(r) {
+		httpx.Error(w, r, status, message)
+		return
+	}
+	// 普通失败 5 秒自动消失；最后超管、越权这类需要人工处理的错误常驻。
+	duration := 5000
+	if errors.Is(err, ErrLastAdmin) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrSystemRole) {
+		duration = 0
+	}
+	httpx.Toast(w, message, "error", duration)
+	w.WriteHeader(http.StatusUnprocessableEntity)
 }

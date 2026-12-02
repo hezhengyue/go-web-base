@@ -6,11 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/a-h/templ"
 	"goweb/internal/web/static"
 )
+
+// Toast 通过 HX-Trigger 让前端弹一条 Toast，不切换当前页面。
+// duration 为毫秒，0 表示常驻，需要用户手动关闭。
+//
+// HTTP 头按 ISO-8859-1 解释，直接塞中文会变乱码；这里用 QuoteToASCII
+// 把文案转成 \uXXXX，保证头部只含 ASCII。
+func Toast(w http.ResponseWriter, message, tone string, duration int) {
+	payload := fmt.Sprintf(`{"gw:toast":{"message":%s,"tone":%q,"duration":%d}}`,
+		strconv.QuoteToASCII(message), tone, duration)
+	w.Header().Set("HX-Trigger", payload)
+}
 
 // Render renders into a bytes.Buffer first. No header, Content-Type or status
 // is written unless rendering succeeded, so a template failure can still be
@@ -69,12 +81,8 @@ func Error(w http.ResponseWriter, r *http.Request, status int, message string) {
 	w.WriteHeader(status)
 	msg := htmlEscape(message)
 	if IsHTMX(r) {
-		// 片段仍落在 #form-errors 上，但内容改成弹框，和整页错误、flash 一致。
-		_, _ = fmt.Fprintf(w, `<div id="form-errors" class="errors modal-host" role="alert">`+
-			`<dialog class="modal warn" data-auto-open><div class="modal-card">`+
-			`<div class="modal-head"><span class="modal-icon" aria-hidden="true">!</span><strong>操作未完成</strong></div>`+
-			`<p class="modal-body">%s</p><form method="dialog" class="modal-acts"><button type="submit">知道了</button></form>`+
-			`</div></dialog></div>`, msg)
+		// 表单校验错误落在 #form-errors 上，显示在字段下方。
+		_, _ = fmt.Fprintf(w, `<div id="form-errors" class="errors" role="alert">%s</div>`, msg)
 		return
 	}
 	// 整页错误也走弹框，和成功提示、二次确认保持一致的观感。

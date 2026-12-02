@@ -31,6 +31,15 @@
 
 	// 点击遮罩（dialog 自身，而不是里面的卡片）就关闭。
 	document.addEventListener("click", function (event) {
+		var closer = event.target.closest("[data-dialog-close]");
+		if (closer) {
+			var host = closer.closest("dialog");
+			if (host) {
+				host.close();
+				host.remove();
+			}
+			return;
+		}
 		var dialog = event.target;
 		if (!dialog || dialog.tagName !== "DIALOG" || !dialog.classList.contains("modal")) {
 			return;
