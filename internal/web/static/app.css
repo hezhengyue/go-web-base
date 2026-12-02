@@ -34,16 +34,18 @@ h1{font-size:24px;margin:0 0 16px}h2{font-size:17px;margin:0 0 12px}
 label{display:block;font-weight:600;margin:14px 0 4px}
 input,select{width:100%;max-width:420px;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg);font:inherit}
 textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg);font:inherit;resize:vertical}
-button,.btn{display:inline-block;padding:8px 14px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:#fff;font:inherit;cursor:pointer;text-decoration:none;white-space:nowrap}
+button,.btn{display:inline-block;padding:8px 14px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:#fff;font:inherit;line-height:1.2;cursor:pointer;text-decoration:none;white-space:nowrap}
+button:hover,.btn:hover{filter:brightness(.95)}
+/* 链接做成的按钮，悬停时也不能出现下划线 */
+a.btn:hover,a.btn:focus{text-decoration:none}
 button.secondary,.btn.secondary{background:#fff;color:var(--accent)}
 button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
 .btn.danger{background:#fff;color:var(--danger);border-color:var(--danger)}
-button.ok,.btn.ok{background:#fff;color:var(--ok);border-color:var(--ok)}
-button.warn,.btn.warn{background:#fff;color:#b54708;border-color:#f79009}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.03em}
 /* 操作列：按钮与链接横向排开、居中不换行，避免两个字被挤成竖排 */
-.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.actions .btn,.actions button{padding:6px 12px;font-size:13px}
 .actions form{display:inline;margin:0}
 .nowrap{white-space:nowrap}
 code.detail,.detail{display:inline-block;max-width:460px;white-space:normal;word-break:break-all}
