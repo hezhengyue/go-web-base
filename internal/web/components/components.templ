@@ -12,6 +12,30 @@ templ Errors(message string) {
 	<div id="form-errors" class="errors" role="alert">{ message }</div>
 }
 
+// Modal 是全站统一的提示框：成功、告警、失败都用同一个壳，避免有的页面
+// 用横幅、有的页面用整页错误。data-auto-open 由 dialog.js 调 showModal()，
+// 因为原生 <dialog open> 没有遮罩层也不锁焦点。
+templ Modal(tone string, title string, message string) {
+	<dialog class={ "modal " + tone } data-auto-open>
+		<div class="modal-card">
+			<div class="modal-head">
+				<span class="modal-icon" aria-hidden="true">
+					if tone == "success" {
+						✓
+					} else {
+						!
+					}
+				</span>
+				<strong>{ title }</strong>
+			</div>
+			<p class="modal-body">{ message }</p>
+			<form method="dialog" class="modal-acts">
+				<button type="submit">知道了</button>
+			</form>
+		</div>
+	</dialog>
+}
+
 // Pagination preserves existing query parameters by copying url.Values and
 // sanitising the resulting path with templ.URL (never templ.SafeURL).
 templ Pagination(action string, values url.Values, page int, totalPages int) {

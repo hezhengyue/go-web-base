@@ -66,9 +66,17 @@ input[type=checkbox],input[type=radio]{width:auto;max-width:none;margin:0}
 .pagination{display:flex;gap:8px;align-items:center;margin-top:16px}
 code{background:#eef2f7;padding:2px 5px;border-radius:4px}
 
-/* 操作成功提示：写操作后跳转回来时展示一次（flash cookie） */
-.flash{display:flex;align-items:center;gap:10px;background:#ecfdf3;border:1px solid #86efac;color:#166534;padding:12px 14px;border-radius:6px;margin:0 0 16px;font-weight:500}
-.flash-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px;background:#16a34a;color:#fff;font-size:13px;line-height:1}
+/* 统一弹框：操作结果提示、二次确认、整页错误都用同一套壳 */
+dialog.modal{border:0;padding:0;background:transparent;max-width:min(440px,calc(100vw - 32px));width:100%;color:var(--fg)}
+dialog.modal::backdrop{background:rgba(15,23,42,.45);backdrop-filter:blur(1px)}
+dialog.modal .modal-card{background:#fff;border-radius:10px;padding:20px 22px 18px;box-shadow:0 18px 50px rgba(15,23,42,.25)}
+dialog.modal .modal-head{display:flex;align-items:center;gap:10px;font-size:16px}
+dialog.modal .modal-icon{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;background:#16a34a;color:#fff;font-size:14px;line-height:1;flex:0 0 auto}
+dialog.modal.warn .modal-icon{background:#d97706}
+dialog.modal.error .modal-icon{background:var(--danger)}
+dialog.modal .modal-body{margin:12px 0 18px;color:var(--muted);line-height:1.65;word-break:break-word}
+dialog.modal .modal-acts{display:flex;justify-content:flex-end;gap:10px;margin:0}
+dialog.modal .modal-acts button{min-width:88px}
 /* 强制改密提示：比普通提示更醒目，避免用户不知道要先做什么 */
 .alert-warn{background:#fffbeb;border:1px solid #fcd34d;color:#92400e;padding:14px 16px;border-radius:6px;margin:0 0 16px}
 .alert-warn strong{display:block;margin-bottom:6px;font-size:15px}

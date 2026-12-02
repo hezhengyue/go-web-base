@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/a-h/templ"
+	"goweb/internal/web/static"
 )
 
 // Render renders into a bytes.Buffer first. No header, Content-Type or status
@@ -71,8 +72,27 @@ func Error(w http.ResponseWriter, r *http.Request, status int, message string) {
 		_, _ = fmt.Fprintf(w, `<div id="form-errors" class="errors" role="alert">%s</div>`, msg)
 		return
 	}
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>%d</title></head><body><main><h1>%d</h1><p>%s</p><a href="/">返回首页</a></main></body></html>`,
-		status, status, msg)
+	// 整页错误也走弹框，和成功提示、二次确认保持一致的观感。
+	title := "操作未完成"
+	tone := "warn"
+	switch status {
+	case http.StatusForbidden:
+		title, tone = "没有权限", "error"
+	case http.StatusNotFound:
+		title = "页面不存在"
+	case http.StatusServiceUnavailable:
+		title, tone = "服务暂时不可用", "error"
+	}
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">`+
+		`<meta name="viewport" content="width=device-width, initial-scale=1">`+
+		`<title>%d · %s</title><link rel="stylesheet" href="%s">`+
+		`<script src="%s" defer></script></head>`+
+		`<body><dialog class="modal %s" data-auto-open><div class="modal-card">`+
+		`<div class="modal-head"><span class="modal-icon" aria-hidden="true">!</span><strong>%s</strong></div>`+
+		`<p class="modal-body">%s</p>`+
+		`<div class="modal-acts"><a class="btn" href="/">返回首页</a></div>`+
+		`</div></dialog></body></html>`,
+		status, htmlEscape(title), static.Asset("app.css"), static.Asset("dialog.js"), tone, htmlEscape(title), msg)
 }
 
 // IsHTMX reports whether the request was issued by htmx.
