@@ -310,3 +310,61 @@ func Update(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 	}
 	return changed, nil
 }
+
+// ResetDefaults 删除所有已登记配置项，让它们回到代码里的默认值。
+//
+// 采用删除而不是把默认值写进表：默认值是代码的一部分，未来调整默认值后，
+// “恢复默认”应当跟着新默认走，而不是被一行旧值钉死。
+func ResetDefaults(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
+	actor Actor) ([]string, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin settings reset: %w", err)
+	}
+	defer tx.Rollback()
+	qt := q.WithTx(tx)
+	rows, err := qt.ListSettings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read settings: %w", err)
+	}
+	current := Defaults()
+	existing := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if _, ok := DefinitionOf(row.Key); !ok {
+			continue
+		}
+		existing[row.Key] = true
+		current[row.Key] = row.Value
+	}
+	changed := make([]string, 0, len(existing))
+	for _, d := range definitions {
+		if !existing[d.Key] {
+			continue
+		}
+		if err := qt.DeleteSetting(ctx, d.Key); err != nil {
+			return nil, fmt.Errorf("delete setting %s: %w", d.Key, err)
+		}
+		if current[d.Key] != d.Default {
+			changed = append(changed, d.Key)
+		}
+	}
+	if len(changed) == 0 {
+		// 没有任何非默认值，删除默认行也不会改变界面，不写审计噪声。
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("commit settings reset: %w", err)
+		}
+		return changed, nil
+	}
+	if err := audit.New(qt, log).Record(ctx, audit.Event{
+		EventType: "data_change", Module: "settings", Action: "reset", Outcome: "success",
+		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP, UserAgent: actor.UserAgent,
+		RequestID: actor.RequestID, TargetType: "setting", TargetID: strings.Join(changed, ","),
+		Detail: map[string]any{"changed": changed},
+	}); err != nil {
+		return nil, fmt.Errorf("audit settings reset: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit settings reset: %w", err)
+	}
+	return changed, nil
+}

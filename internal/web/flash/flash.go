@@ -29,6 +29,7 @@ var messages = map[string]string{
 	"role_saved":       "角色权限已保存，对该角色下的账号立即生效。",
 	"role_deleted":     "角色已删除。",
 	"settings_saved":   "系统设置已保存。",
+	"settings_reset":   "系统设置已恢复默认值。",
 	"password_changed": "密码修改成功。",
 }
 

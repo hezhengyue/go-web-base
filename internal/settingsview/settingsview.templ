@@ -2,78 +2,51 @@ package settingsview
 
 import (
 	"strconv"
-	"strings"
 
 	"goweb/internal/platform/settings"
 	"goweb/internal/web/components"
 )
 
-// Form 是系统设置页：只读展示当前值，修改走弹框（简单配置修改）。
+// Form 是系统设置页：所有配置直接在一张表单里修改，保存后立即生效。
 // 字段完全由 settings.Definitions() 驱动，加一项配置只需登记一行。
 templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 	<h1>系统设置</h1>
 	<div class="page-mid">
 		<div class="card">
+			<p class="muted settings-tip">保存后立即生效，无需重启进程。</p>
 			@components.Errors(message)
-			<table>
-				<thead><tr><th>配置项</th><th>当前值</th><th>说明</th></tr></thead>
-				<tbody>
-					for _, it := range items {
-						<tr>
-							<td class="nowrap">{ it.Label }</td>
-							if it.Kind == settings.KindIPList && strings.TrimSpace(it.Value) == "" {
-								<td><span class="muted">不限制</span></td>
-							} else if it.Multiline {
-								<td class="pre">{ it.Value }</td>
-							} else {
-								<td>{ it.Value }</td>
+			<form id="settings-form" class="settings-form" method="post" action="/admin/settings">
+				<input type="hidden" name="_csrf" value={ csrf }/>
+				for _, it := range items {
+					<div class="setting">
+						<label for={ "setting-" + it.Key }>{ it.Label }</label>
+						if it.Multiline {
+							<textarea id={ "setting-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) } placeholder="每行一个 IP 或 CIDR，留空表示不限制" disabled?={ !canWrite }>{ it.Value }</textarea>
+						} else if it.Kind == settings.KindInt {
+							<input id={ "setting-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value } disabled?={ !canWrite }/>
+						} else {
+							<input id={ "setting-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite }/>
+						}
+						<p class="muted">
+							{ it.Help }
+							if it.Updated != "" {
+								<span class="setting-updated">最后更新：{ it.Updated }</span>
 							}
-							<td class="muted">
-								{ it.Help }
-								if it.Updated != "" {
-									<span> 最后更新：{ it.Updated }</span>
-								}
-							</td>
-						</tr>
-					}
-				</tbody>
-			</table>
+						</p>
+					</div>
+				}
+			</form>
 			if canWrite {
-				<div class="acts" style="margin-top:14px">
-					<button type="button" hx-get="/admin/settings/dialog" hx-target="#dialog-slot" hx-swap="innerHTML">修改配置</button>
+				<div class="settings-acts">
+					<form method="post" action="/admin/settings/reset" data-confirm="确认把所有系统设置恢复为默认值？当前的白名单、锁定策略和站点名称都会被清除。" data-confirm-tone="danger">
+						<input type="hidden" name="_csrf" value={ csrf }/>
+						<button type="submit" class="secondary">恢复默认配置</button>
+					</form>
+					<button type="submit" form="settings-form">保存设置</button>
 				</div>
 			} else {
 				<p class="muted">当前账号只有查看权限（settings:read）。</p>
 			}
 		</div>
 	</div>
-}
-
-// Dialog 是修改配置的弹框；保存成功由服务端 HX-Redirect 回设置页并带 Toast。
-templ Dialog(csrf string, items []settings.Item) {
-	<dialog class="modal" data-auto-open>
-		<div class="modal-card">
-			<div class="modal-head"><strong>修改配置</strong></div>
-			<p class="muted">保存后立即生效，无需重启进程。</p>
-			<div id="dialog-errors" class="errors" role="alert"></div>
-			<form method="post" action="/admin/settings" hx-post="/admin/settings" hx-target="#dialog-errors" hx-swap="innerHTML">
-				<input type="hidden" name="_csrf" value={ csrf }/>
-				for _, it := range items {
-					<label for={ "dialog-" + it.Key }>{ it.Label }</label>
-					if it.Multiline {
-						<textarea id={ "dialog-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) }>{ it.Value }</textarea>
-					} else if it.Kind == settings.KindInt {
-						<input id={ "dialog-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value }/>
-					} else {
-						<input id={ "dialog-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off"/>
-					}
-					<p class="muted">{ it.Help }</p>
-				}
-				<div class="modal-acts">
-					<button type="button" class="secondary" data-dialog-close>取消</button>
-					<button type="submit">保存</button>
-				</div>
-			</form>
-		</div>
-	</dialog>
 }

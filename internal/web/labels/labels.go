@@ -60,6 +60,8 @@ func Action(v string) string {
 		return "新建"
 	case "update":
 		return "修改"
+	case "reset":
+		return "恢复默认"
 	case "delete":
 		return "删除"
 	case "reset_password":

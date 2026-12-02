@@ -160,7 +160,7 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 | `GET/POST /admin/users/{id}/roles` | `users:write` | 下拉选择唯一角色；不能分配 admin、不能分配超出自己权限的角色、不能改自己的角色 |
 | `/admin/roles`、`/admin/roles/new`、`POST /admin/roles`、`/admin/roles/{id}` | 仅超级管理员 | 角色与权限配置：模块三态（无/只读/管理）、改说明与权限、删除；名称创建后不可改、不可重名；不注册 roles:* 权限点 |
 | `/admin/audit` | `audit:read` | 审计日志（只读） |
-| `/admin/settings` | `settings:read` / `settings:write` | 系统设置：站点名称、登录 IP 白名单、失败锁定次数与时长；保存立即生效 |
+| `/admin/settings`、`POST /admin/settings`、`POST /admin/settings/reset` | `settings:read` / `settings:write` | 系统设置：一页表单直接改站点名称、登录 IP 白名单、失败锁定次数与时长；支持恢复默认；保存立即生效 |
 
 约定：业务路由占根路径（`/orders`、`/projects`…），系统内置模块统一收口到 `/admin/*`。导航由 `internal/web/layouts/nav.go` 的 `NavItem` 表驱动 —— `Group` 决定归入「业务」还是「系统管理」分组，`Permission` 为空表示所有已登录用户可见，`AdminOnly` 表示只对超级管理员渲染；渲染时按 session 权限过滤并按当前路径加 `active` 高亮。
 
@@ -216,6 +216,8 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 | `login_lock_threshold` | 连续密码错误多少次锁定账号，默认 5，0 关闭 |
 | `login_lock_minutes` | 锁定时长（分钟），默认 15，0 表示永久锁定 |
 
+- 页面是一张表单：所有字段直接编辑，点「保存设置」提交；校验失败会保留刚填的内容并提示原因，不再走弹框。
+- 「恢复默认配置」会删除 `app_settings` 中所有已登记键，让值回到代码里的默认值（而不是写回一份旧默认值），并写一条 `settings/reset` 审计。
 - 提交未登记的键、超长文本、越界数值、非法 IP/CIDR 都会被拒绝，事务回滚，库里保持原值；站点名称**留空表示恢复默认的 `GoWeb`**，白名单留空表示不限制。
 - 保存白名单时会检查是否包含当前操作者 IP，不包含直接拒绝，避免自锁。
 - 保存只有真正发生变化的键才落库并写一条 `settings/update` 审计（`changed` 列出改动的键）；无变化的保存不产生审计噪声。

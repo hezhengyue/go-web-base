@@ -203,10 +203,10 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("POST /admin/roles/{id}", adminOnly(usersRoutes))
 	business.Handle("POST /admin/roles/{id}/delete", adminOnly(usersRoutes))
 	business.Handle("GET /admin/audit", need(rbac.PermAuditRead, auditH.Routes()))
-	// 系统设置：读权限看表单，写权限才能保存。保存立即生效，无需重启。
+	// 系统设置：读权限看表单，写权限才能保存或恢复默认。保存立即生效，无需重启。
 	business.Handle("GET /admin/settings", need(rbac.PermSettingsRead, settingsRoutes))
-	business.Handle("GET /admin/settings/dialog", need(rbac.PermSettingsWrite, settingsRoutes))
 	business.Handle("POST /admin/settings", need(rbac.PermSettingsWrite, settingsRoutes))
+	business.Handle("POST /admin/settings/reset", need(rbac.PermSettingsWrite, settingsRoutes))
 
 	isTrusted := cfg.IsTrustedProxy
 	// Order matters: resolve the client IP, then derive/validate the request

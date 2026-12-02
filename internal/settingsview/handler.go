@@ -1,4 +1,4 @@
-// Package settingsview 渲染系统设置页：站点名称、登录页公告等文案类配置。
+// Package settingsview 渲染系统设置页：所有配置在一张表单里直接修改、保存。
 package settingsview
 
 import (
@@ -6,11 +6,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/settings"
 	"goweb/internal/store"
-	"goweb/internal/web/components"
 	"goweb/internal/web/flash"
 	"goweb/internal/web/httpx"
 	"goweb/internal/web/layouts"
@@ -33,25 +33,33 @@ func New(db *sql.DB, q *store.Queries, st *settings.Store, log *slog.Logger) *Ha
 func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/settings", h.form)
-	mux.HandleFunc("GET /admin/settings/dialog", h.dialog)
 	mux.HandleFunc("POST /admin/settings", h.save)
+	mux.HandleFunc("POST /admin/settings/reset", h.reset)
 	return mux
 }
 
 func (h *Handler) form(w http.ResponseWriter, r *http.Request) {
+	h.renderForm(w, r, http.StatusOK, h.st.Items(), "")
+}
+
+// renderForm 统一渲染整页表单。校验失败时把用户刚提交的值带回输入框，
+// 避免改了一大段后因为一个小错误被清空。
+func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int, items []settings.Item, message string) {
 	s := ctxutil.Session(r.Context())
-	view := Form(s.CSRF, h.st.Items(), s.HasPermission("settings:write"), "")
-	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("系统设置", r.URL.Path, s, view)); err != nil {
+	view := Form(s.CSRF, items, s.HasPermission("settings:write"), message)
+	if err := httpx.RenderOr500(w, r, status, layouts.Layout("系统设置", r.URL.Path, s, view)); err != nil {
 		h.log.Error("render settings", "error", err)
 	}
 }
 
-// dialog 只渲染修改配置弹框，由设置页 hx-get 到 #dialog-slot。
-func (h *Handler) dialog(w http.ResponseWriter, r *http.Request) {
-	s := ctxutil.Session(r.Context())
-	if err := httpx.RenderOr500(w, r, http.StatusOK, Dialog(s.CSRF, h.st.Items())); err != nil {
-		h.log.Error("render settings dialog", "error", err)
+// submittedItems 覆盖表单里真实提交的值，未提交项保持当前值。
+func submittedItems(items []settings.Item, form url.Values) []settings.Item {
+	for i := range items {
+		if form.Has(items[i].Key) {
+			items[i].Value = form.Get(items[i].Key)
+		}
 	}
+	return items
 }
 
 func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
@@ -67,12 +75,9 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 			values[d.Key] = r.PostFormValue(d.Key)
 		}
 	}
-	if _, err := settings.Update(r.Context(), h.db, h.q, h.log, values, settings.Actor{
-		ID: s.UserID, Name: s.Username, IP: ctxutil.ClientIP(r.Context()),
-		UserAgent: r.UserAgent(), RequestID: ctxutil.RequestID(r.Context()),
-	}); err != nil {
+	if _, err := settings.Update(r.Context(), h.db, h.q, h.log, values, h.actor(r)); err != nil {
 		if errors.Is(err, settings.ErrInvalidSetting) {
-			h.writeError(w, r, err.Error())
+			h.renderForm(w, r, http.StatusBadRequest, submittedItems(h.st.Items(), r.PostForm), err.Error())
 			return
 		}
 		h.log.Error("save settings", "error", err)
@@ -93,12 +98,29 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)
 }
 
-func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, message string) {
-	if httpx.IsHTMX(r) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusUnprocessableEntity)
-		_ = components.Errors(message).Render(r.Context(), w)
+// reset 删除已登记的配置项，让所有设置回到代码默认值。
+func (h *Handler) reset(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
 		return
 	}
-	httpx.Error(w, r, http.StatusBadRequest, message)
+	s := ctxutil.Session(r.Context())
+	if _, err := settings.ResetDefaults(r.Context(), h.db, h.q, h.log, h.actor(r)); err != nil {
+		h.log.Error("reset settings", "error", err)
+		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
+		return
+	}
+	if err := h.st.Load(r.Context()); err != nil {
+		h.log.Error("refresh settings cache", "error", err)
+	}
+	layouts.SetSiteName(h.st.Get("site_name"))
+	flash.Set(w, "settings_reset", s.SecureCookie)
+	http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)
+}
+
+func (h *Handler) actor(r *http.Request) settings.Actor {
+	s := ctxutil.Session(r.Context())
+	return settings.Actor{
+		ID: s.UserID, Name: s.Username, IP: ctxutil.ClientIP(r.Context()),
+		UserAgent: r.UserAgent(), RequestID: ctxutil.RequestID(r.Context()),
+	}
 }

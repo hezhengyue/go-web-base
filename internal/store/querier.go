@@ -27,6 +27,7 @@ type Querier interface {
 	DeleteRolePermissions(ctx context.Context, roleID int64) error
 	DeleteSessionByTokenHash(ctx context.Context, tokenHash string) error
 	DeleteSessionsForUser(ctx context.Context, userID int64) error
+	DeleteSetting(ctx context.Context, key string) error
 	DeleteUserRoles(ctx context.Context, userID int64) error
 	GetRoleByCode(ctx context.Context, code string) (Role, error)
 	GetRoleByID(ctx context.Context, id int64) (Role, error)

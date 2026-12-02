@@ -49,6 +49,9 @@ func TestSettingsPermissions(t *testing.T) {
 	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), readerCookie, readerCSRF, false); rec.Code != http.StatusForbidden {
 		t.Fatalf("settings reader POST = %d, want 403", rec.Code)
 	}
+	if rec := request(h, http.MethodPost, "/admin/settings/reset", nil, readerCookie, readerCSRF, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("settings reader reset = %d, want 403", rec.Code)
+	}
 
 	// 没有角色的账号一个权限点都没有，连设置页的读都不行。
 	if _, err := q.CreateUser(ctx, store.CreateUserParams{
@@ -163,5 +166,66 @@ func TestSettingsValidation(t *testing.T) {
 	dash := request(h, http.MethodGet, "/account", nil, cookie, "", false)
 	if !strings.Contains(dash.Body.String(), "系统设置") {
 		t.Fatal("admin nav is missing 系统设置")
+	}
+}
+
+// 恢复默认会清空已登记配置行，页面与进程内缓存都回到代码默认值，并写 reset 审计。
+func TestSettingsResetDefaults(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { layouts.SetSiteName("GoWeb") })
+
+	form := url.Values{
+		"site_name":            {"临时站点"},
+		"login_ip_whitelist":   {"192.0.2.0/24"},
+		"login_lock_threshold": {"3"},
+		"login_lock_minutes":   {"30"},
+	}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("seed settings = %d %s", rec.Code, rec.Body.String())
+	}
+
+	reset := request(h, http.MethodPost, "/admin/settings/reset", nil, cookie, csrf, false)
+	if reset.Code != http.StatusSeeOther || reset.Header().Get("Location") != "/admin/settings" {
+		t.Fatalf("reset settings = %d %q %s", reset.Code, reset.Header().Get("Location"), reset.Body.String())
+	}
+
+	var rows int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM app_settings WHERE key IN
+		 ('site_name', 'login_ip_whitelist', 'login_lock_threshold', 'login_lock_minutes')`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("app_settings rows after reset = %d, want 0", rows)
+	}
+
+	page := request(h, http.MethodGet, "/admin/settings", nil, cookie, "", false)
+	body := page.Body.String()
+	for _, want := range []string{
+		`id="settings-form"`,
+		`name="site_name" type="text" value="GoWeb"`,
+		`name="login_lock_threshold" type="number" min="0" max="100" step="1" value="5"`,
+		`name="login_lock_minutes" type="number" min="0" max="10080" step="1" value="15"`,
+		`action="/admin/settings/reset"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("settings page after reset missing %q", want)
+		}
+	}
+
+	var auditCount int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM audit_logs WHERE module = 'settings' AND action = 'reset' AND actor_name = 'admin'`).Scan(&auditCount); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount != 1 {
+		t.Fatalf("settings reset audit rows = %d, want 1", auditCount)
 	}
 }
