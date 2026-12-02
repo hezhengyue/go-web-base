@@ -43,7 +43,7 @@ func PaginationWindow(page, totalPages int) []PageLink {
 
 	links := make([]PageLink, 0, len(ordered)+4)
 	if page > 1 {
-		links = append(links, PageLink{Page: page - 1, Label: "Previous"})
+		links = append(links, PageLink{Page: page - 1, Label: "上一页"})
 	}
 	prev := 0
 	for _, p := range ordered {
@@ -54,7 +54,7 @@ func PaginationWindow(page, totalPages int) []PageLink {
 		prev = p
 	}
 	if page < totalPages {
-		links = append(links, PageLink{Page: page + 1, Label: "Next"})
+		links = append(links, PageLink{Page: page + 1, Label: "下一页"})
 	}
 	return links
 }

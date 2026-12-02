@@ -8,15 +8,18 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/a-h/templ"
 	"goweb/internal/config"
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/dberr"
+	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/session"
 	"goweb/internal/store"
 	"goweb/internal/web/components"
+	"goweb/internal/web/flash"
 	"goweb/internal/web/httpx"
 	"goweb/internal/web/layouts"
 )
@@ -40,27 +43,81 @@ func New(db *sql.DB, q *store.Queries, sm *session.Manager, rec *audit.Recorder,
 }
 
 // Routes returns the users sub-router.
+//
+// 权限只有模块级的 read/write：用户管理下的建号、改资料、启停、重置密码、
+// 分配角色都属于 users:write；角色与权限的配置只对超级管理员开放（路由层
+// 用 middleware.RequireAdmin 守住），没有 roles:* 权限点。
 func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /users", h.list)
-	mux.HandleFunc("GET /users/new", h.newForm)
-	mux.HandleFunc("POST /users", h.create)
-	mux.HandleFunc("POST /users/{id}/status", h.setStatus)
-	mux.HandleFunc("GET /users/{id}/roles", h.rolesForm)
-	mux.HandleFunc("POST /users/{id}/roles", h.updateRoles)
-	mux.HandleFunc("GET /users/{id}/reset-password", h.resetForm)
-	mux.HandleFunc("POST /users/{id}/reset-password", h.resetPassword)
-	mux.HandleFunc("GET /roles", h.roleList)
-	mux.HandleFunc("GET /change-password", h.changeForm)
-	mux.HandleFunc("POST /change-password", h.changePassword)
+	mux.HandleFunc("GET /admin/users", h.list)
+	mux.HandleFunc("GET /admin/users/new", h.newForm)
+	mux.HandleFunc("POST /admin/users", h.create)
+	mux.HandleFunc("GET /admin/users/{id}/edit", h.editForm)
+	mux.HandleFunc("POST /admin/users/{id}/edit", h.updateProfile)
+	mux.HandleFunc("GET /admin/users/{id}/password", h.resetForm)
+	mux.HandleFunc("POST /admin/users/{id}/password", h.resetPassword)
+	mux.HandleFunc("POST /admin/users/{id}/status", h.setStatus)
+	mux.HandleFunc("GET /admin/users/{id}/roles", h.rolesForm)
+	mux.HandleFunc("POST /admin/users/{id}/roles", h.setRole)
+	mux.HandleFunc("GET /admin/roles", h.roleList)
+	mux.HandleFunc("GET /admin/roles/new", h.roleNew)
+	mux.HandleFunc("POST /admin/roles", h.roleCreate)
+	mux.HandleFunc("GET /admin/roles/{id}", h.roleEdit)
+	mux.HandleFunc("POST /admin/roles/{id}", h.roleUpdate)
+	mux.HandleFunc("POST /admin/roles/{id}/delete", h.roleDelete)
+	mux.HandleFunc("GET /account", h.account)
+	mux.HandleFunc("POST /account/password", h.changePassword)
 	return mux
+}
+
+// actor 把会话与请求信息打包成服务层的授权主体。
+func (h *Handler) actor(r *http.Request) Actor {
+	s := ctxutil.Session(r.Context())
+	return Actor{
+		ID: s.UserID, Name: s.Username,
+		IP: ctxutil.ClientIP(r.Context()), UserAgent: r.UserAgent(),
+		RequestID: ctxutil.RequestID(r.Context()),
+		Role:      s.RoleCode(), Permissions: s.Permissions,
+	}
 }
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request, title string, view templ.Component) {
 	s := ctxutil.Session(r.Context())
-	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout(title, s, view)); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout(title, r.URL.Path, s, view)); err != nil {
 		h.log.Error("render page", "title", title, "error", err)
 	}
+}
+
+// assignableRoles 返回当前操作者可以分配的角色。超级管理员拿到全部；普通
+// 管理员只拿到"现有且每一项权限都不超过自己"的角色 —— 与服务层
+// assignableRole 的 Covers 判断一致，避免下拉框里出现选了也保存不了的项。
+func (h *Handler) assignableRoles(r *http.Request) ([]store.Role, error) {
+	a := h.actor(r)
+	all, err := h.q.ListRoles(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	if a.IsAdmin() {
+		return all, nil
+	}
+	out := make([]store.Role, 0, len(all))
+	for _, role := range all {
+		if role.Code == rbac.SystemAdminCode {
+			continue
+		}
+		rows, err := h.q.ListRolePermissions(r.Context(), role.ID)
+		if err != nil {
+			return nil, err
+		}
+		perms := make([]string, 0, len(rows))
+		for _, row := range rows {
+			perms = append(perms, row.Permission)
+		}
+		if rbac.Covers(a.Permissions, perms) {
+			out = append(out, role)
+		}
+	}
+	return out, nil
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -83,38 +140,73 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		h.backendError(w, r, err)
 		return
 	}
+	a := h.actor(r)
 	s := ctxutil.Session(r.Context())
-	h.page(w, r, "Users", List(rows, s.CSRF, keyword, status, page, totalPages, count, s.HasPermission("users:write")))
+	h.page(w, r, "用户管理", List(rows, s.CSRF, keyword, status, page, totalPages, count,
+		a.Can(rbac.PermUsersWrite)))
 }
 
 func (h *Handler) newForm(w http.ResponseWriter, r *http.Request) {
-	roles, err := h.q.ListRoles(r.Context())
+	roles, err := h.assignableRoles(r)
 	if err != nil {
 		h.backendError(w, r, err)
 		return
 	}
-	h.page(w, r, "New user", NewUser(ctxutil.Session(r.Context()).CSRF, roles, ""))
+	h.page(w, r, "新建用户", NewUser(ctxutil.Session(r.Context()).CSRF, roles, ""))
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if !httpx.ParseForm(w, r) {
 		return
 	}
-	s := ctxutil.Session(r.Context())
-	_, err := CreateUserTx(r.Context(), h.db, h.q, h.log, CreateUserInput{
+	if _, err := CreateUserTx(r.Context(), h.db, h.q, h.log, CreateUserInput{
 		Username: r.PostFormValue("username"), DisplayName: r.PostFormValue("display_name"),
-		Password: r.PostFormValue("password"), RoleCodes: r.PostForm["roles"],
-		ActorID: s.UserID, ActorName: s.Username, IP: ctxutil.ClientIP(r.Context()),
-		UserAgent: r.UserAgent(), RequestID: ctxutil.RequestID(r.Context()),
-	})
+		Password: r.PostFormValue("password"), RoleID: formRoleID(r),
+		Actor: h.actor(r),
+	}); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.flash(w, r, "user_created")
+	h.redirectAfterWrite(w, r, "/admin/users")
+}
+
+func (h *Handler) editForm(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	user, err := h.q.GetUserByID(r.Context(), id)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
 	}
-	// The create audit row is written inside CreateUserTx so it commits or
-	// rolls back atomically with the user and role assignments. Do not record
-	// it again here — that would produce a duplicate event.
-	h.redirectAfterWrite(w, r, "/users")
+	// 读页面同样受目标账号保护：普通管理员打不开超级管理员的编辑/重置/
+	// 角色页面，而不是等提交后才吃 403。
+	if _, err := guardTarget(r.Context(), h.q, h.actor(r), id); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.page(w, r, "编辑用户", EditProfile(ctxutil.Session(r.Context()).CSRF, id, user.Username, user.DisplayName, ""))
+}
+
+func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := UpdateProfileTx(r.Context(), h.db, h.q, h.log, id,
+		r.PostFormValue("display_name"), h.actor(r)); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.flash(w, r, "profile_saved")
+	h.redirectAfterWrite(w, r, "/admin/users")
 }
 
 func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
@@ -126,9 +218,8 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s := ctxutil.Session(r.Context())
-	if err := SetStatusTx(r.Context(), h.db, h.q, h.log, id, r.PostFormValue("next_status"),
-		s.UserID, s.Username, ctxutil.ClientIP(r.Context()), r.UserAgent(), ctxutil.RequestID(r.Context())); err != nil {
+	if err := SetStatusTx(r.Context(), h.db, h.q, h.log, id,
+		r.PostFormValue("next_status"), h.actor(r)); err != nil {
 		h.writeError(w, r, err)
 		return
 	}
@@ -137,7 +228,8 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	v.Set("q", r.PostFormValue("q"))
 	v.Set("status", r.PostFormValue("status"))
 	v.Set("page", r.PostFormValue("page"))
-	h.redirectAfterWrite(w, r, "/users?"+v.Encode())
+	h.flash(w, r, "status_saved")
+	h.redirectAfterWrite(w, r, "/admin/users?"+v.Encode())
 }
 
 func (h *Handler) rolesForm(w http.ResponseWriter, r *http.Request) {
@@ -151,20 +243,28 @@ func (h *Handler) rolesForm(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	roles, err := h.q.ListRoles(r.Context())
+	if _, err := guardTarget(r.Context(), h.q, h.actor(r), id); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	roles, err := h.assignableRoles(r)
 	if err != nil {
 		h.backendError(w, r, err)
 		return
 	}
-	assigned, err := h.q.ListRoleCodesForUser(r.Context(), id)
+	assigned, err := h.q.ListRolesForUser(r.Context(), id)
 	if err != nil {
 		h.backendError(w, r, err)
 		return
 	}
-	h.page(w, r, "User roles", EditRoles(ctxutil.Session(r.Context()).CSRF, id, user.Username, roles, assigned, ""))
+	var current int64
+	if len(assigned) > 0 {
+		current = assigned[0].ID
+	}
+	h.page(w, r, "分配角色", EditRole(ctxutil.Session(r.Context()).CSRF, id, user.Username, roles, current, ""))
 }
 
-func (h *Handler) updateRoles(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) setRole(w http.ResponseWriter, r *http.Request) {
 	if !httpx.ParseForm(w, r) {
 		return
 	}
@@ -173,13 +273,12 @@ func (h *Handler) updateRoles(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s := ctxutil.Session(r.Context())
-	if err := UpdateRolesTx(r.Context(), h.db, h.q, h.log, id, r.PostForm["roles"],
-		s.UserID, s.Username, ctxutil.ClientIP(r.Context()), r.UserAgent(), ctxutil.RequestID(r.Context())); err != nil {
+	if err := SetRoleTx(r.Context(), h.db, h.q, h.log, id, formRoleID(r), h.actor(r)); err != nil {
 		h.writeError(w, r, err)
 		return
 	}
-	h.redirectAfterWrite(w, r, "/users")
+	h.flash(w, r, "role_assigned")
+	h.redirectAfterWrite(w, r, "/admin/users")
 }
 
 func (h *Handler) resetForm(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +292,11 @@ func (h *Handler) resetForm(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	h.page(w, r, "Reset password", ResetPassword(ctxutil.Session(r.Context()).CSRF, id, user.Username, ""))
+	if _, err := guardTarget(r.Context(), h.q, h.actor(r), id); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.page(w, r, "重置密码", ResetPassword(ctxutil.Session(r.Context()).CSRF, id, user.Username, ""))
 }
 
 func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
@@ -205,13 +308,15 @@ func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s := ctxutil.Session(r.Context())
-	if err := ResetPasswordTx(r.Context(), h.db, h.q, h.log, id, r.PostFormValue("password"),
-		s.UserID, s.Username, ctxutil.ClientIP(r.Context()), r.UserAgent(), ctxutil.RequestID(r.Context())); err != nil {
+	// 勾选框语义：勾了才强制下次登录改密（当作临时密码），不勾就是长期密码。
+	forceChange := r.PostFormValue("must_change") != ""
+	if err := ResetPasswordTx(r.Context(), h.db, h.q, h.log, id,
+		r.PostFormValue("password"), forceChange, h.actor(r)); err != nil {
 		h.writeError(w, r, err)
 		return
 	}
-	h.redirectAfterWrite(w, r, "/users")
+	h.flash(w, r, "password_reset")
+	h.redirectAfterWrite(w, r, "/admin/users")
 }
 
 func (h *Handler) roleList(w http.ResponseWriter, r *http.Request) {
@@ -231,12 +336,166 @@ func (h *Handler) roleList(w http.ResponseWriter, r *http.Request) {
 			perms[role.ID] = append(perms[role.ID], row.Permission)
 		}
 	}
-	h.page(w, r, "Roles", RoleList(roles, perms))
+	h.page(w, r, "角色与权限", RoleList(roles, perms))
 }
 
-func (h *Handler) changeForm(w http.ResponseWriter, r *http.Request) {
+// levelsFromForm 读取「模块 → 无/只读/管理」三选一的提交值。
+func levelsFromForm(r *http.Request) map[string]string {
+	out := make(map[string]string, len(rbac.Modules()))
+	for _, m := range rbac.Modules() {
+		out[m.Key] = r.PostFormValue("level:" + m.Key)
+	}
+	return out
+}
+
+func (h *Handler) roleNew(w http.ResponseWriter, r *http.Request) {
+	h.page(w, r, "新建角色", RoleNew(ctxutil.Session(r.Context()).CSRF, rbac.Modules(), ""))
+}
+
+func (h *Handler) roleCreate(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	perms, err := rbac.PermissionsFromLevels(levelsFromForm(r))
+	if err != nil {
+		h.writeError(w, r, fmt.Errorf("%w：%v", ErrInvalidInput, err))
+		return
+	}
+	if _, err := CreateRoleTx(r.Context(), h.db, h.q, h.log, RoleInput{
+		Name:        r.PostFormValue("name"),
+		Description: r.PostFormValue("description"), Permissions: perms,
+		Actor: h.actor(r),
+	}); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.flash(w, r, "role_created")
+	h.redirectAfterWrite(w, r, "/admin/roles")
+}
+
+func (h *Handler) roleEdit(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	role, err := h.q.GetRoleByID(r.Context(), id)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	perms, err := h.q.ListRolePermissions(r.Context(), id)
+	if err != nil {
+		h.backendError(w, r, err)
+		return
+	}
+	// 超级管理员在运行期拥有代码里注册的全部权限（UserPermissions 对系统角色
+	// 直接返回全量），但库里通常只存了内置那几条。详情页要与实际生效一致，
+	// 否则以后新增模块时界面会显示「无权限」，误导配置者。
+	assigned := make([]string, 0, len(perms))
+	if rbac.IsSystemRole(role.Code) {
+		assigned = append(assigned, rbac.Codes()...)
+	} else {
+		for _, p := range perms {
+			assigned = append(assigned, p.Permission)
+		}
+	}
+	inUse, err := h.q.CountRoleUsers(r.Context(), id)
+	if err != nil {
+		h.backendError(w, r, err)
+		return
+	}
+	h.page(w, r, "角色详情", RoleEdit(ctxutil.Session(r.Context()).CSRF, role, assigned, rbac.Modules(), inUse, ""))
+}
+
+func (h *Handler) roleUpdate(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	perms, err := rbac.PermissionsFromLevels(levelsFromForm(r))
+	if err != nil {
+		h.writeError(w, r, fmt.Errorf("%w：%v", ErrInvalidInput, err))
+		return
+	}
+	// 名称创建后不可修改：一律以库里的名称为准，表单里即使夹带了别的名字
+	// 也不会被采纳（服务层还会再校验一次）。
+	role, err := h.q.GetRoleByID(r.Context(), id)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if err := UpdateRoleTx(r.Context(), h.db, h.q, h.log, id, RoleInput{
+		Name: role.Name, Description: r.PostFormValue("description"),
+		Permissions: perms,
+		Actor:       h.actor(r),
+	}); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.flash(w, r, "role_saved")
+	h.redirectAfterWrite(w, r, fmt.Sprintf("/admin/roles/%d", id))
+}
+
+func (h *Handler) roleDelete(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := DeleteRoleTx(r.Context(), h.db, h.q, h.log, id, h.actor(r)); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.flash(w, r, "role_deleted")
+	h.redirectAfterWrite(w, r, "/admin/roles")
+}
+
+// account 渲染个人中心：账号信息 + 修改密码。
+// 角色展示的是角色名称（而不是内部代码），与用户管理里的显示保持一致。
+func (h *Handler) account(w http.ResponseWriter, r *http.Request) {
 	s := ctxutil.Session(r.Context())
-	h.page(w, r, "Change password", ChangePassword(s.CSRF, s.MustChangePassword, ""))
+	roleNames, err := h.roleNames(r, s.Roles)
+	if err != nil {
+		h.backendError(w, r, err)
+		return
+	}
+	h.page(w, r, "个人中心", Account(
+		s.CSRF, s.Username, s.DisplayName, s.Status, roleNames,
+		s.MustChangePassword, "",
+	))
+}
+
+// roleNames 把角色代码翻译成角色名称。角色被删掉或改名时名称以库里为准，
+// 查不到就退回代码本身，界面上不会出现空白。
+func (h *Handler) roleNames(r *http.Request, codes []string) ([]string, error) {
+	if len(codes) == 0 {
+		return nil, nil
+	}
+	roles, err := h.q.ListRoles(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	byCode := make(map[string]string, len(roles))
+	for _, role := range roles {
+		byCode[role.Code] = role.Name
+	}
+	out := make([]string, 0, len(codes))
+	for _, code := range codes {
+		if name, ok := byCode[code]; ok && name != "" {
+			out = append(out, name)
+			continue
+		}
+		out = append(out, code)
+	}
+	return out, nil
 }
 
 func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
@@ -244,6 +503,11 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := ctxutil.Session(r.Context())
+	// 两次输入不一致在本地就能判定，不必让 bcrypt 与事务白跑一趟。
+	if r.PostFormValue("new_password") != r.PostFormValue("new_password_confirm") {
+		h.writeError(w, r, ErrPasswordMismatch)
+		return
+	}
 	token, _, err := ChangePasswordTx(r.Context(), h.db, h.q, h.log, s.UserID,
 		r.PostFormValue("current_password"), r.PostFormValue("new_password"),
 		ctxutil.ClientIP(r.Context()), r.UserAgent(), h.cfg.SessionTTL, h.cfg.CookieSecure)
@@ -252,7 +516,13 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.sm.SetCookie(w, token)
-	h.redirectAfterWrite(w, r, "/dashboard")
+	h.flash(w, r, "password_changed")
+	h.redirectAfterWrite(w, r, "/account")
+}
+
+// flash 写一条一次性成功提示：下一次页面渲染时展示一次，刷新后不再出现。
+func (h *Handler) flash(w http.ResponseWriter, r *http.Request, code string) {
+	flash.Set(w, code, ctxutil.Session(r.Context()).SecureCookie)
 }
 
 // redirectAfterWrite completes a successful mutation. An htmx request must
@@ -271,9 +541,23 @@ func pathID(r *http.Request) (int64, error) {
 	return strconv.ParseInt(r.PathValue("id"), 10, 64)
 }
 
+// formRoleID 读取表单里的角色主键。空值表示"暂不分配/不分配"；无法解析时返回
+// -1，让服务层按「角色不存在」拒绝，而不是静默把账号的角色清空。
+func formRoleID(r *http.Request) int64 {
+	raw := strings.TrimSpace(r.PostFormValue("role_id"))
+	if raw == "" {
+		return 0
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return -1
+	}
+	return id
+}
+
 func (h *Handler) backendError(w http.ResponseWriter, r *http.Request, err error) {
 	h.log.Error("database error", "error", err, "path", r.URL.Path)
-	httpx.Error(w, r, http.StatusServiceUnavailable, "service temporarily unavailable")
+	httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 }
 
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
@@ -281,14 +565,26 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	status := http.StatusBadRequest
 	switch {
 	case errors.Is(err, ErrDuplicateUsername):
-		message = "username already exists"
+		message = "用户名已存在，请换一个"
+	case errors.Is(err, ErrDuplicateRoleName):
+		message = "角色名称已存在，请换一个"
 	case errors.Is(err, ErrUnknownRole):
 		message = err.Error()
 	case errors.Is(err, ErrInvalidPassword):
-		message = "current password is incorrect"
-	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrLastAdmin):
+		message = "当前密码不正确"
+	// 越权失败一律 403，并给出可读原因（不暴露目标账号的权限清单）。
+	// ErrForbidden 同时用于"不能动超级管理员账号"和"不能改自己的角色"，
+	// 用统一文案避免把两种情形说反。
+	case errors.Is(err, ErrForbidden):
+		status = http.StatusForbidden
+		message = "权限不足，无法执行该操作"
+	case errors.Is(err, ErrGrantScope), errors.Is(err, ErrSystemRoleAssignment):
+		status = http.StatusForbidden
 		message = err.Error()
-	case errors.Is(err, ErrUserNotFound), dberr.IsNotFound(err):
+	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrLastAdmin), errors.Is(err, ErrPasswordMismatch),
+		errors.Is(err, ErrSystemRole), errors.Is(err, ErrRoleInUse), errors.Is(err, ErrRoleNameImmutable):
+		message = err.Error()
+	case errors.Is(err, ErrUserNotFound), errors.Is(err, ErrRoleNotFound), dberr.IsNotFound(err):
 		http.NotFound(w, r)
 		return
 	default:

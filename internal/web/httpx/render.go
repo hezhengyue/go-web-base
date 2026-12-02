@@ -32,7 +32,7 @@ func Render(w http.ResponseWriter, r *http.Request, status int, c templ.Componen
 func RenderOr500(w http.ResponseWriter, r *http.Request, status int, c templ.Component) error {
 	var buf bytes.Buffer
 	if err := c.Render(r.Context(), &buf); err != nil {
-		Error(w, r, http.StatusInternalServerError, "internal server error")
+		Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		return fmt.Errorf("render template: %w", err)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -48,9 +48,9 @@ func ParseForm(w http.ResponseWriter, r *http.Request) bool {
 	if err := r.ParseForm(); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			http.Error(w, "request entity too large", http.StatusRequestEntityTooLarge)
+			http.Error(w, "请求内容过大", http.StatusRequestEntityTooLarge)
 		} else {
-			http.Error(w, "bad request", http.StatusBadRequest)
+			http.Error(w, "请求参数不合法", http.StatusBadRequest)
 		}
 		return false
 	}
@@ -71,7 +71,7 @@ func Error(w http.ResponseWriter, r *http.Request, status int, message string) {
 		_, _ = fmt.Fprintf(w, `<div id="form-errors" class="errors" role="alert">%s</div>`, msg)
 		return
 	}
-	_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><title>%d</title></head><body><main><h1>%d</h1><p>%s</p><a href="/">Home</a></main></body></html>`,
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>%d</title></head><body><main><h1>%d</h1><p>%s</p><a href="/">返回首页</a></main></body></html>`,
 		status, status, msg)
 }
 

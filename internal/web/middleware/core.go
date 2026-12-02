@@ -51,7 +51,7 @@ func Recover(log *slog.Logger) func(http.Handler) http.Handler {
 				for _, h := range []string{"HX-Retarget", "HX-Reswap", "HX-Redirect", "Location"} {
 					w.Header().Del(h)
 				}
-				httpx.Error(w, r, http.StatusInternalServerError, "internal server error")
+				httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 			}()
 			next.ServeHTTP(w, r)
 		})

@@ -10,7 +10,8 @@ import (
 )
 
 const assignUserRole = `-- name: AssignUserRole :exec
-INSERT INTO user_roles (user_id, role_id) VALUES (?, ?) ON CONFLICT DO NOTHING
+INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)
+ON CONFLICT(user_id) DO UPDATE SET role_id = excluded.role_id
 `
 
 type AssignUserRoleParams struct {
@@ -20,6 +21,53 @@ type AssignUserRoleParams struct {
 
 func (q *Queries) AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error {
 	_, err := q.db.ExecContext(ctx, assignUserRole, arg.UserID, arg.RoleID)
+	return err
+}
+
+const countRoleUsers = `-- name: CountRoleUsers :one
+SELECT COUNT(*) FROM user_roles WHERE role_id = ?
+`
+
+func (q *Queries) CountRoleUsers(ctx context.Context, roleID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countRoleUsers, roleID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createRole = `-- name: CreateRole :execlastid
+INSERT INTO roles (code, name, description) VALUES (?, ?, ?)
+`
+
+type CreateRoleParams struct {
+	Code        string
+	Name        string
+	Description string
+}
+
+func (q *Queries) CreateRole(ctx context.Context, arg CreateRoleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createRole, arg.Code, arg.Name, arg.Description)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+const deleteRole = `-- name: DeleteRole :exec
+DELETE FROM roles WHERE id = ?
+`
+
+func (q *Queries) DeleteRole(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteRole, id)
+	return err
+}
+
+const deleteRolePermissions = `-- name: DeleteRolePermissions :exec
+DELETE FROM role_permissions WHERE role_id = ?
+`
+
+func (q *Queries) DeleteRolePermissions(ctx context.Context, roleID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteRolePermissions, roleID)
 	return err
 }
 
@@ -46,6 +94,36 @@ func (q *Queries) GetRoleByCode(ctx context.Context, code string) (Role, error) 
 		&i.Description,
 	)
 	return i, err
+}
+
+const getRoleByID = `-- name: GetRoleByID :one
+SELECT id, code, name, description FROM roles WHERE id = ?
+`
+
+func (q *Queries) GetRoleByID(ctx context.Context, id int64) (Role, error) {
+	row := q.db.QueryRowContext(ctx, getRoleByID, id)
+	var i Role
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Name,
+		&i.Description,
+	)
+	return i, err
+}
+
+const insertRolePermission = `-- name: InsertRolePermission :exec
+INSERT INTO role_permissions (role_id, permission) VALUES (?, ?) ON CONFLICT DO NOTHING
+`
+
+type InsertRolePermissionParams struct {
+	RoleID     int64
+	Permission string
+}
+
+func (q *Queries) InsertRolePermission(ctx context.Context, arg InsertRolePermissionParams) error {
+	_, err := q.db.ExecContext(ctx, insertRolePermission, arg.RoleID, arg.Permission)
+	return err
 }
 
 const listPermissionsForUser = `-- name: ListPermissionsForUser :many
@@ -204,4 +282,19 @@ func (q *Queries) ListRolesForUser(ctx context.Context, userID int64) ([]ListRol
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateRole = `-- name: UpdateRole :exec
+UPDATE roles SET name = ?, description = ? WHERE id = ?
+`
+
+type UpdateRoleParams struct {
+	Name        string
+	Description string
+	ID          int64
+}
+
+func (q *Queries) UpdateRole(ctx context.Context, arg UpdateRoleParams) error {
+	_, err := q.db.ExecContext(ctx, updateRole, arg.Name, arg.Description, arg.ID)
+	return err
 }

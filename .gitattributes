@@ -5,6 +5,9 @@
 *.db              export-ignore
 *.db-shm          export-ignore
 *.db-wal          export-ignore
+*.log             export-ignore
 /bin/             export-ignore
+/dist/            export-ignore
 /.env             export-ignore
 /.workbuddy/      export-ignore
+/.tmp*/           export-ignore

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
 	"goweb/internal/store"
 )
@@ -38,20 +39,34 @@ type SessionInfo struct {
 	UserAgent          string
 	ExpiresAt          int64
 	CreatedAt          int64
+	// Flash 是本次请求要展示的一次性提示代码（来自 flash cookie），
+	// 不落库、只在渲染前存活一次。
+	Flash string
+	// SecureCookie 表示当前是否使用 https 安全 Cookie，写其他辅助 Cookie 时保持一致。
+	SecureCookie bool
 }
 
 // Authenticated reports whether the request carries a usable session.
 func (s SessionInfo) Authenticated() bool { return s.UserID > 0 }
 
 // HasPermission reports whether the session holds a permission.
+// 「管理包含查看」由 rbac.Allows 统一实现：持有 users:write 也通过 users:read。
 func (s SessionInfo) HasPermission(p string) bool {
-	for _, have := range s.Permissions {
-		if have == p {
-			return true
-		}
-	}
-	return false
+	return rbac.Allows(s.Permissions, p)
 }
+
+// RoleCode 返回账号唯一角色的代码；没有角色时返回空串。
+func (s SessionInfo) RoleCode() string {
+	if len(s.Roles) == 0 {
+		return ""
+	}
+	return s.Roles[0]
+}
+
+// IsAdmin reports whether the session holds the built-in super-admin role.
+// 按角色集合判断而不是只看第一个：单角色模型下二者等价，但历史数据里若
+// 残留一条多角色记录，管理员身份也不会因为顺序而丢失。
+func (s SessionInfo) IsAdmin() bool { return s.HasRole(rbac.SystemAdminCode) }
 
 // HasRole reports whether the session holds a role code.
 func (s SessionInfo) HasRole(code string) bool {
@@ -61,6 +76,17 @@ func (s SessionInfo) HasRole(code string) bool {
 		}
 	}
 	return false
+}
+
+// effectivePermissions 计算生效权限：持有 admin 角色直接取代码目录全量，
+// 其他情况以数据库授权为准。
+func effectivePermissions(roles []string, stored []string) []string {
+	for _, code := range roles {
+		if code == rbac.SystemAdminCode {
+			return rbac.Codes()
+		}
+	}
+	return rbac.SortedByCatalog(stored)
 }
 
 // Manager creates, resolves, rotates and revokes sessions.
@@ -98,8 +124,9 @@ func (m *Manager) Create(ctx context.Context, userID int64, ip, ua string) (stri
 		TokenHash: security.SHA256Hex(token),
 		UserID:    userID,
 		CsrfToken: csrf,
-		Ip:        ip,
-		UserAgent: ua,
+		// UA 与 IP 都来自请求头，落库前限长，避免单行被超大请求撑爆。
+		Ip:        security.TruncateRunes(ip, 64),
+		UserAgent: security.TruncateRunes(ua, 256),
 		ExpiresAt: now.Add(m.ttl).Unix(),
 		CreatedAt: now.Unix(),
 	}
@@ -151,12 +178,15 @@ func (m *Manager) GetSession(ctx context.Context, token string) (SessionInfo, er
 		Status:             user.Status,
 		MustChangePassword: user.MustChangePassword != 0,
 		Roles:              roles,
-		Permissions:        perms,
-		CSRF:               row.CsrfToken,
-		IP:                 row.Ip,
-		UserAgent:          row.UserAgent,
-		ExpiresAt:          row.ExpiresAt,
-		CreatedAt:          row.CreatedAt,
+		// 内置 admin 角色按代码目录自动补齐全部权限点，避免新增模块后
+		// 「有角色却没权限」；其他角色完全按数据库授权。
+		Permissions:  effectivePermissions(roles, perms),
+		CSRF:         row.CsrfToken,
+		IP:           row.Ip,
+		UserAgent:    row.UserAgent,
+		ExpiresAt:    row.ExpiresAt,
+		CreatedAt:    row.CreatedAt,
+		SecureCookie: m.secure,
 	}
 	return info, nil
 }
@@ -170,26 +200,6 @@ func (m *Manager) Revoke(ctx context.Context, token string) error {
 		return fmt.Errorf("revoke session: %w", err)
 	}
 	return nil
-}
-
-// RevokeAllForUser kicks every session belonging to a user.
-func (m *Manager) RevokeAllForUser(ctx context.Context, userID int64) error {
-	if err := m.q.DeleteSessionsForUser(ctx, userID); err != nil {
-		return fmt.Errorf("revoke user sessions: %w", err)
-	}
-	return nil
-}
-
-// Rotate issues a fresh session and revokes the supplied one.
-func (m *Manager) Rotate(ctx context.Context, oldToken string, userID int64, ip, ua string) (string, string, error) {
-	token, csrf, err := m.Create(ctx, userID, ip, ua)
-	if err != nil {
-		return "", "", err
-	}
-	if err := m.Revoke(ctx, oldToken); err != nil {
-		return "", "", err
-	}
-	return token, csrf, nil
 }
 
 // SetCookie writes the session cookie. __Host- cookies are only emitted when

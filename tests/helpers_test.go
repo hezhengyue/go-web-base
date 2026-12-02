@@ -13,6 +13,9 @@ import (
 	"goweb/internal/app"
 	"goweb/internal/config"
 	"goweb/internal/platform/database"
+	"goweb/internal/platform/rbac"
+	"goweb/internal/store"
+	"goweb/internal/users"
 )
 
 const testPassword = "a-very-strong-password-123"
@@ -76,4 +79,57 @@ func mustExec(t *testing.T, db *sql.DB, query string, args ...any) {
 	if _, err := db.ExecContext(ctx, query, args...); err != nil {
 		t.Fatalf("exec %q: %v", query, err)
 	}
+}
+
+// adminActor 是系统管理员的服务层身份：持有 admin 角色即拥有全部权限点，
+// 与 session 层的 EffectivePermissions 行为一致。
+func adminActor() users.Actor {
+	return users.Actor{
+		Name: "admin", Role: rbac.SystemAdminCode, Permissions: rbac.Codes(),
+	}
+}
+
+// adminID 返回已存在的 admin 账号 ID；测试里给"改自己"的场景用。
+func adminID(t *testing.T, db *sql.DB) int64 {
+	t.Helper()
+	u, err := store.New(db).GetUserByUsername(context.Background(), "admin")
+	if err != nil {
+		t.Fatalf("lookup admin: %v", err)
+	}
+	return u.ID
+}
+
+// actorWith 构造一个只有指定权限、角色为业务管理员的普通操作者。
+func actorWith(perms ...string) users.Actor {
+	return users.Actor{ID: 999, Name: "hr", Role: rbac.DefaultOperator, Permissions: perms}
+}
+
+// roleIDByName 按「角色名称」查角色主键；内置超管也接受它的代码 "admin"，
+// 因为它的名称是中文。角色名称创建后不可修改，所以这是测试里稳定的定位方式。
+func roleIDByName(t *testing.T, q *store.Queries, name string) int64 {
+	t.Helper()
+	roles, err := q.ListRoles(context.Background())
+	if err != nil {
+		t.Fatalf("list roles: %v", err)
+	}
+	for _, r := range roles {
+		if r.Name == name || r.Code == name {
+			return r.ID
+		}
+	}
+	t.Fatalf("role %q not found", name)
+	return 0
+}
+
+// roleNameOf 返回账号当前角色的名称，用于断言"角色显示名称而不是内部代码"。
+func roleNameOf(t *testing.T, q *store.Queries, userID int64) string {
+	t.Helper()
+	rows, err := q.ListRolesForUser(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("list roles for user: %v", err)
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	return rows[0].Name
 }

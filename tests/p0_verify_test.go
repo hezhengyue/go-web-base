@@ -18,6 +18,7 @@ import (
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/session"
 	"goweb/internal/store"
+	"goweb/internal/users"
 	"goweb/internal/web/layouts"
 	"goweb/internal/web/middleware"
 )
@@ -43,43 +44,47 @@ func TestP0ViewerCannotOpenWriteForms(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(db)
 	now := time.Now().Unix()
-	viewer, err := q.CreateUser(ctx, store.CreateUserParams{
-		Username: "viewer1", DisplayName: "Viewer", PasswordHash: "unused",
+	reader, err := q.CreateUser(ctx, store.CreateUserParams{
+		Username: "reader1", DisplayName: "只读用户", PasswordHash: "unused",
 		Status: "active", MustChangePassword: 0, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	role, err := q.GetRoleByCode(ctx, "viewer")
+	// 「只读」由权限点组合表达：users:read 只能看列表，
+	// 没有 users:write 就看不到新建、重置密码、分配角色的入口。
+	roleID, err := users.CreateRoleTx(ctx, db, q, nil, users.RoleInput{
+		Name: "只读用户", Permissions: []string{"users:read"}, Actor: adminActor(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := q.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: viewer.ID, RoleID: role.ID}); err != nil {
+	if err := q.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: reader.ID, RoleID: roleID}); err != nil {
 		t.Fatal(err)
 	}
-	cookie, _ := makeSession(t, db, cfg, "viewer1")
+	cookie, _ := makeSession(t, db, cfg, "reader1")
 	h, err := buildHandler(cfg, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/users/new", "/users/1/roles", "/users/1/reset-password"} {
+	for _, path := range []string{"/admin/users/new", "/admin/users/1/roles", "/admin/users/1/password"} {
 		rec := request(h, http.MethodGet, path, nil, cookie, "", false)
 		if rec.Code != http.StatusForbidden {
-			t.Fatalf("viewer GET %s = %d, want 403", path, rec.Code)
+			t.Fatalf("reader GET %s = %d, want 403", path, rec.Code)
 		}
 	}
-	list := request(h, http.MethodGet, "/users", nil, cookie, "", false)
+	list := request(h, http.MethodGet, "/admin/users", nil, cookie, "", false)
 	if list.Code != http.StatusOK {
-		t.Fatalf("viewer GET /users = %d", list.Code)
+		t.Fatalf("reader GET /admin/users = %d", list.Code)
 	}
-	userID := strconv.FormatInt(viewer.ID, 10)
+	userID := strconv.FormatInt(reader.ID, 10)
 	for _, forbidden := range []string{
-		"New user",
-		`href="/users/` + userID + `/roles"`,
-		`href="/users/` + userID + `/reset-password"`,
+		"新建用户",
+		`href="/admin/users/` + userID + `/roles"`,
+		`href="/admin/users/` + userID + `/password"`,
 	} {
 		if strings.Contains(list.Body.String(), forbidden) {
-			t.Fatalf("viewer list page still exposes %q", forbidden)
+			t.Fatalf("reader list page still exposes %q", forbidden)
 		}
 	}
 }
@@ -95,8 +100,8 @@ func TestP0CreateHTMXRedirect(t *testing.T) {
 	form := url.Values{
 		"username": {"created1"}, "display_name": {"Created"}, "password": {testPassword},
 	}
-	rec := request(h, http.MethodPost, "/users", strings.NewReader(form.Encode()), cookie, csrf, true)
-	if rec.Code != http.StatusNoContent || rec.Header().Get("HX-Redirect") != "/users" {
+	rec := request(h, http.MethodPost, "/admin/users", strings.NewReader(form.Encode()), cookie, csrf, true)
+	if rec.Code != http.StatusNoContent || rec.Header().Get("HX-Redirect") != "/admin/users" {
 		t.Fatalf("create HTMX = %d, HX-Redirect=%q, body=%s", rec.Code, rec.Header().Get("HX-Redirect"), rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), "<!doctype") {
@@ -107,7 +112,7 @@ func TestP0CreateHTMXRedirect(t *testing.T) {
 func TestP0LayoutHTMXConfig(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	var buf bytes.Buffer
-	if err := layouts.Layout("t", session.SessionInfo{}, okComponent("x")).Render(req.Context(), &buf); err != nil {
+	if err := layouts.Layout("t", "/", session.SessionInfo{}, okComponent("x")).Render(req.Context(), &buf); err != nil {
 		t.Fatal(err)
 	}
 	html := buf.String()
@@ -176,7 +181,7 @@ func TestP0CSRFLargeBodyIs413(t *testing.T) {
 	}
 	// No CSRF header: the middleware must parse the form and surface the
 	// MaxBytesError as 413 instead of misreporting an invalid token.
-	rec := request(h, http.MethodPost, "/users", strings.NewReader(strings.Repeat("x", 64)), cookie, "", false)
+	rec := request(h, http.MethodPost, "/admin/users", strings.NewReader(strings.Repeat("x", 64)), cookie, "", false)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("large body = %d, want 413", rec.Code)
 	}
@@ -191,7 +196,7 @@ func TestP0InvalidStatusIs400(t *testing.T) {
 		t.Fatal(err)
 	}
 	form := url.Values{"next_status": {"bogus"}}
-	rec := request(h, http.MethodPost, "/users/1/status", strings.NewReader(form.Encode()), cookie, csrf, false)
+	rec := request(h, http.MethodPost, "/admin/users/1/status", strings.NewReader(form.Encode()), cookie, csrf, false)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid status = %d, want 400", rec.Code)
 	}

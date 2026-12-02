@@ -32,4 +32,26 @@ ORDER BY r.code ASC;
 DELETE FROM user_roles WHERE user_id = ?;
 
 -- name: AssignUserRole :exec
-INSERT INTO user_roles (user_id, role_id) VALUES (?, ?) ON CONFLICT DO NOTHING;
+INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)
+ON CONFLICT(user_id) DO UPDATE SET role_id = excluded.role_id;
+
+-- name: CreateRole :execlastid
+INSERT INTO roles (code, name, description) VALUES (?, ?, ?);
+
+-- name: GetRoleByID :one
+SELECT id, code, name, description FROM roles WHERE id = ?;
+
+-- name: UpdateRole :exec
+UPDATE roles SET name = ?, description = ? WHERE id = ?;
+
+-- name: DeleteRole :exec
+DELETE FROM roles WHERE id = ?;
+
+-- name: DeleteRolePermissions :exec
+DELETE FROM role_permissions WHERE role_id = ?;
+
+-- name: InsertRolePermission :exec
+INSERT INTO role_permissions (role_id, permission) VALUES (?, ?) ON CONFLICT DO NOTHING;
+
+-- name: CountRoleUsers :one
+SELECT COUNT(*) FROM user_roles WHERE role_id = ?;

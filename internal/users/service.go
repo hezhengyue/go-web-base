@@ -11,6 +11,7 @@ import (
 
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/dberr"
+	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/session"
 	"goweb/internal/store"
@@ -18,25 +19,56 @@ import (
 
 // Sentinel errors map cleanly onto 4xx responses.
 var (
-	ErrDuplicateUsername = errors.New("username already exists")
-	ErrUnknownRole       = errors.New("unknown role")
-	ErrInvalidPassword   = errors.New("invalid current password")
-	ErrInvalidInput      = errors.New("invalid input")
-	ErrUserNotFound      = errors.New("user not found")
+	ErrDuplicateUsername = errors.New("用户名已存在")
+	ErrUnknownRole       = errors.New("所选角色不存在")
+	ErrInvalidPassword   = errors.New("当前密码不正确")
+	ErrPasswordMismatch  = errors.New("两次输入的新密码不一致")
+	ErrInvalidInput      = errors.New("输入不合法")
+	ErrUserNotFound      = errors.New("用户不存在")
 	// ErrLastAdmin protects the system from losing all active administrators.
-	ErrLastAdmin = errors.New("cannot disable or demote the last active administrator")
+	ErrLastAdmin = errors.New("不能停用或降级最后一个启用的超级管理员")
+
+	// RBAC 管理相关的错误。
+	ErrSystemRole        = errors.New("内置超级管理员角色受保护：不能改名、改权限或删除")
+	ErrRoleInUse         = errors.New("该角色仍被账号使用，请先解除分配再删除")
+	ErrDuplicateRoleName = errors.New("角色名称已存在，请换一个")
+	ErrRoleNameImmutable = errors.New("角色名称创建后不可修改；如需换名，请删除后重建")
+	ErrRoleNotFound      = errors.New("角色不存在")
+
+	// 越权相关。规则只有两条：不能操作超级管理员账号，不能授出自己没有的权限。
+	ErrForbidden = errors.New("权限不足：不能操作超级管理员账号")
+	// ErrGrantScope 表示试图授予/分配超出自己权限范围的角色。
+	ErrGrantScope = errors.New("不能授予超出自己权限范围的角色或权限点")
+	// ErrSystemRoleAssignment 表示非超级管理员试图分配内置 admin 角色。
+	ErrSystemRoleAssignment = errors.New("只有超级管理员可以分配超级管理员角色")
 )
 
-// guardLastAdmin refuses to disable or demote the final active admin. It runs
-// inside the caller's transaction (via qt) so concurrent operators cannot both
-// slip past the check. codesBefore is the user's current role set and
-// codesAfter the set they will hold afterwards; demotion is only relevant when
-// admin is dropped from an active admin.
-func guardLastAdmin(ctx context.Context, qt *store.Queries, user store.User, codesBefore, codesAfter []string) error {
-	if user.Status != "active" || !containsCode(codesBefore, "admin") {
+// Actor 描述执行操作的账号：身份、来源信息，以及当前的角色与权限。
+// 一个账号只对应一个角色，权限来自该角色。
+type Actor struct {
+	ID          int64
+	Name        string
+	IP          string
+	UserAgent   string
+	RequestID   string
+	Role        string
+	Permissions []string
+}
+
+// IsAdmin 报告操作者是否持有内置超级管理员角色。
+func (a Actor) IsAdmin() bool { return a.Role == rbac.SystemAdminCode }
+
+// Can 报告操作者是否拥有某个权限点（管理包含查看）。
+func (a Actor) Can(p string) bool { return a.IsAdmin() || rbac.Allows(a.Permissions, p) }
+
+// guardLastAdmin refuses to disable or demote the final active admin.
+// It runs inside the caller's transaction so concurrent operators cannot both
+// slip past the check.
+func guardLastAdmin(ctx context.Context, qt *store.Queries, user store.User, roleBefore, roleAfter string) error {
+	if user.Status != "active" || roleBefore != rbac.SystemAdminCode {
 		return nil
 	}
-	if containsCode(codesAfter, "admin") {
+	if roleAfter == rbac.SystemAdminCode {
 		return nil
 	}
 	count, err := qt.CountActiveAdmins(ctx)
@@ -49,13 +81,83 @@ func guardLastAdmin(ctx context.Context, qt *store.Queries, user store.User, cod
 	return nil
 }
 
-func containsCode(codes []string, want string) bool {
-	for _, c := range codes {
-		if c == want {
-			return true
+// requireUserWrite 是所有用户管理写操作的统一入口校验：超级管理员天然通过，
+// 其余账号必须持有 users:write。
+//
+// 路由层已经用 Require(users:write) 挡过一次，这里再挡一次：以后新增的
+// Handler、后台任务或脚本直接调用服务层时，也不会因为忘了挂中间件而越权。
+func requireUserWrite(actor Actor) error {
+	if actor.IsAdmin() || rbac.Allows(actor.Permissions, rbac.PermUsersWrite) {
+		return nil
+	}
+	return ErrForbidden
+}
+
+// roleAndPermissions 返回目标账号的角色代码与生效权限。
+func roleAndPermissions(ctx context.Context, qt *store.Queries, userID int64) (string, []string, error) {
+	codes, err := qt.ListRoleCodesForUser(ctx, userID)
+	if err != nil {
+		return "", nil, fmt.Errorf("lookup target role: %w", err)
+	}
+	role := ""
+	if len(codes) > 0 {
+		role = codes[0]
+	}
+	stored, err := qt.ListPermissionsForUser(ctx, userID)
+	if err != nil {
+		return "", nil, fmt.Errorf("lookup target permissions: %w", err)
+	}
+	return role, rbac.EffectivePermissions(role, stored), nil
+}
+
+// guardTarget 阻止操作者动"超级管理员账号"以及权限高于自己的账号。
+//
+// 规则很朴素：目标是超级管理员时，操作者也必须是超级管理员；否则目标角色
+// 的权限必须是操作者权限的子集 —— 重置密码、停用、改资料、改角色共用它。
+func guardTarget(ctx context.Context, qt *store.Queries, actor Actor, userID int64) (string, error) {
+	role, perms, err := roleAndPermissions(ctx, qt, userID)
+	if err != nil {
+		return "", err
+	}
+	if role == rbac.SystemAdminCode && !actor.IsAdmin() {
+		return "", ErrForbidden
+	}
+	if !actor.IsAdmin() && !rbac.Covers(actor.Permissions, perms) {
+		return "", ErrForbidden
+	}
+	return role, nil
+}
+
+// assignableRole 校验某个角色能否由 actor 分配。角色以主键 ID 定位，
+// 因为 role.Code 只是内部自动生成的稳定键，界面上并不出现。
+func assignableRole(ctx context.Context, qt *store.Queries, actor Actor, roleID int64) (store.Role, error) {
+	role, err := qt.GetRoleByID(ctx, roleID)
+	if err != nil {
+		if dberr.IsNotFound(err) {
+			return store.Role{}, ErrUnknownRole
+		}
+		return store.Role{}, fmt.Errorf("lookup role: %w", err)
+	}
+	if role.Code == rbac.SystemAdminCode {
+		if !actor.IsAdmin() {
+			return store.Role{}, ErrSystemRoleAssignment
+		}
+		return role, nil
+	}
+	if !actor.IsAdmin() {
+		rows, err := qt.ListRolePermissions(ctx, role.ID)
+		if err != nil {
+			return store.Role{}, fmt.Errorf("lookup role permissions: %w", err)
+		}
+		perms := make([]string, 0, len(rows))
+		for _, row := range rows {
+			perms = append(perms, row.Permission)
+		}
+		if !rbac.Covers(actor.Permissions, perms) {
+			return store.Role{}, fmt.Errorf("%w：角色 %s", ErrGrantScope, role.Name)
 		}
 	}
-	return false
+	return role, nil
 }
 
 // CreateUserInput carries the data needed by the atomic create-user operation.
@@ -63,31 +165,28 @@ type CreateUserInput struct {
 	Username    string
 	DisplayName string
 	Password    string
-	RoleCodes   []string
-	ActorID     int64
-	ActorName   string
-	IP          string
-	UserAgent   string
-	RequestID   string
+	// RoleID 是建号时同时分配的角色主键，0 表示暂不分配。
+	RoleID int64
+	Actor  Actor
 }
 
 // CreateUserTx writes users + user_roles + audit_logs in one transaction.
-// Any failure (including an unknown role) rolls back all three.
+// 建号时可以同时指定一个角色，但该角色必须能被操作者分配（见 assignableRole）。
 func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger, in CreateUserInput) (int64, error) {
+	if err := requireUserWrite(in.Actor); err != nil {
+		return 0, err
+	}
 	if err := security.ValidatePasswordStrength(in.Password); err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return 0, fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
 	if err := security.ValidateUsername(in.Username); err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return 0, fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
 	if err := security.ValidateDisplayName(in.DisplayName); err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return 0, fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
-	// ValidateDisplayName checks the trimmed value, so store exactly what was
-	// validated; otherwise leading/trailing whitespace leaks into the database.
 	in.Username = security.NormaliseUsername(in.Username)
 	in.DisplayName = strings.TrimSpace(in.DisplayName)
-	in.RoleCodes = security.NormaliseRoleCodes(in.RoleCodes)
 	if _, err := q.GetUserByUsername(ctx, in.Username); err == nil {
 		return 0, ErrDuplicateUsername
 	} else if !dberr.IsNotFound(err) {
@@ -104,10 +203,20 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	}
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
+	// 角色校验放在事务里，避免校验与写入之间角色权限被改。
+	var role store.Role
+	if in.RoleID != 0 {
+		role, err = assignableRole(ctx, qt, in.Actor, in.RoleID)
+		if err != nil {
+			return 0, err
+		}
+	}
 	now := time.Now().Unix()
 	user, err := qt.CreateUser(ctx, store.CreateUserParams{
 		Username: in.Username, DisplayName: in.DisplayName,
-		PasswordHash: hash, Status: "active", MustChangePassword: 0,
+		// 管理员设置的是临时密码：首次登录必须改密，和初始化管理员、
+		// 管理员重置密码保持同一套规则。
+		PasswordHash: hash, Status: "active", MustChangePassword: 1,
 		CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
@@ -116,23 +225,17 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		}
 		return 0, fmt.Errorf("insert user: %w", err)
 	}
-	for _, code := range in.RoleCodes {
-		role, err := qt.GetRoleByCode(ctx, code)
-		if err != nil {
-			if dberr.IsNotFound(err) {
-				return 0, fmt.Errorf("%w: %s", ErrUnknownRole, code)
-			}
-			return 0, fmt.Errorf("lookup role: %w", err)
-		}
+	if role.Code != "" {
 		if err := qt.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: user.ID, RoleID: role.ID}); err != nil {
 			return 0, fmt.Errorf("assign role: %w", err)
 		}
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
 		EventType: "data_change", Module: "users", Action: "create", Outcome: "success",
-		ActorID: in.ActorID, ActorName: in.ActorName, IP: in.IP, UserAgent: in.UserAgent,
-		RequestID: in.RequestID, TargetType: "user", TargetID: fmt.Sprint(user.ID),
-		Detail: map[string]any{"username": user.Username, "roles": in.RoleCodes},
+		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
+		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
+		TargetType: "user", TargetID: fmt.Sprint(user.ID),
+		Detail: map[string]any{"username": user.Username, "role_name": role.Name},
 	}); err != nil {
 		return 0, fmt.Errorf("audit create user: %w", err)
 	}
@@ -142,12 +245,58 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	return user.ID, nil
 }
 
+// UpdateProfileTx 修改用户资料（目前只有显示名），事务内写审计。
+func UpdateProfileTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
+	userID int64, displayName string, actor Actor) error {
+	if err := requireUserWrite(actor); err != nil {
+		return err
+	}
+	if err := security.ValidateDisplayName(displayName); err != nil {
+		return fmt.Errorf("%w：%v", ErrInvalidInput, err)
+	}
+	displayName = strings.TrimSpace(displayName)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin update profile: %w", err)
+	}
+	defer tx.Rollback()
+	qt := q.WithTx(tx)
+	user, err := qt.GetUserByID(ctx, userID)
+	if err != nil {
+		if dberr.IsNotFound(err) {
+			return ErrUserNotFound
+		}
+		return fmt.Errorf("lookup user: %w", err)
+	}
+	if _, err := guardTarget(ctx, qt, actor, userID); err != nil {
+		return err
+	}
+	if err := qt.UpdateUserDisplayName(ctx, store.UpdateUserDisplayNameParams{
+		DisplayName: displayName, UpdatedAt: time.Now().Unix(), ID: userID,
+	}); err != nil {
+		return fmt.Errorf("update display name: %w", err)
+	}
+	if err := audit.New(qt, log).Record(ctx, audit.Event{
+		EventType: "data_change", Module: "users", Action: "update", Outcome: "success",
+		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
+		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
+		TargetType: "user", TargetID: fmt.Sprint(userID),
+		Detail: map[string]any{"username": user.Username, "display_name": displayName},
+	}); err != nil {
+		return fmt.Errorf("audit update profile: %w", err)
+	}
+	return tx.Commit()
+}
+
 // SetStatusTx changes a user's status, revokes all sessions and writes the
 // audit row atomically.
 func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
-	userID int64, status string, actorID int64, actorName, ip, ua, requestID string) error {
+	userID int64, status string, actor Actor) error {
+	if err := requireUserWrite(actor); err != nil {
+		return err
+	}
 	if status != "active" && status != "disabled" {
-		return fmt.Errorf("%w: invalid status", ErrInvalidInput)
+		return fmt.Errorf("%w：状态值不合法", ErrInvalidInput)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -162,12 +311,12 @@ func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Lo
 		}
 		return fmt.Errorf("lookup user: %w", err)
 	}
+	role, err := guardTarget(ctx, qt, actor, userID)
+	if err != nil {
+		return err
+	}
 	if status == "disabled" {
-		before, err := qt.ListRoleCodesForUser(ctx, userID)
-		if err != nil {
-			return fmt.Errorf("check roles before disable: %w", err)
-		}
-		if err := guardLastAdmin(ctx, qt, user, before, nil); err != nil {
+		if err := guardLastAdmin(ctx, qt, user, role, ""); err != nil {
 			return err
 		}
 	}
@@ -187,24 +336,28 @@ func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Lo
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
 		EventType: "data_change", Module: "users", Action: action, Outcome: "success",
-		ActorID: actorID, ActorName: actorName, IP: ip, UserAgent: ua, RequestID: requestID,
+		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
+		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID),
 		Detail: map[string]any{"previous_status": user.Status, "new_status": status},
 	}); err != nil {
 		return fmt.Errorf("audit status change: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit status change: %w", err)
-	}
-	return nil
+	return tx.Commit()
 }
 
-// ResetPasswordTx changes another user's password, forces a change on next
-// login, kicks all sessions and audits the operation in one transaction.
+// ResetPasswordTx changes another user's password, optionally forcing a change
+// on next login, kicks all sessions and audits the operation in one transaction.
+//
+// forceChange 由调用方决定：勾选“下次登录要求修改密码”时传 true（新密码是
+// 临时密码），不勾选则直接把新密码当长期密码使用。
 func ResetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
-	userID int64, password string, actorID int64, actorName, ip, ua, requestID string) error {
+	userID int64, password string, forceChange bool, actor Actor) error {
+	if err := requireUserWrite(actor); err != nil {
+		return err
+	}
 	if err := security.ValidatePasswordStrength(password); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
 	user, err := q.GetUserByID(ctx, userID)
 	if err != nil {
@@ -223,8 +376,15 @@ func ResetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 	}
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
+	if _, err := guardTarget(ctx, qt, actor, userID); err != nil {
+		return err
+	}
+	mustChange := int64(0)
+	if forceChange {
+		mustChange = 1
+	}
 	if err := qt.UpdateUserPassword(ctx, store.UpdateUserPasswordParams{
-		PasswordHash: hash, MustChangePassword: 1, UpdatedAt: time.Now().Unix(), ID: userID,
+		PasswordHash: hash, MustChangePassword: mustChange, UpdatedAt: time.Now().Unix(), ID: userID,
 	}); err != nil {
 		return fmt.Errorf("update password: %w", err)
 	}
@@ -233,36 +393,34 @@ func ResetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
 		EventType: "data_change", Module: "users", Action: "reset_password", Outcome: "success",
-		ActorID: actorID, ActorName: actorName, IP: ip, UserAgent: ua, RequestID: requestID,
+		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
+		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID),
-		Detail: map[string]any{"username": user.Username},
+		Detail: map[string]any{"username": user.Username, "must_change_password": forceChange},
 	}); err != nil {
 		return fmt.Errorf("audit reset password: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit reset password: %w", err)
-	}
-	return nil
+	return tx.Commit()
 }
 
-// UpdateRolesTx replaces a user's role assignments atomically with an audit row.
-func UpdateRolesTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
-	userID int64, codes []string, actorID int64, actorName, ip, ua, requestID string) error {
-	codes = security.NormaliseRoleCodes(codes)
-	roles := make([]store.Role, 0, len(codes))
-	for _, code := range codes {
-		role, err := q.GetRoleByCode(ctx, code)
-		if err != nil {
-			if dberr.IsNotFound(err) {
-				return fmt.Errorf("%w: %s", ErrUnknownRole, code)
-			}
-			return fmt.Errorf("lookup role: %w", err)
-		}
-		roles = append(roles, role)
+// SetRoleTx 设置用户的唯一角色。roleID 传 0 表示取消角色。
+//
+// 规则：只有超级管理员能碰超级管理员账号；普通管理员不能修改自己的角色；
+// 只能分配"现有且每一项都不超过自己有效权限"的普通角色；超级管理员角色
+// 只有超级管理员能分配；不能降级最后一个启用的管理员。
+func SetRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
+	userID int64, roleID int64, actor Actor) error {
+	if err := requireUserWrite(actor); err != nil {
+		return err
+	}
+	// 普通用户不能修改自己的角色：否则拿到 users:write 的人可以给自己换一个
+	// 权限更高的角色（哪怕该角色不是 admin）。
+	if userID == actor.ID && !actor.IsAdmin() {
+		return ErrForbidden
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin update roles: %w", err)
+		return fmt.Errorf("begin set role: %w", err)
 	}
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
@@ -273,39 +431,69 @@ func UpdateRolesTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.
 		}
 		return fmt.Errorf("lookup user: %w", err)
 	}
-	before, err := qt.ListRoleCodesForUser(ctx, userID)
+	before, err := guardTarget(ctx, qt, actor, userID)
 	if err != nil {
-		return fmt.Errorf("check roles before update: %w", err)
-	}
-	if err := guardLastAdmin(ctx, qt, user, before, codes); err != nil {
 		return err
 	}
-	if err := qt.DeleteUserRoles(ctx, userID); err != nil {
-		return fmt.Errorf("clear roles: %w", err)
-	}
-	for _, role := range roles {
-		if err := qt.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: userID, RoleID: role.ID}); err != nil {
-			return fmt.Errorf("assign role: %w", err)
+	var role store.Role
+	if roleID != 0 {
+		role, err = assignableRole(ctx, qt, actor, roleID)
+		if err != nil {
+			return err
 		}
 	}
+	if err := guardLastAdmin(ctx, qt, user, before, role.Code); err != nil {
+		return err
+	}
+	if role.Code == "" {
+		if err := qt.DeleteUserRoles(ctx, userID); err != nil {
+			return fmt.Errorf("clear roles: %w", err)
+		}
+	} else if err := qt.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: userID, RoleID: role.ID}); err != nil {
+		return fmt.Errorf("assign role: %w", err)
+	}
+	beforeName, err := roleNameByCode(ctx, qt, before)
+	if err != nil {
+		return err
+	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "roles", Action: "update", Outcome: "success",
-		ActorID: actorID, ActorName: actorName, IP: ip, UserAgent: ua, RequestID: requestID,
+		EventType: "data_change", Module: "users", Action: "assign_role", Outcome: "success",
+		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
+		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID),
-		Detail: map[string]any{"username": user.Username, "roles": codes},
+		Detail: map[string]any{
+			"username":      user.Username,
+			"previous_role": beforeName,
+			"new_role":      role.Name,
+		},
 	}); err != nil {
-		return fmt.Errorf("audit update roles: %w", err)
+		return fmt.Errorf("audit set role: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit update roles: %w", err)
+	return tx.Commit()
+}
+
+// roleNameByCode 把内部角色代码翻成角色名称，供审计明细展示；代码为空时返回空串。
+func roleNameByCode(ctx context.Context, qt *store.Queries, code string) (string, error) {
+	if code == "" {
+		return "", nil
 	}
-	return nil
+	role, err := qt.GetRoleByCode(ctx, code)
+	if err != nil {
+		if dberr.IsNotFound(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("lookup role name: %w", err)
+	}
+	return role.Name, nil
 }
 
 // ChangePasswordTx verifies the current password, updates the hash, clears
 // must_change_password, revokes old sessions, issues a new one and audits it —
 // all in one transaction. The returned token/csrf are used to set the cookie
 // only after the commit succeeds.
+//
+// 校验用事务外的旧哈希，更新时再带 `password_hash = 旧哈希` 条件：如果期间
+// 管理员重置了密码，受影响行数为 0，本次改密失败而不是覆盖管理员的新密码。
 func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 	userID int64, current, next, ip, ua string, ttl time.Duration, secure bool) (string, string, error) {
 	user, err := q.GetUserByID(ctx, userID)
@@ -319,10 +507,10 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 		return "", "", ErrInvalidPassword
 	}
 	if current == next {
-		return "", "", fmt.Errorf("%w: new password must differ from current password", ErrInvalidInput)
+		return "", "", fmt.Errorf("%w：新密码不能与当前密码相同", ErrInvalidInput)
 	}
 	if err := security.ValidatePasswordStrength(next); err != nil {
-		return "", "", fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return "", "", fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
 	hash, err := security.HashPassword(next)
 	if err != nil {
@@ -334,10 +522,16 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 	}
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
-	if err := qt.UpdateUserPassword(ctx, store.UpdateUserPasswordParams{
-		PasswordHash: hash, MustChangePassword: 0, UpdatedAt: time.Now().Unix(), ID: userID,
-	}); err != nil {
+	affected, err := qt.UpdateUserPasswordIfCurrent(ctx, store.UpdateUserPasswordIfCurrentParams{
+		PasswordHash: hash, MustChangePassword: 0, UpdatedAt: time.Now().Unix(),
+		ID: userID, ExpectedHash: user.PasswordHash,
+	})
+	if err != nil {
 		return "", "", fmt.Errorf("update password: %w", err)
+	}
+	if affected == 0 {
+		// 密码已被并发修改（多为管理员重置）：要求用户重新登录后再改。
+		return "", "", ErrInvalidPassword
 	}
 	if err := qt.DeleteSessionsForUser(ctx, userID); err != nil {
 		return "", "", fmt.Errorf("revoke sessions: %w", err)
@@ -348,7 +542,7 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 		return "", "", err
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "authentication", Module: "auth", Action: "update", Outcome: "success",
+		EventType: "authentication", Module: "auth", Action: "change_password", Outcome: "success",
 		ActorID: userID, ActorName: user.Username, IP: ip, UserAgent: ua,
 		TargetType: "user", TargetID: fmt.Sprint(userID),
 	}); err != nil {

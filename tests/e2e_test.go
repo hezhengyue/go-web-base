@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
 	"goweb/internal/store"
 	"goweb/internal/users"
@@ -120,8 +121,8 @@ func TestForcedPasswordChangeRedirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	cookie, _ := login(t, h, db, "admin", testPassword)
-	rec := request(h, http.MethodGet, "/users", nil, cookie, "", false)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/change-password" {
+	rec := request(h, http.MethodGet, "/admin/users", nil, cookie, "", false)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/account" {
 		t.Fatalf("forced password change: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
@@ -136,15 +137,15 @@ func TestCSRFAndCrossOriginRejection(t *testing.T) {
 	cookie, csrf := login(t, h, db, "admin", testPassword)
 
 	form := url.Values{"username": {"someone"}, "display_name": {"Someone"}, "password": {testPassword}}
-	missing := request(h, http.MethodPost, "/users", strings.NewReader(form.Encode()), cookie, "", false)
+	missing := request(h, http.MethodPost, "/admin/users", strings.NewReader(form.Encode()), cookie, "", false)
 	if missing.Code != http.StatusForbidden {
 		t.Fatalf("missing csrf = %d", missing.Code)
 	}
-	wrong := request(h, http.MethodPost, "/users", strings.NewReader(form.Encode()), cookie, "wrong-token", false)
+	wrong := request(h, http.MethodPost, "/admin/users", strings.NewReader(form.Encode()), cookie, "wrong-token", false)
 	if wrong.Code != http.StatusForbidden {
 		t.Fatalf("wrong csrf = %d", wrong.Code)
 	}
-	good := request(h, http.MethodPost, "/users", strings.NewReader(form.Encode()), cookie, csrf, false)
+	good := request(h, http.MethodPost, "/admin/users", strings.NewReader(form.Encode()), cookie, csrf, false)
 	if good.Code != http.StatusSeeOther {
 		t.Fatalf("valid csrf = %d %s", good.Code, good.Body.String())
 	}
@@ -168,16 +169,24 @@ func TestRBACForbidden(t *testing.T) {
 	}
 	ctx := context.Background()
 	q := store.New(db)
+	// 没有任何角色的账号可以登录、可以进工作台，但打不开系统管理区。
 	if _, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
-		Username: "viewer1", DisplayName: "Viewer", Password: testPassword,
-		RoleCodes: []string{"viewer"}, ActorName: "admin",
+		Username: "nobody1", DisplayName: "Nobody", Password: testPassword,
+		Actor: adminActor(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cookie, _ := login(t, h, db, "viewer1", testPassword)
-	rec := request(h, http.MethodGet, "/audit", nil, cookie, "", false)
+	cookie, _ := login(t, h, db, "nobody1", testPassword)
+	// 新账号拿的是临时密码，首次登录被强制引导到个人中心改密。
+	forced := request(h, http.MethodGet, "/admin/audit", nil, cookie, "", false)
+	if forced.Code != http.StatusSeeOther || forced.Header().Get("Location") != "/account" {
+		t.Fatalf("fresh account not forced to change password: %d %q", forced.Code, forced.Header().Get("Location"))
+	}
+	// 改密后再看 RBAC：没有角色就进不了系统管理区。
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'nobody1'`)
+	rec := request(h, http.MethodGet, "/admin/audit", nil, cookie, "", false)
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("viewer accessing audit = %d", rec.Code)
+		t.Fatalf("no-role user accessing audit = %d", rec.Code)
 	}
 }
 
@@ -191,7 +200,7 @@ func TestHTMXFormErrorAndPaginationPreserved(t *testing.T) {
 	cookie, csrf := login(t, h, db, "admin", testPassword)
 
 	bad := url.Values{"username": {"baduser"}, "display_name": {"Bad"}, "password": {"short"}}
-	rec := request(h, http.MethodPost, "/users", strings.NewReader(bad.Encode()), cookie, csrf, true)
+	rec := request(h, http.MethodPost, "/admin/users", strings.NewReader(bad.Encode()), cookie, csrf, true)
 	if rec.Code != http.StatusUnprocessableEntity ||
 		!strings.Contains(rec.Body.String(), "id=\"form-errors\"") {
 		t.Fatalf("htmx validation: %d %s", rec.Code, rec.Body.String())
@@ -203,14 +212,14 @@ func TestHTMXFormErrorAndPaginationPreserved(t *testing.T) {
 			"username":     {"paged" + string(rune('a'+i))},
 			"display_name": {"Paged " + string(rune('A'+i))},
 			"password":     {testPassword},
-			"roles":        {"viewer"},
+			"role":         {"operator"},
 		}
-		r := request(h, http.MethodPost, "/users", strings.NewReader(body.Encode()), cookie, csrf, false)
+		r := request(h, http.MethodPost, "/admin/users", strings.NewReader(body.Encode()), cookie, csrf, false)
 		if r.Code != http.StatusSeeOther {
 			t.Fatalf("create paged user %d: %d %s", i, r.Code, r.Body.String())
 		}
 	}
-	list := request(h, http.MethodGet, "/users?q=paged&status=active&page=1", nil, cookie, "", false)
+	list := request(h, http.MethodGet, "/admin/users?q=paged&status=active&page=1", nil, cookie, "", false)
 	if list.Code != http.StatusOK {
 		t.Fatalf("list = %d", list.Code)
 	}
@@ -230,8 +239,8 @@ func TestChangePasswordRotatesSession(t *testing.T) {
 	oldCookie, csrf := login(t, h, db, "admin", testPassword)
 
 	const newPassword = "brand-new-strong-password-456"
-	body := url.Values{"current_password": {testPassword}, "new_password": {newPassword}}
-	rec := request(h, http.MethodPost, "/change-password", strings.NewReader(body.Encode()), oldCookie, csrf, false)
+	body := url.Values{"current_password": {testPassword}, "new_password": {newPassword}, "new_password_confirm": {newPassword}}
+	rec := request(h, http.MethodPost, "/account/password", strings.NewReader(body.Encode()), oldCookie, csrf, false)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("change password = %d %s", rec.Code, rec.Body.String())
 	}
@@ -273,7 +282,7 @@ func TestAdminResetPasswordKicksUserOffline(t *testing.T) {
 	q := store.New(db)
 	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "kickme", DisplayName: "Kick Me", Password: testPassword,
-		RoleCodes: []string{"viewer"}, ActorName: "admin",
+		RoleID: roleIDByName(t, q, rbac.DefaultOperator), Actor: adminActor(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -283,8 +292,9 @@ func TestAdminResetPasswordKicksUserOffline(t *testing.T) {
 	adminCookie, adminCSRF := login(t, h, db, "admin", testPassword)
 
 	const resetPassword = "reset-strong-password-789"
-	form := url.Values{"password": {resetPassword}}
-	rec := request(h, http.MethodPost, userPathForTest(id, "reset-password"),
+	// 勾选“下次登录要求修改密码”，重置后的密码才是临时密码。
+	form := url.Values{"password": {resetPassword}, "must_change": {"1"}}
+	rec := request(h, http.MethodPost, userPathForTest(id, "password"),
 		strings.NewReader(form.Encode()), adminCookie, adminCSRF, false)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("reset password = %d %s", rec.Code, rec.Body.String())
@@ -295,7 +305,7 @@ func TestAdminResetPasswordKicksUserOffline(t *testing.T) {
 	}
 	newCookie, _ := login(t, h, db, "kickme", resetPassword)
 	forced := request(h, http.MethodGet, "/dashboard", nil, newCookie, "", false)
-	if forced.Code != http.StatusSeeOther || forced.Header().Get("Location") != "/change-password" {
+	if forced.Code != http.StatusSeeOther || forced.Header().Get("Location") != "/account" {
 		t.Fatalf("reset did not force password change: %d %q", forced.Code, forced.Header().Get("Location"))
 	}
 }
@@ -310,7 +320,7 @@ func TestRoleAssignmentAndRoleListing(t *testing.T) {
 	q := store.New(db)
 	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "roleuser", DisplayName: "Role User", Password: testPassword,
-		RoleCodes: []string{"viewer"}, ActorName: "admin",
+		RoleID: roleIDByName(t, q, rbac.DefaultOperator), Actor: adminActor(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -319,25 +329,31 @@ func TestRoleAssignmentAndRoleListing(t *testing.T) {
 	cookie, csrf := login(t, h, db, "admin", testPassword)
 
 	formPage := request(h, http.MethodGet, userPathForTest(id, "roles"), nil, cookie, "", false)
-	if formPage.Code != http.StatusOK || !strings.Contains(formPage.Body.String(), "viewer") {
+	if formPage.Code != http.StatusOK || !strings.Contains(formPage.Body.String(), "业务管理员") {
 		t.Fatalf("role form = %d %s", formPage.Code, formPage.Body.String())
 	}
-	form := url.Values{"roles": {"admin", "viewer"}}
+	// 单选：一次只能设置一个角色，重复保存是覆盖而不是叠加。
+	form := url.Values{"role_id": {strconv.FormatInt(roleIDByName(t, q, rbac.SystemAdminCode), 10)}}
 	save := request(h, http.MethodPost, userPathForTest(id, "roles"),
 		strings.NewReader(form.Encode()), cookie, csrf, false)
 	if save.Code != http.StatusSeeOther {
-		t.Fatalf("save roles = %d %s", save.Code, save.Body.String())
+		t.Fatalf("save role = %d %s", save.Code, save.Body.String())
 	}
-	assigned, err := q.ListRoleCodesForUser(ctx, id)
-	if err != nil || len(assigned) != 2 {
-		t.Fatalf("assigned roles = %v %v", assigned, err)
+	if got := roleNameOf(t, q, id); got != "超级管理员" {
+		t.Fatalf("assigned role = %q, want 超级管理员", got)
 	}
-	roles := request(h, http.MethodGet, "/roles", nil, cookie, "", false)
-	if roles.Code != http.StatusOK || !strings.Contains(roles.Body.String(), "users:write") {
+	roles := request(h, http.MethodGet, "/admin/roles", nil, cookie, "", false)
+	if roles.Code != http.StatusOK {
 		t.Fatalf("role listing = %d %s", roles.Code, roles.Body.String())
+	}
+	// 角色页现在是可管理的：列表展示内置角色，并提供新建入口。
+	for _, want := range []string{"超级管理员", "业务管理员", `href="/admin/roles/new"`} {
+		if !strings.Contains(roles.Body.String(), want) {
+			t.Fatalf("role listing missing %q", want)
+		}
 	}
 }
 
 func userPathForTest(id int64, action string) string {
-	return "/users/" + strconv.FormatInt(id, 10) + "/" + action
+	return "/admin/users/" + strconv.FormatInt(id, 10) + "/" + action
 }

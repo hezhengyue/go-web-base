@@ -28,13 +28,13 @@ const (
 // ValidatePasswordStrength enforces length in runes and the bcrypt byte cap.
 func ValidatePasswordStrength(password string) error {
 	if strings.TrimSpace(password) == "" {
-		return errors.New("password is required")
+		return errors.New("请输入密码")
 	}
 	if n := utf8.RuneCountInString(password); n < MinPasswordLength {
-		return fmt.Errorf("password must be at least %d characters (got %d)", MinPasswordLength, n)
+		return fmt.Errorf("密码至少需要 %d 位，当前只有 %d 位", MinPasswordLength, n)
 	}
 	if len(password) > MaxPasswordBytes {
-		return fmt.Errorf("password must not exceed %d bytes for bcrypt (got %d)", MaxPasswordBytes, len(password))
+		return fmt.Errorf("密码超过 %d 字节上限（bcrypt 限制），当前 %d 字节", MaxPasswordBytes, len(password))
 	}
 	return nil
 }
@@ -44,10 +44,10 @@ func ValidatePasswordStrength(password string) error {
 // restricted to a conservative ASCII set to avoid homoglyph/normalisation
 // surprises; spaces are not allowed.
 var (
-	errUsernameEmpty = errors.New("username is required")
-	errUsernameChars = errors.New("username may only contain letters, digits, '.', '_' and '-'")
-	errUsernameLen   = errors.New("username must be 3-64 characters")
-	errDisplayName   = errors.New("display name must be 1-128 characters")
+	errUsernameEmpty = errors.New("请输入用户名")
+	errUsernameChars = errors.New("用户名只能包含字母、数字、点、下划线和连字符")
+	errUsernameLen   = errors.New("用户名长度需在 3-64 个字符之间")
+	errDisplayName   = errors.New("显示名长度需在 1-128 个字符之间")
 )
 
 // NormaliseUsername returns the canonical form used for storage and lookup.
@@ -156,6 +156,12 @@ var detailKeys = map[string]bool{
 	"q": true, "page": true, "page_size": true, "field": true,
 	"count": true, "must_change_password": true, "error": true,
 	"previous_status": true, "new_status": true,
+	// RBAC：角色改名、权限变更、账号数都进审计，便于回溯谁放开了什么。
+	"permissions": true, "previous_permissions": true,
+	"previous_roles": true, "new_roles": true,
+	"previous_role": true, "new_role": true,
+	"role_name": true, "user_count": true,
+	"changed": true,
 }
 
 // sensitiveKey reports whether a key name suggests a secret. It is checked
@@ -176,11 +182,19 @@ const detailMaxRunes = 200
 
 // firstRunes bounds a string by runes, never cutting through a UTF-8 sequence.
 func firstRunes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
 	return string([]rune(s)[:n])
 }
+
+// TruncateRunes bounds user-controlled text before it reaches the database.
+// Audit actor names, TargetID and User-Agent all originate from the request,
+// so an attacker could otherwise store megabytes per row.
+func TruncateRunes(s string, n int) string { return firstRunes(s, n) }
 
 // BuildDetail serialises an allow-listed, redacted, length-bounded detail map.
 // Secret-looking keys are replaced with [REDACTED] and unknown keys removed.

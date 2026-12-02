@@ -16,6 +16,7 @@ import (
 	"goweb/internal/app"
 	"goweb/internal/config"
 	"goweb/internal/platform/database"
+	"goweb/internal/platform/rbac"
 	"goweb/internal/store"
 	"goweb/internal/users"
 	"goweb/internal/web/middleware"
@@ -100,7 +101,7 @@ func TestCreateUserSingleAudit(t *testing.T) {
 	q := store.New(db)
 	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "audit-once", DisplayName: "Audit Once", Password: testPassword,
-		RoleCodes: []string{"viewer"}, ActorName: "admin",
+		RoleID: roleIDByName(t, q, rbac.DefaultOperator), Actor: adminActor(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -134,22 +135,22 @@ func TestLastAdminProtected(t *testing.T) {
 	}
 
 	// Only one admin exists: disabling must fail.
-	if err := users.SetStatusTx(ctx, db, q, nil, admin.ID, "disabled", admin.ID, "admin", "", "", ""); err == nil {
+	if err := users.SetStatusTx(ctx, db, q, nil, admin.ID, "disabled", adminActor()); err == nil {
 		t.Fatal("disabling the last admin unexpectedly succeeded")
 	}
-	// Removing the admin role must fail too.
-	if err := users.UpdateRolesTx(ctx, db, q, nil, admin.ID, []string{"viewer"}, admin.ID, "admin", "", "", ""); err == nil {
+	// Demoting the admin (switching it to a non-admin role) must fail too.
+	if err := users.SetRoleTx(ctx, db, q, nil, admin.ID, roleIDByName(t, q, rbac.DefaultOperator), adminActor()); err == nil {
 		t.Fatal("demoting the last admin unexpectedly succeeded")
 	}
 
 	// With a second admin, both operations succeed.
 	if _, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "admin2", DisplayName: "Admin Two", Password: testPassword,
-		RoleCodes: []string{"admin"}, ActorName: "admin",
+		RoleID: roleIDByName(t, q, rbac.SystemAdminCode), Actor: adminActor(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := users.UpdateRolesTx(ctx, db, q, nil, admin.ID, []string{"viewer"}, admin.ID, "admin", "", "", ""); err != nil {
+	if err := users.SetRoleTx(ctx, db, q, nil, admin.ID, roleIDByName(t, q, rbac.DefaultOperator), adminActor()); err != nil {
 		t.Fatalf("demote with a second admin should succeed: %v", err)
 	}
 }
@@ -235,29 +236,25 @@ func TestServiceInputValidation(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(db)
 	bad := []users.CreateUserInput{
-		{Username: "ab", DisplayName: "OK", Password: testPassword, RoleCodes: []string{"viewer"}},
-		{Username: "has space", DisplayName: "OK", Password: testPassword, RoleCodes: []string{"viewer"}},
-		{Username: "bad/name", DisplayName: "OK", Password: testPassword, RoleCodes: []string{"viewer"}},
-		{Username: "validname", DisplayName: "", Password: testPassword, RoleCodes: []string{"viewer"}},
+		{Username: "ab", DisplayName: "OK", Password: testPassword, Actor: adminActor()},
+		{Username: "has space", DisplayName: "OK", Password: testPassword, Actor: adminActor()},
+		{Username: "bad/name", DisplayName: "OK", Password: testPassword, Actor: adminActor()},
+		{Username: "validname", DisplayName: "", Password: testPassword, Actor: adminActor()},
 	}
 	for _, in := range bad {
 		if _, err := users.CreateUserTx(ctx, db, q, nil, in); err == nil {
 			t.Fatalf("invalid input accepted: %+v", in)
 		}
 	}
-	// Role codes are de-duplicated: two identical codes yield one assignment.
+	// 建号时指定的角色会被实际写入，且只有一个。
 	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "dedupe", DisplayName: "Dedupe", Password: testPassword,
-		RoleCodes: []string{"viewer", "viewer", "viewer"}, ActorName: "admin",
+		RoleID: roleIDByName(t, q, rbac.DefaultOperator), Actor: adminActor(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes, err := q.ListRoleCodesForUser(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(codes) != 1 {
-		t.Fatalf("roles after de-dup = %v, want [viewer]", codes)
+	if got := roleNameOf(t, q, id); got != "业务管理员" {
+		t.Fatalf("roles after create = %q, want 业务管理员", got)
 	}
 }

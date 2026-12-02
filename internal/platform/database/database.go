@@ -18,6 +18,7 @@ import (
 	dbfiles "goweb/db"
 	"goweb/internal/config"
 	"goweb/internal/platform/audit"
+	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
 	"goweb/internal/store"
 )
@@ -102,15 +103,17 @@ func Seed(ctx context.Context, db *sql.DB, adminPassword string, log *slog.Logge
 	defer tx.Rollback()
 	qt := store.New(tx)
 
+	// 出厂给两个角色（operator 只是初始化模板，管理员可随时调整）：
+	//   admin    超级管理员，权限由 rbac.EffectivePermissions 按目录自动补齐；
+	//   operator 业务管理员模板，默认管理用户、查看审计。
+	// 其余角色（运维、资产管理员、只读用户…）由管理员在「角色与权限」页面自建。
 	roles := []struct {
 		code, name, desc string
 		perms            []string
 	}{
-		{"admin", "管理员", "Full access", []string{
-			"dashboard:read", "users:read", "users:write", "roles:read", "audit:read",
-		}},
-		{"viewer", "只读用户", "Read-only access", []string{
-			"dashboard:read", "users:read", "roles:read",
+		{rbac.SystemAdminCode, "超级管理员", "固定的全部权限；新增模块的权限自动生效", rbac.Codes()},
+		{rbac.DefaultOperator, "业务管理员", "默认模板：管理用户、查看审计；可按需调整", []string{
+			rbac.PermUsersRead, rbac.PermUsersWrite, rbac.PermAuditRead,
 		}},
 	}
 	for _, role := range roles {

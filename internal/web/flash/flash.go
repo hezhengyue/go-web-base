@@ -1,0 +1,69 @@
+// Package flash 提供一次性的操作结果提示：写操作成功后写一个短命 cookie，
+// 下一次页面渲染时读到并展示一次，然后立刻清掉。
+//
+// 为什么不用 Session 表：提示只是 UI 反馈，没必要为它加字段、加迁移。
+// cookie 里只放内部代码，不放任何用户输入，所以不需要签名。
+package flash
+
+import (
+	"net/http"
+)
+
+const cookieName = "gw_flash"
+
+// messages 是操作结果代码到中文文案的映射。加新操作时在这里补一行即可。
+var messages = map[string]string{
+	"user_created":     "用户创建成功。新账号首次登录需要先修改密码。",
+	"profile_saved":    "用户资料已保存。",
+	"status_saved":     "账号状态已更新。",
+	"password_reset":   "密码已重置，该账号的旧会话已全部失效。",
+	"role_assigned":    "角色已保存，对该账号立即生效。",
+	"role_created":     "角色创建成功。",
+	"role_saved":       "角色权限已保存，对该角色下的账号立即生效。",
+	"role_deleted":     "角色已删除。",
+	"settings_saved":   "系统设置已保存。",
+	"password_changed": "密码修改成功。",
+}
+
+// Message 把代码翻译成文案；未知代码返回空串，页面就不会渲染空提示。
+func Message(code string) string {
+	return messages[code]
+}
+
+// Set 写入一次性提示。secure 与 Session Cookie 保持一致（生产为 __Host- 时开启）。
+func Set(w http.ResponseWriter, code string, secure bool) {
+	if Message(code) == "" {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Value:    code,
+		Path:     "/",
+		MaxAge:   60,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
+	})
+}
+
+// Take 读取提示代码；没有则返回空串。
+func Take(r *http.Request) string {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+// Clear 立即让提示 cookie 失效，保证只展示一次。
+func Clear(w http.ResponseWriter, secure bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
+	})
+}

@@ -8,6 +8,12 @@ import (
 	"database/sql"
 )
 
+type AppSetting struct {
+	Key       string
+	Value     string
+	UpdatedAt int64
+}
+
 type AuditLog struct {
 	ID         int64
 	EventType  string

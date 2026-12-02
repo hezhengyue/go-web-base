@@ -16,7 +16,7 @@ templ Errors(message string) {
 // sanitising the resulting path with templ.URL (never templ.SafeURL).
 templ Pagination(action string, values url.Values, page int, totalPages int) {
 	if totalPages > 1 {
-		<nav class="pagination" aria-label="pagination">
+		<nav class="pagination" aria-label="分页">
 			for _, link := range PaginationWindow(page, totalPages) {
 				if link.Ellipsis {
 					<span>…</span>
@@ -26,7 +26,7 @@ templ Pagination(action string, values url.Values, page int, totalPages int) {
 					<a href={ templpkg.URL(PageURL(action, values, link.Page)) }>{ link.Label }</a>
 				}
 			}
-			<span class="pill">page { strconv.Itoa(page) } / { strconv.Itoa(totalPages) }</span>
+			<span class="pill">第 { strconv.Itoa(page) } / { strconv.Itoa(totalPages) } 页</span>
 		</nav>
 	}
 }

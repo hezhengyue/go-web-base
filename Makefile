@@ -59,10 +59,10 @@ test-race:
 tidy:
 	go mod tidy
 
-## Local development: regenerate, build, then run via scripts/dev.sh (loads .env).
+## Local development: regenerate, build, then run. The binary loads .env itself.
 ## tidy is deliberately absent.
 run: gen build
-	bash scripts/dev.sh
+	./bin/server
 
 fmt:
 	gofmt -w $$(find . -name '*.go' -not -path './bin/*')

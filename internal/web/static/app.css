@@ -3,21 +3,68 @@
 body{margin:0;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);background:var(--bg)}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .wrap{max-width:1080px;margin:0 auto;padding:24px}
-header.top{background:var(--card);border-bottom:1px solid var(--line);padding:14px 24px;display:flex;gap:20px;align-items:center}
-header.top .brand{font-weight:700;font-size:18px;margin-right:auto}
+header.top{background:var(--card);border-bottom:1px solid var(--line);padding:12px 24px;display:flex;gap:24px;align-items:center;flex-wrap:wrap}
+header.top .brand{font-weight:700;font-size:17px;letter-spacing:.01em}
+/* 一级导航：业务区与系统管理之间用一条竖线分隔，不靠标题文字堆叠 */
+.nav{display:flex;gap:2px;align-items:center;flex-wrap:wrap;font-size:14px}
+.nav a{padding:6px 10px;border-radius:6px;color:var(--fg)}
+.nav a:hover{background:#eef2f7;text-decoration:none}
+.nav a.active{background:#e8efff;color:var(--accent);font-weight:600}
+.nav-sep{width:1px;height:16px;background:var(--line);margin:0 12px}
+.user{display:flex;gap:8px;align-items:center;margin-left:auto;font-size:14px}
+.user>a{padding:6px 10px;border-radius:6px;color:var(--fg)}
+.user>a.active{background:#e8efff;color:var(--accent);font-weight:600}
+.user form{margin:0}
+/* 工作台指标卡 */
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:18px}
+.metric{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.metric .label{color:var(--muted);font-size:13px}
+.metric .value{font-size:26px;font-weight:700;margin-top:4px;line-height:1.2}
+.guide{margin:10px 0 0;padding-left:20px;color:var(--muted)}
+.guide li{margin:6px 0}
+/* 登录等窄表单页：卡片限宽居中，避免整行拉满右侧留大片空白 */
+.narrow{max-width:460px;margin:32px auto}
+/* 个人中心这类信息量适中的页面：比全宽收一点，避免右侧大片空白 */
+.page-mid{max-width:760px;margin:0 auto}
+.page-mid form input{max-width:none}
+.muted{color:var(--muted)}
+.empty{border:1px dashed var(--line);border-radius:10px;padding:22px;text-align:center;color:var(--muted)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-bottom:18px}
-h1{font-size:24px;margin:0 0 18px}h2{font-size:18px;margin:0 0 12px}
-label{display:block;font-weight:600;margin:12px 0 4px}
+h1{font-size:24px;margin:0 0 16px}h2{font-size:17px;margin:0 0 12px}
+label{display:block;font-weight:600;margin:14px 0 4px}
 input,select{width:100%;max-width:420px;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg);font:inherit}
-button,.btn{display:inline-block;padding:8px 14px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:#fff;font:inherit;cursor:pointer;text-decoration:none}
+textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg);font:inherit;resize:vertical}
+button,.btn{display:inline-block;padding:8px 14px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:#fff;font:inherit;cursor:pointer;text-decoration:none;white-space:nowrap}
 button.secondary,.btn.secondary{background:#fff;color:var(--accent)}
 button.danger{background:var(--danger);border-color:var(--danger)}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.03em}
+/* 操作列：按钮与链接横向排开、居中不换行，避免两个字被挤成竖排 */
+.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.actions form{display:inline;margin:0}
+.nowrap{white-space:nowrap}
+code.detail,.detail{display:inline-block;max-width:460px;white-space:normal;word-break:break-all}
 .row{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.row>div{flex:1;min-width:180px}
+.row>div.acts{flex:0 0 auto;min-width:0;display:flex;gap:10px;align-items:center}
+fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 14px 14px;margin:18px 0}
+legend{font-weight:600;padding:0 6px;font-size:14px}
+label.inline{display:flex;align-items:center;gap:8px;font-weight:400;margin:8px 0}
+label.check{display:flex;align-items:center;gap:8px;font-weight:500;margin:16px 0 4px;cursor:pointer}
+label.check input{width:auto;margin:0}
+input[type=checkbox],input[type=radio]{width:auto;max-width:none;margin:0}
 .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;background:#eef2f7;color:var(--muted)}
+.pill+.pill{margin-left:6px}
 .pill.active{background:#ecfdf3;color:var(--ok)}.pill.disabled{background:#fef3f2;color:var(--danger)}
 .errors{color:var(--danger);margin:10px 0;min-height:20px}
+.errors:empty{display:none}
 .notice{background:#eff6ff;border:1px solid #bfdbfe;padding:12px;border-radius:6px;margin-bottom:16px}
 .pagination{display:flex;gap:8px;align-items:center;margin-top:16px}
 code{background:#eef2f7;padding:2px 5px;border-radius:4px}
+
+/* 操作成功提示：写操作后跳转回来时展示一次（flash cookie） */
+.flash{display:flex;align-items:center;gap:10px;background:#ecfdf3;border:1px solid #86efac;color:#166534;padding:12px 14px;border-radius:6px;margin:0 0 16px;font-weight:500}
+.flash-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px;background:#16a34a;color:#fff;font-size:13px;line-height:1}
+/* 强制改密提示：比普通提示更醒目，避免用户不知道要先做什么 */
+.alert-warn{background:#fffbeb;border:1px solid #fcd34d;color:#92400e;padding:14px 16px;border-radius:6px;margin:0 0 16px}
+.alert-warn strong{display:block;margin-bottom:6px;font-size:15px}
+.alert-warn p{margin:0}

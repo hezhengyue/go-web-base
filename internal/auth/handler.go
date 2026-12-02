@@ -2,7 +2,9 @@
 package auth
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -34,7 +36,7 @@ var dummyPasswordHash = func() string {
 // Handler owns the authentication routes.
 type Handler struct {
 	db      *sql.DB
-	q       store.Querier
+	q       *store.Queries
 	sm      *session.Manager
 	rec     *audit.Recorder
 	limiter *middleware.BoundedLimiter
@@ -43,7 +45,7 @@ type Handler struct {
 }
 
 // New builds the auth handler.
-func New(db *sql.DB, q store.Querier, sm *session.Manager, rec *audit.Recorder,
+func New(db *sql.DB, q *store.Queries, sm *session.Manager, rec *audit.Recorder,
 	limiter *middleware.BoundedLimiter, cfg config.Config, log *slog.Logger) *Handler {
 	return &Handler{db: db, q: q, sm: sm, rec: rec, limiter: limiter, cfg: cfg, log: log}
 }
@@ -70,14 +72,14 @@ func (h *Handler) form(w http.ResponseWriter, r *http.Request) {
 	token, err := security.NewCSRFToken()
 	if err != nil {
 		h.log.Error("login csrf generation", "error", err)
-		httpx.Error(w, r, http.StatusInternalServerError, "internal server error")
+		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: h.loginCookieName(), Value: token, Path: "/", HttpOnly: true,
 		Secure: h.cfg.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: 600,
 	})
-	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("Sign in", session.SessionInfo{}, Login(token, ""))); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("登录", r.URL.Path, session.SessionInfo{}, Login(token, ""))); err != nil {
 		h.log.Error("render login", "error", err)
 	}
 }
@@ -88,24 +90,42 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	cookie, err := r.Cookie(h.loginCookieName())
 	if err != nil || !security.SecureEqual(cookie.Value, r.PostFormValue("_csrf")) {
-		http.Error(w, "forbidden: invalid login token", http.StatusForbidden)
+		http.Error(w, "拒绝访问：登录令牌无效", http.StatusForbidden)
 		return
 	}
 	username := security.NormaliseUsername(r.PostFormValue("username"))
 	password := r.PostFormValue("password")
 	ip := ctxutil.ClientIP(r.Context())
+	// 先校验格式再进限流：限流键是 ip|username，未校验时用户名长度不受控，
+	// 既能把桶内存撑大，也会让攻击者用超长串绕过针对真实账号的计数。
+	// 格式错误直接拒绝，不查库、不算密码，也不写审计（没有可追溯的主体）。
+	if err := security.ValidateUsername(username); err != nil {
+		message := err.Error()
+		if httpx.IsHTMX(r) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = components.Errors(message).Render(r.Context(), w)
+			return
+		}
+		httpx.Error(w, r, http.StatusUnprocessableEntity, message)
+		return
+	}
 	if !h.limiter.Allow(ip + "|" + username) {
-		http.Error(w, "too many login attempts", http.StatusTooManyRequests)
+		http.Error(w, "登录尝试过于频繁，请稍后再试", http.StatusTooManyRequests)
 		return
 	}
 
 	user, err := h.q.GetUserByUsername(r.Context(), username)
 	failed := func(reason string) {
-		_ = h.rec.Record(r.Context(), audit.Event{
+		// 审计写失败不阻断登录流程（审计库临时故障不该让所有人登不进来），
+		// 但必须留下错误日志，否则"审计缺失"会完全无声。
+		if err := h.rec.Record(r.Context(), audit.Event{
 			EventType: "authentication", Module: "auth", Action: "login", Outcome: "failure",
 			ActorName: username, IP: ip, UserAgent: r.UserAgent(), TargetType: "user",
 			TargetID: username, Detail: map[string]any{"error": reason},
-		})
+		}); err != nil {
+			h.log.Error("audit login failure", "error", err, "username", username, "reason", reason)
+		}
 		message := "invalid username or password"
 		if httpx.IsHTMX(r) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -121,7 +141,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 			failed("invalid credentials")
 		} else {
 			h.log.Error("login lookup", "error", err)
-			httpx.Error(w, r, http.StatusServiceUnavailable, "service temporarily unavailable")
+			httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 		}
 		return
 	}
@@ -139,7 +159,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	token, _, err := h.sm.Create(r.Context(), user.ID, ip, r.UserAgent())
 	if err != nil {
 		h.log.Error("login session", "error", err)
-		httpx.Error(w, r, http.StatusInternalServerError, "internal server error")
+		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		return
 	}
 	h.sm.SetCookie(w, token)
@@ -148,14 +168,18 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		Name: h.loginCookieName(), Value: "", Path: "/", HttpOnly: true,
 		Secure: h.cfg.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: -1,
 	})
-	_ = h.rec.Record(r.Context(), audit.Event{
+	if err := h.rec.Record(r.Context(), audit.Event{
 		EventType: "authentication", Module: "auth", Action: "login", Outcome: "success",
 		ActorID: user.ID, ActorName: user.Username, IP: ip, UserAgent: r.UserAgent(),
 		TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10),
-	})
+	}); err != nil {
+		// 同上：只记日志，不让审计库故障把已成功的登录挡回去。
+		h.log.Error("audit login success", "error", err, "user_id", user.ID)
+	}
 	target := "/dashboard"
 	if user.MustChangePassword != 0 {
-		target = "/change-password"
+		// 首次登录或被重置密码后先落到个人中心的改密区。
+		target = "/account"
 	}
 	if httpx.IsHTMX(r) {
 		w.Header().Set("HX-Redirect", target)
@@ -165,18 +189,33 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
+// logout 先撤销会话、再在同一个事务里写成功审计。
+//
+// 顺序不能反：先记成功再撤销，一旦撤销失败，库里就留下一条“已退出”的
+// 记录，而 Cookie 仍能继续使用 —— 审计说谎，风险却还在。撤销失败时
+// 只记一条 failure，并保留 Cookie 让用户重试。
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	s := ctxutil.Session(r.Context())
+	token := h.sm.CookieToken(r)
+	ip := ctxutil.ClientIP(r.Context())
+
 	if s.Authenticated() {
-		_ = h.rec.Record(r.Context(), audit.Event{
-			EventType: "authentication", Module: "auth", Action: "logout", Outcome: "success",
-			ActorID: s.UserID, ActorName: s.Username, IP: ctxutil.ClientIP(r.Context()),
-			UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(s.UserID, 10),
-		})
+		if err := h.revokeAndAudit(r.Context(), r, s, token, ip); err != nil {
+			h.log.Error("logout revoke", "error", err)
+			_ = h.rec.Record(r.Context(), audit.Event{
+				EventType: "authentication", Module: "auth", Action: "logout", Outcome: "failure",
+				ActorID: s.UserID, ActorName: s.Username, IP: ip,
+				UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(s.UserID, 10),
+				Detail: map[string]any{"error": "revoke failed"},
+			})
+			httpx.Error(w, r, http.StatusServiceUnavailable, "退出失败，请稍后重试")
+			return
+		}
+	} else if err := h.sm.Revoke(r.Context(), token); err != nil {
+		// 未登录状态下没有可写的审计主体，撤销失败只记日志。
+		h.log.Error("logout revoke anonymous", "error", err)
 	}
-	if err := h.sm.Revoke(r.Context(), h.sm.CookieToken(r)); err != nil {
-		h.log.Error("logout revoke", "error", err)
-	}
+
 	h.sm.ClearCookie(w)
 	if httpx.IsHTMX(r) {
 		w.Header().Set("HX-Redirect", "/login")
@@ -184,4 +223,31 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+// revokeAndAudit 把会话撤销与成功审计放进同一个事务：要么两者都生效，
+// 要么都不生效，避免出现“审计说退出成功、会话其实还在”的中间态。
+func (h *Handler) revokeAndAudit(ctx context.Context, r *http.Request, s session.SessionInfo, token, ip string) error {
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin logout: %w", err)
+	}
+	defer tx.Rollback()
+	qt := h.q.WithTx(tx)
+	if token != "" {
+		if err := session.New(qt, h.cfg.SessionTTL, h.cfg.CookieSecure).Revoke(ctx, token); err != nil {
+			return err
+		}
+	}
+	if err := audit.New(qt, h.log).Record(ctx, audit.Event{
+		EventType: "authentication", Module: "auth", Action: "logout", Outcome: "success",
+		ActorID: s.UserID, ActorName: s.Username, IP: ip,
+		UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(s.UserID, 10),
+	}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit logout: %w", err)
+	}
+	return nil
 }

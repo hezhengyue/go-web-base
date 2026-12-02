@@ -9,6 +9,7 @@ import (
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/session"
+	"goweb/internal/web/flash"
 	"goweb/internal/web/httpx"
 )
 
@@ -33,8 +34,14 @@ func SessionLoad(sm *session.Manager, log *slog.Logger) func(http.Handler) http.
 				next.ServeHTTP(w, r.WithContext(ctxutil.WithSession(r.Context(), session.SessionInfo{})))
 			case err != nil:
 				log.Error("session lookup failed", "error", err)
-				httpx.Error(w, r, http.StatusServiceUnavailable, "service temporarily unavailable")
+				httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 			default:
+				// 一次性提示：读出来挂到 SessionInfo，同时立刻清 cookie，
+				// 保证只展示一次（刷新页面不会重复出现）。
+				info.Flash = flash.Take(r)
+				if info.Flash != "" {
+					flash.Clear(w, info.SecureCookie)
+				}
 				next.ServeHTTP(w, r.WithContext(ctxutil.WithSession(r.Context(), info)))
 			}
 		})
@@ -54,7 +61,7 @@ func CSRF(sm *session.Manager) func(http.Handler) http.Handler {
 			}
 			s := ctxutil.Session(r.Context())
 			if !s.Authenticated() {
-				http.Error(w, "forbidden: missing session", http.StatusForbidden)
+				http.Error(w, "拒绝访问：会话已失效", http.StatusForbidden)
 				return
 			}
 			token := r.Header.Get("X-CSRF-Token")
@@ -65,7 +72,7 @@ func CSRF(sm *session.Manager) func(http.Handler) http.Handler {
 				token = r.PostFormValue("_csrf")
 			}
 			if token == "" || !security.SecureEqual(token, s.CSRF) {
-				http.Error(w, "forbidden: invalid csrf token", http.StatusForbidden)
+				http.Error(w, "拒绝访问：请求令牌无效", http.StatusForbidden)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -79,6 +86,49 @@ func isSafeMethod(m string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// RequireAdmin 只放行登录且持有内置超级管理员角色的账号。
+//
+// 角色与权限的定义属于系统安全配置：能改角色权限的人就能给自己造一个全
+// 权限角色，所以这里不给普通管理员任何入口，也不注册 roles:write 之类的
+// 权限点。普通管理员只能在用户管理里分配"现有的、不高于自己"的角色。
+func RequireAdmin(sm *session.Manager, rec *audit.Recorder) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s := ctxutil.Session(r.Context())
+			if !s.Authenticated() || s.Status != "active" {
+				if !s.Authenticated() {
+					redirectToLogin(w, r)
+				} else {
+					sm.ClearCookie(w)
+					redirectToLogin(w, r)
+				}
+				return
+			}
+			if s.MustChangePassword && !passwordChangeAllowed(r.URL.Path) {
+				if httpx.IsHTMX(r) {
+					w.Header().Set("HX-Redirect", "/account")
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				http.Redirect(w, r, "/account", http.StatusSeeOther)
+				return
+			}
+			if !s.IsAdmin() {
+				if rec != nil {
+					_ = rec.Record(r.Context(), audit.Event{
+						EventType: "authorization", Module: "auth", Action: "access",
+						Outcome: "failure", ActorID: s.UserID, ActorName: s.Username,
+						TargetType: "route", TargetID: r.URL.Path, UserAgent: r.UserAgent(),
+					})
+				}
+				httpx.Error(w, r, http.StatusForbidden, "该功能仅超级管理员可用")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
 }
 
@@ -99,11 +149,11 @@ func Require(sm *session.Manager, rec *audit.Recorder, permission string) func(h
 			}
 			if s.MustChangePassword && !passwordChangeAllowed(r.URL.Path) {
 				if httpx.IsHTMX(r) {
-					w.Header().Set("HX-Redirect", "/change-password")
+					w.Header().Set("HX-Redirect", "/account")
 					w.WriteHeader(http.StatusForbidden)
 					return
 				}
-				http.Redirect(w, r, "/change-password", http.StatusSeeOther)
+				http.Redirect(w, r, "/account", http.StatusSeeOther)
 				return
 			}
 			if permission != "" && !s.HasPermission(permission) {
@@ -114,7 +164,7 @@ func Require(sm *session.Manager, rec *audit.Recorder, permission string) func(h
 						TargetType: "route", TargetID: r.URL.Path, UserAgent: r.UserAgent(),
 					})
 				}
-				httpx.Error(w, r, http.StatusForbidden, "forbidden")
+				httpx.Error(w, r, http.StatusForbidden, "无权访问该页面")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -124,8 +174,14 @@ func Require(sm *session.Manager, rec *audit.Recorder, permission string) func(h
 
 // Static assets are mounted on the root mux, outside this middleware chain,
 // so they never reach passwordChangeAllowed.
+// 强制改密期间只放行个人中心和退出登录。
 func passwordChangeAllowed(path string) bool {
-	return path == "/change-password" || path == "/logout"
+	switch path {
+	case "/account", "/account/password", "/logout":
+		return true
+	default:
+		return false
+	}
 }
 
 func redirectToLogin(w http.ResponseWriter, r *http.Request) {

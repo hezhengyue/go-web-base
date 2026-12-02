@@ -6,10 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"goweb/internal/platform/rbac"
 	"goweb/internal/store"
 	"goweb/internal/web/components"
 	"goweb/internal/web/httpx"
@@ -77,7 +80,7 @@ func TestP1LargeBodyIs413OnLoginAndHTMX(t *testing.T) {
 
 	// An htmx POST carries X-CSRF-Token, so the middleware skips ParseForm;
 	// the handler must still surface the MaxBytesError as 413.
-	req := httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(tooBig))
+	req := httptest.NewRequest(http.MethodPost, "/admin/users", strings.NewReader(tooBig))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-CSRF-Token", csrf)
 	req.Header.Set("HX-Request", "true")
@@ -97,9 +100,15 @@ func TestP1UnlistedUsersRouteIs404(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := request(h, http.MethodGet, "/users/1/edit", nil, cookie, "", false)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("unlisted GET /users/1/edit = %d, want 404", rec.Code)
+	// 没有显式挂载的子路由必须 404，不能意外继承 /admin/users 的宽权限。
+	for _, path := range []string{"/admin/users/1/delete", "/admin/users/1/unknown"} {
+		if rec := request(h, http.MethodGet, path, nil, cookie, "", false); rec.Code != http.StatusNotFound {
+			t.Fatalf("unlisted GET %s = %d, want 404", path, rec.Code)
+		}
+	}
+	// 资料编辑页是本轮新增的显式路由，管理员应当能打开。
+	if rec := request(h, http.MethodGet, "/admin/users/1/edit", nil, cookie, "", false); rec.Code != http.StatusOK {
+		t.Fatalf("GET /admin/users/1/edit = %d, want 200", rec.Code)
 	}
 }
 
@@ -110,10 +119,28 @@ func TestP1SamePasswordRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"current_password": {testPassword}, "new_password": {testPassword}}
-	rec := request(h, http.MethodPost, "/change-password", strings.NewReader(form.Encode()), cookie, csrf, false)
+	form := url.Values{"current_password": {testPassword}, "new_password": {testPassword}, "new_password_confirm": {testPassword}}
+	rec := request(h, http.MethodPost, "/account/password", strings.NewReader(form.Encode()), cookie, csrf, false)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("same password = %d, want 400", rec.Code)
+	}
+}
+
+func TestP1PasswordConfirmationMismatchRejected(t *testing.T) {
+	db, cfg := newDB(t)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{
+		"current_password":     {testPassword},
+		"new_password":         {"brand-new-strong-password-456"},
+		"new_password_confirm": {"brand-new-strong-password-457"},
+	}
+	rec := request(h, http.MethodPost, "/account/password", strings.NewReader(form.Encode()), cookie, csrf, false)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("mismatched confirmation = %d, want 400", rec.Code)
 	}
 }
 
@@ -165,22 +192,22 @@ func TestP1EditFormsUseHTMXEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rolesPage := request(h, http.MethodGet, "/users/1/roles", nil, cookie, "", false)
-	if rolesPage.Code != http.StatusOK || !strings.Contains(rolesPage.Body.String(), `hx-post="/users/1/roles"`) {
+	rolesPage := request(h, http.MethodGet, "/admin/users/1/roles", nil, cookie, "", false)
+	if rolesPage.Code != http.StatusOK || !strings.Contains(rolesPage.Body.String(), `hx-post="/admin/users/1/roles"`) {
 		t.Fatalf("roles form is not htmx-enabled: %d", rolesPage.Code)
 	}
-	resetPage := request(h, http.MethodGet, "/users/1/reset-password", nil, cookie, "", false)
-	if resetPage.Code != http.StatusOK || !strings.Contains(resetPage.Body.String(), `hx-post="/users/1/reset-password"`) {
+	resetPage := request(h, http.MethodGet, "/admin/users/1/password", nil, cookie, "", false)
+	if resetPage.Code != http.StatusOK || !strings.Contains(resetPage.Body.String(), `hx-post="/admin/users/1/password"`) {
 		t.Fatalf("reset form is not htmx-enabled: %d", resetPage.Code)
 	}
 
-	ok := request(h, http.MethodPost, "/users/1/roles",
-		strings.NewReader(url.Values{"roles": {"admin"}}.Encode()), cookie, csrf, true)
-	if ok.Code != http.StatusNoContent || ok.Header().Get("HX-Redirect") != "/users" {
+	ok := request(h, http.MethodPost, "/admin/users/1/roles",
+		strings.NewReader(url.Values{"role_id": {strconv.FormatInt(roleIDByName(t, store.New(db), rbac.SystemAdminCode), 10)}}.Encode()), cookie, csrf, true)
+	if ok.Code != http.StatusNoContent || ok.Header().Get("HX-Redirect") != "/admin/users" {
 		t.Fatalf("htmx roles success = %d, HX-Redirect=%q", ok.Code, ok.Header().Get("HX-Redirect"))
 	}
 
-	bad := request(h, http.MethodPost, "/users/1/reset-password",
+	bad := request(h, http.MethodPost, "/admin/users/1/password",
 		strings.NewReader(url.Values{"password": {"weak"}}.Encode()), cookie, csrf, true)
 	if bad.Code != http.StatusUnprocessableEntity ||
 		strings.Contains(bad.Body.String(), "<!doctype") ||
@@ -188,6 +215,9 @@ func TestP1EditFormsUseHTMXEndToEnd(t *testing.T) {
 		t.Fatalf("htmx validation error = %d, body=%s", bad.Code, bad.Body.String())
 	}
 }
+
+// 审计时间按本地时区渲染为 YYYY-MM-DD HH:MM:SS。
+var timeFormatRe = regexp.MustCompile(`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`)
 
 func TestP1AuditReadableCompactAndComplete(t *testing.T) {
 	db, cfg := newDB(t)
@@ -197,35 +227,27 @@ func TestP1AuditReadableCompactAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := request(h, http.MethodGet, "/audit", nil, cookie, "", false)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), " UTC") {
+	page := request(h, http.MethodGet, "/admin/audit", nil, cookie, "", false)
+	if page.Code != http.StatusOK || !timeFormatRe.MatchString(page.Body.String()) {
 		t.Fatalf("audit timestamps are not formatted: %d", page.Code)
 	}
 	if links := components.PaginationWindow(500, 10000); len(links) > 12 {
 		t.Fatalf("pagination window rendered %d links", len(links))
 	}
 
-	// A denied viewer produces an authorization audit row; IP and UA must be
-	// filled in even though middleware.Require supplies neither explicitly.
+	// 一个没有角色的账号请求系统管理页会被 403 拦下，同时产生一条授权失败
+	// 审计；IP 与 UA 必须落库。
 	ctx := context.Background()
 	q := store.New(db)
 	now := time.Now().Unix()
-	viewer, err := q.CreateUser(ctx, store.CreateUserParams{
+	if _, err := q.CreateUser(ctx, store.CreateUserParams{
 		Username: "viewer2", DisplayName: "Viewer", PasswordHash: "unused",
 		Status: "active", MustChangePassword: 0, CreatedAt: now, UpdatedAt: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	role, err := q.GetRoleByCode(ctx, "viewer")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := q.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: viewer.ID, RoleID: role.ID}); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	viewerCookie, _ := makeSession(t, db, cfg, "viewer2")
-	req := httptest.NewRequest(http.MethodGet, "/users/new", nil)
+	req := httptest.NewRequest(http.MethodGet, "/admin/users/new", nil)
 	req.AddCookie(viewerCookie)
 	req.Header.Set("User-Agent", "p1-test-agent")
 	denied := httptest.NewRecorder()
@@ -279,9 +301,9 @@ func TestV1DisplayNameIsTrimmedOnCreate(t *testing.T) {
 		"username":     {"trimmed"},
 		"display_name": {"  Alice Smith  "},
 		"password":     {testPassword},
-		"roles":        {"viewer"},
+		"role":         {"operator"},
 	}
-	rec := request(h, http.MethodPost, "/users", strings.NewReader(form.Encode()), cookie, csrf, false)
+	rec := request(h, http.MethodPost, "/admin/users", strings.NewReader(form.Encode()), cookie, csrf, false)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("create user = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -298,7 +320,7 @@ func TestV1DisplayNameIsTrimmedOnCreate(t *testing.T) {
 // htmx requests must never receive a full HTML document, and the obsolete
 // HX-Retarget header must not come back.
 func TestV1ErrorReturnsFragmentForHTMX(t *testing.T) {
-	htmxReq := httptest.NewRequest(http.MethodPost, "/users", nil)
+	htmxReq := httptest.NewRequest(http.MethodPost, "/admin/users", nil)
 	htmxReq.Header.Set("HX-Request", "true")
 	htmxRec := httptest.NewRecorder()
 	httpx.Error(htmxRec, htmxReq, http.StatusForbidden, `forbidden <b>bad</b>`)

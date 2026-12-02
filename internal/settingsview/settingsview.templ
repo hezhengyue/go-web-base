@@ -1,0 +1,40 @@
+package settingsview
+
+import (
+	"strconv"
+
+	"goweb/internal/platform/settings"
+	"goweb/internal/web/components"
+)
+
+// Form 是系统设置表单。字段完全由 settings.Definitions() 驱动：
+// 增加一项配置只需要在登记表里加一行，页面与校验自动跟上。
+templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
+	<h1>系统设置</h1>
+	<p class="muted">这里只放改完立即生效的文案类配置。端口、Cookie、限流等启动参数仍只在 <code>.env</code> 里，改它们需要重启进程。</p>
+	<div class="page-mid">
+		<div class="card">
+			@components.Errors(message)
+			<form method="post" action="/admin/settings" hx-post="/admin/settings" hx-target="#form-errors" hx-swap="outerHTML">
+				<input type="hidden" name="_csrf" value={ csrf }/>
+				for _, it := range items {
+					<label for={ it.Key }>{ it.Label }</label>
+					if it.Multiline {
+						<textarea id={ it.Key } name={ it.Key } rows="3" maxlength={ strconv.Itoa(it.MaxRunes) } disabled?={ !canWrite }>{ it.Value }</textarea>
+					} else {
+						<input id={ it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite }/>
+					}
+					<p class="muted">{ it.Help }</p>
+					if it.Updated != "" {
+						<p class="muted">最后更新：{ it.Updated }</p>
+					}
+				}
+				if canWrite {
+					<p><button type="submit">保存设置</button></p>
+				} else {
+					<p class="muted">当前账号只有查看权限（settings:read）。</p>
+				}
+			</form>
+		</div>
+	</div>
+}

@@ -1,14 +1,78 @@
 package dashboard
 
-import "strings"
+import (
+	"strconv"
+	"time"
 
-templ Index(username string, roles []string, permissions []string) {
+	"goweb/internal/web/labels"
+)
+
+// Index 是工作台首页。结构上分三段：
+//  1. 指标卡（按权限出现，无权限则整卡不渲染）
+//  2. 业务主内容区（新项目在这里填自己的领域概览）
+//  3. 最近动态（仅 audit:read 可见）
+templ Index(v View) {
+	<h1>工作台</h1>
+	<p class="muted">你好，{ v.DisplayName }。这里是你登录后的起点。</p>
+
+	if len(v.Roles) == 0 {
+		<div class="empty">
+			<p><strong>暂未分配角色</strong></p>
+			<p>你的账号已经可以登录，但还没有任何菜单权限。请联系管理员为你分配角色后再使用系统功能。</p>
+		</div>
+	}
+
+	if v.UserCount != nil || v.AuditCount != nil {
+		<div class="metrics">
+			if v.UserCount != nil {
+				<div class="metric">
+					<div class="label">用户总数</div>
+					<div class="value">{ strconv.FormatInt(*v.UserCount, 10) }</div>
+				</div>
+			}
+			if v.AuditCount != nil {
+				<div class="metric">
+					<div class="label">近 24 小时操作</div>
+					<div class="value">{ strconv.FormatInt(*v.AuditCount, 10) }</div>
+				</div>
+			}
+		</div>
+	}
+
 	<div class="card">
-		<h1>Dashboard</h1>
-		<p>Welcome, <strong>{ username }</strong>.</p>
-		<h2>Your roles</h2>
-		<p class="pill">{ strings.Join(roles, ", ") }</p>
-		<h2>Your permissions</h2>
-		<p>{ strings.Join(permissions, ", ") }</p>
+		<h2>业务概览</h2>
+		<!-- Replace with your domain overview: 新项目把业务卡片、待办列表、
+		     关键指标都填在这个区块里，不要改动上面的权限与导航结构。 -->
+		<p class="muted">这里是业务内容占位区。接入自己的业务只要三步：</p>
+		<ol class="guide">
+			<li>在 <code>internal/&lt;domain&gt;</code> 新建模块，用 <code>layouts.Layout(...)</code> 渲染页面。</li>
+			<li>在 <code>internal/app/app.go</code> 的 business 路由上挂载入口。</li>
+			<li>在 <code>internal/web/layouts/nav.go</code> 的 navItems 加一行菜单。</li>
+		</ol>
 	</div>
+
+	if v.ShowAudit {
+		<div class="card">
+			<h2>最近动态</h2>
+			if len(v.Recent) == 0 {
+				<p class="muted">暂无记录。</p>
+			} else {
+				<table>
+					<thead><tr><th>时间</th><th>事件</th><th>动作</th><th>操作者</th><th>结果</th></tr></thead>
+					<tbody>
+						for _, row := range v.Recent {
+							<tr>
+								<td class="nowrap">{ time.Unix(row.CreatedAt, 0).Format("2006-01-02 15:04") }</td>
+								<td>{ labels.EventType(row.EventType) }</td>
+								<td>{ labels.Action(row.Action) }</td>
+								<td>{ row.ActorName }</td>
+								<td><span class={ "pill " + row.Outcome }>{ labels.Outcome(row.Outcome) }</span></td>
+							</tr>
+						}
+					</tbody>
+				</table>
+				<p><a href="/admin/audit">查看完整审计日志 →</a></p>
+			}
+		</div>
+	}
 }

@@ -20,9 +20,13 @@ import (
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/database"
+	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/session"
+	"goweb/internal/platform/settings"
+	"goweb/internal/settingsview"
 	"goweb/internal/store"
 	"goweb/internal/users"
+	"goweb/internal/web/layouts"
 	"goweb/internal/web/middleware"
 	"goweb/internal/web/static"
 )
@@ -131,21 +135,31 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 		}
 	}
 	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
+		http.Error(w, "拒绝访问：跨站请求", http.StatusForbidden)
 	}))
 
+	settingsStore := settings.New(q)
+	if err := settingsStore.Load(context.Background()); err != nil {
+		return nil, fmt.Errorf("load settings: %w", err)
+	}
+	// 站点名称由系统设置决定；缓存一份供布局渲染，保存后立即刷新。
+	layouts.SetSiteName(settingsStore.Get("site_name"))
+
 	authH := auth.New(db, q, sm, rec, loginLimiter, cfg, log)
-	dashboardH := dashboard.New(log)
+	dashboardH := dashboard.New(db, q, cfg, log)
 	usersH := users.New(db, q, sm, rec, cfg, log)
 	auditH := auditview.New(q, log)
+	settingsH := settingsview.New(db, q, settingsStore, log)
 	// ServeMux instances are immutable once built; reuse them instead of
 	// constructing a fresh one for every route prefix.
 	authRoutes := authH.Routes()
 	usersRoutes := usersH.Routes()
+	settingsRoutes := settingsH.Routes()
 
 	business := http.NewServeMux()
 	authOnly := func(h http.Handler) http.Handler { return middleware.Require(sm, rec, "")(h) }
 	need := func(p string, h http.Handler) http.Handler { return middleware.Require(sm, rec, p)(h) }
+	adminOnly := func(h http.Handler) http.Handler { return middleware.RequireAdmin(sm, rec)(h) }
 	business.Handle("GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		target := "/dashboard"
 		if !ctxutil.Session(r.Context()).Authenticated() {
@@ -156,23 +170,45 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /login", authRoutes)
 	business.Handle("POST /login", authRoutes)
 	business.Handle("POST /logout", authOnly(authRoutes))
-	business.Handle("GET /dashboard", need("dashboard:read", dashboardH.Routes()))
-	business.Handle("GET /users", need("users:read", usersRoutes))
-	business.Handle("POST /users", need("users:write", usersRoutes))
-	// Every /users/ route is registered explicitly with its own permission.
-	// There is deliberately no GET or POST /users/ catch-all: a route added
-	// to users.Routes() later stays 404 until it is granted here (default
-	// deny), instead of inheriting a broad permission or a stray 405.
-	business.Handle("GET /users/new", need("users:write", usersRoutes))
-	business.Handle("GET /users/{id}/roles", need("users:write", usersRoutes))
-	business.Handle("GET /users/{id}/reset-password", need("users:write", usersRoutes))
-	business.Handle("POST /users/{id}/status", need("users:write", usersRoutes))
-	business.Handle("POST /users/{id}/roles", need("users:write", usersRoutes))
-	business.Handle("POST /users/{id}/reset-password", need("users:write", usersRoutes))
-	business.Handle("GET /roles", need("roles:read", usersRoutes))
-	business.Handle("GET /change-password", authOnly(usersRoutes))
-	business.Handle("POST /change-password", authOnly(usersRoutes))
-	business.Handle("GET /audit", need("audit:read", auditH.Routes()))
+
+	// 业务区：只要求已登录，不要求任何权限点。
+	// 首页必须对所有已登录用户可用，否则无角色用户一登录就会撞上 403。
+	business.Handle("GET /dashboard", authOnly(dashboardH.Routes()))
+
+	// 个人中心：当前账号信息与自助改密，任何已登录用户可用。
+	business.Handle("GET /account", authOnly(usersRoutes))
+	business.Handle("POST /account/password", authOnly(usersRoutes))
+
+	// 系统管理：统一收口到 /admin/*，与业务路由物理分层。
+	// 每个路由显式声明权限点，不设 catch-all：新加的子路由默认 404，
+	// 不会意外继承宽权限。
+	//
+	// 用户管理只有两个级别：users:read 看列表，users:write 管建号、改资料、
+	// 启停、重置密码、分配角色。跨账号的越权保护不靠权限点，而由服务层的
+	// guardTarget / assignableRole 统一裁决（不能动超级管理员、不能分配
+	// 超出自己有效权限的角色、不能改自己的角色）。
+	business.Handle("GET /admin/users", need(rbac.PermUsersRead, usersRoutes))
+	business.Handle("GET /admin/users/new", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("POST /admin/users", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("GET /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("POST /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("POST /admin/users/{id}/status", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("GET /admin/users/{id}/password", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("POST /admin/users/{id}/password", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("GET /admin/users/{id}/roles", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("POST /admin/users/{id}/roles", need(rbac.PermUsersWrite, usersRoutes))
+	// 角色与权限定义属于系统安全配置：只允许超级管理员操作，不注册
+	// roles:write 之类的权限点，普通管理员只能在用户管理里分配现有角色。
+	business.Handle("GET /admin/roles", adminOnly(usersRoutes))
+	business.Handle("GET /admin/roles/new", adminOnly(usersRoutes))
+	business.Handle("POST /admin/roles", adminOnly(usersRoutes))
+	business.Handle("GET /admin/roles/{id}", adminOnly(usersRoutes))
+	business.Handle("POST /admin/roles/{id}", adminOnly(usersRoutes))
+	business.Handle("POST /admin/roles/{id}/delete", adminOnly(usersRoutes))
+	business.Handle("GET /admin/audit", need(rbac.PermAuditRead, auditH.Routes()))
+	// 系统设置：读权限看表单，写权限才能保存。保存立即生效，无需重启。
+	business.Handle("GET /admin/settings", need(rbac.PermSettingsRead, settingsRoutes))
+	business.Handle("POST /admin/settings", need(rbac.PermSettingsWrite, settingsRoutes))
 
 	isTrusted := cfg.IsTrustedProxy
 	// Order matters: resolve the client IP, then derive/validate the request

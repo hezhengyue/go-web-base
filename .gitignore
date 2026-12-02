@@ -6,7 +6,10 @@
 /data/
 /coverage.out
 *.test
+*.log
 .DS_Store
+/dist/
+/.tmp*/
 
 # 工作区内部记忆，非项目源码
 /.workbuddy/

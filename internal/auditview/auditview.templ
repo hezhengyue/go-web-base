@@ -7,51 +7,65 @@ import (
 
 	"goweb/internal/store"
 	"goweb/internal/web/components"
+	"goweb/internal/web/labels"
 )
 
 templ List(rows []store.AuditLog, q string, eventType string, outcome string, page int, totalPages int, total int64) {
+	<h1>审计日志</h1>
 	<div class="card">
-		<h1>Audit log</h1>
-		<form method="get" action="/audit" class="row">
-			<div><label for="q">Search</label><input id="q" name="q" value={ q }/></div>
+		<form method="get" action="/admin/audit" class="row">
+			<div><label for="q">搜索</label><input id="q" name="q" value={ q } placeholder="操作者、目标或用户名"/></div>
 			<div>
-				<label for="event_type">Event type</label>
+				<label for="event_type">事件类型</label>
 				<select id="event_type" name="event_type">
-					<option value="" selected?={ eventType == "" }>All</option>
-					<option value="authentication" selected?={ eventType == "authentication" }>authentication</option>
-					<option value="authorization" selected?={ eventType == "authorization" }>authorization</option>
-					<option value="data_change" selected?={ eventType == "data_change" }>data_change</option>
-					<option value="security" selected?={ eventType == "security" }>security</option>
-					<option value="system" selected?={ eventType == "system" }>system</option>
+					<option value="" selected?={ eventType == "" }>全部</option>
+					<option value="authentication" selected?={ eventType == "authentication" }>登录认证</option>
+					<option value="authorization" selected?={ eventType == "authorization" }>权限校验</option>
+					<option value="data_change" selected?={ eventType == "data_change" }>数据变更</option>
+					<option value="security" selected?={ eventType == "security" }>安全事件</option>
+					<option value="system" selected?={ eventType == "system" }>系统事件</option>
 				</select>
 			</div>
 			<div>
-				<label for="outcome">Outcome</label>
+				<label for="outcome">结果</label>
 				<select id="outcome" name="outcome">
-					<option value="" selected?={ outcome == "" }>All</option>
-					<option value="success" selected?={ outcome == "success" }>success</option>
-					<option value="failure" selected?={ outcome == "failure" }>failure</option>
+					<option value="" selected?={ outcome == "" }>全部</option>
+					<option value="success" selected?={ outcome == "success" }>成功</option>
+					<option value="failure" selected?={ outcome == "failure" }>失败</option>
 				</select>
 			</div>
-			<div><button type="submit">Filter</button></div>
+			<div class="acts"><button type="submit">筛选</button></div>
 		</form>
-		<p class="pill">{ strconv.FormatInt(total, 10) } events</p>
+		<p class="pill">共 { strconv.FormatInt(total, 10) } 条记录</p>
 		<table>
-			<thead><tr><th>Time</th><th>Event</th><th>Action</th><th>Outcome</th><th>Actor</th><th>Target</th><th>Detail</th></tr></thead>
+			<thead><tr><th>时间</th><th>事件</th><th>动作</th><th>结果</th><th>操作者</th><th>目标</th><th>明细</th></tr></thead>
 			<tbody>
 				for _, row := range rows {
 					<tr>
-						<td>{ time.Unix(row.CreatedAt, 0).UTC().Format("2006-01-02 15:04:05 UTC") }</td>
-						<td><code>{ row.EventType }</code>/{ row.Module }</td>
-						<td>{ row.Action }</td>
-						<td><span class={ "pill " + row.Outcome }>{ row.Outcome }</span></td>
+						<td class="nowrap">{ time.Unix(row.CreatedAt, 0).Format("2006-01-02 15:04:05") }</td>
+						<td>{ labels.EventType(row.EventType) }<span class="muted">{ labels.ModuleFor(row.EventType, row.Module) }</span></td>
+						<td>{ labels.Action(row.Action) }</td>
+						<td><span class={ "pill " + row.Outcome }>{ labels.Outcome(row.Outcome) }</span></td>
 						<td>{ row.ActorName }</td>
-						<td>{ row.TargetType }:{ row.TargetID }</td>
-						<td><code>{ row.Detail }</code></td>
+						<td class="nowrap">
+							if row.TargetType == "" {
+								<span class="muted">—</span>
+							} else {
+								{ labels.TargetType(row.TargetType) } #{ row.TargetID }
+							}
+						</td>
+						<td>
+							if text := labels.Detail(row.Detail); text == "" {
+								<span class="muted">—</span>
+							} else {
+								<span class="detail">{ text }</span>
+							}
+						</td>
 					</tr>
 				}
 			</tbody>
 		</table>
-		@components.Pagination("/audit", url.Values{"q": {q}, "event_type": {eventType}, "outcome": {outcome}}, page, totalPages)
+		@components.Pagination("/admin/audit", url.Values{"q": {q}, "event_type": {eventType}, "outcome": {outcome}}, page, totalPages)
 	</div>
 }
+

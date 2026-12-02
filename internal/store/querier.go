@@ -14,29 +14,40 @@ type Querier interface {
 	// protect the last remaining administrator from being disabled or demoted.
 	CountActiveAdmins(ctx context.Context) (int64, error)
 	CountAuditLogsFiltered(ctx context.Context, arg CountAuditLogsFilteredParams) (int64, error)
+	CountRoleUsers(ctx context.Context, roleID int64) (int64, error)
 	CountUsers(ctx context.Context) (int64, error)
 	CountUsersFiltered(ctx context.Context, arg CountUsersFilteredParams) (int64, error)
 	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) error
+	CreateRole(ctx context.Context, arg CreateRoleParams) (int64, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteExpiredSessions(ctx context.Context, expiresAt int64) error
+	DeleteRole(ctx context.Context, id int64) error
+	DeleteRolePermissions(ctx context.Context, roleID int64) error
 	DeleteSessionByTokenHash(ctx context.Context, tokenHash string) error
 	DeleteSessionsForUser(ctx context.Context, userID int64) error
 	DeleteUserRoles(ctx context.Context, userID int64) error
 	GetRoleByCode(ctx context.Context, code string) (Role, error)
+	GetRoleByID(ctx context.Context, id int64) (Role, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash string) (Session, error)
 	GetUserByID(ctx context.Context, id int64) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
+	InsertRolePermission(ctx context.Context, arg InsertRolePermissionParams) error
 	ListAuditLogsFiltered(ctx context.Context, arg ListAuditLogsFilteredParams) ([]AuditLog, error)
 	ListPermissionsForUser(ctx context.Context, userID int64) ([]string, error)
 	ListRoleCodesForUser(ctx context.Context, userID int64) ([]string, error)
 	ListRolePermissions(ctx context.Context, roleID int64) ([]RolePermission, error)
 	ListRoles(ctx context.Context) ([]Role, error)
 	ListRolesForUser(ctx context.Context, userID int64) ([]ListRolesForUserRow, error)
+	ListSettings(ctx context.Context) ([]AppSetting, error)
 	// A user may hold multiple roles; aggregate them so each user yields exactly one row.
 	ListUsersFiltered(ctx context.Context, arg ListUsersFilteredParams) ([]ListUsersFilteredRow, error)
+	UpdateRole(ctx context.Context, arg UpdateRoleParams) error
+	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) error
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
+	UpdateUserPasswordIfCurrent(ctx context.Context, arg UpdateUserPasswordIfCurrentParams) (int64, error)
 	UpdateUserStatus(ctx context.Context, arg UpdateUserStatusParams) error
+	UpsertSetting(ctx context.Context, arg UpsertSettingParams) error
 }
 
 var _ Querier = (*Queries)(nil)

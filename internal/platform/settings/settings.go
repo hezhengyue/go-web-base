@@ -1,0 +1,232 @@
+// Package settings 管理「可由管理员在界面上修改」的系统配置。
+//
+// 与权限目录同一个思路：**键与规则由代码登记，值存在数据库**。
+// 这样界面能改文案类配置，但不会出现代码不认识的键，也不会把端口、Cookie
+// 这类改了要重启（甚至会让服务起不来）的参数放进网页里。
+//
+// 读取走进程内缓存（SQLite 模板本来就只能单机单实例运行），保存后刷新缓存，
+// 因此不需要为每次渲染都查一次库。
+package settings
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"goweb/internal/platform/audit"
+	"goweb/internal/store"
+)
+
+// ErrInvalidSetting 表示提交的值不符合登记规则（空值、超长等）。
+var ErrInvalidSetting = errors.New("设置内容不合规")
+
+// Definition 登记一个配置项：键、中文名、帮助文案、是否多行、长度上限、默认值。
+type Definition struct {
+	Key       string
+	Label     string
+	Help      string
+	Multiline bool
+	MaxRunes  int
+	Default   string
+}
+
+var definitions = []Definition{
+	{
+		Key: "site_name", Label: "站点名称",
+		Help:     "显示在导航左上角与浏览器标签页标题，留空会回退为 GoWeb。",
+		MaxRunes: 32, Default: "GoWeb",
+	},
+}
+
+// Definitions 返回配置项登记表的副本：调用方拿到的是自己的切片，
+// 改它不会污染全局登记表。
+func Definitions() []Definition {
+	out := make([]Definition, len(definitions))
+	copy(out, definitions)
+	return out
+}
+
+// Defaults 返回每个配置项的默认值。
+func Defaults() map[string]string {
+	out := make(map[string]string, len(definitions))
+	for _, d := range definitions {
+		out[d.Key] = d.Default
+	}
+	return out
+}
+
+// DefinitionOf 按 key 查登记信息。
+func DefinitionOf(key string) (Definition, bool) {
+	for _, d := range definitions {
+		if d.Key == key {
+			return d, true
+		}
+	}
+	return Definition{}, false
+}
+
+// Item 是渲染用的一行：登记信息 + 当前值 + 更新时间（已格式化）。
+type Item struct {
+	Definition
+	Value   string
+	Updated string
+}
+
+// Store 是配置的进程内缓存。
+type Store struct {
+	q *store.Queries
+
+	mu      sync.RWMutex
+	values  map[string]string
+	updated map[string]int64
+}
+
+// New 创建一个空缓存（调用 Load 之后才有值）。
+func New(q *store.Queries) *Store {
+	return &Store{
+		q:       q,
+		values:  Defaults(),
+		updated: map[string]int64{},
+	}
+}
+
+// Load 从数据库读取全部配置，未写入的键回退到默认值。
+func (s *Store) Load(ctx context.Context) error {
+	rows, err := s.q.ListSettings(ctx)
+	if err != nil {
+		return fmt.Errorf("load settings: %w", err)
+	}
+	values := Defaults()
+	updated := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		// 库里可能残留已下线的键，直接忽略，不让它进入界面。
+		if _, ok := DefinitionOf(row.Key); !ok {
+			continue
+		}
+		values[row.Key] = row.Value
+		updated[row.Key] = row.UpdatedAt
+	}
+	s.mu.Lock()
+	s.values, s.updated = values, updated
+	s.mu.Unlock()
+	return nil
+}
+
+// Get 返回当前生效值（缺省时返回登记表里的默认值）。
+func (s *Store) Get(key string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if v, ok := s.values[key]; ok {
+		return v
+	}
+	if d, ok := DefinitionOf(key); ok {
+		return d.Default
+	}
+	return ""
+}
+
+// Items 返回按登记顺序排好的配置项，供界面渲染。
+func (s *Store) Items() []Item {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Item, 0, len(definitions))
+	for _, d := range definitions {
+		item := Item{Definition: d, Value: s.values[d.Key]}
+		if ts := s.updated[d.Key]; ts > 0 {
+			item.Updated = time.Unix(ts, 0).Format("2006-01-02 15:04")
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// Actor 标识操作者，写入审计。
+type Actor struct {
+	ID        int64
+	Name      string
+	IP        string
+	UserAgent string
+	RequestID string
+}
+
+// Update 校验并保存整组配置，返回实际变化的键。
+//
+// 只写发生变化的行；提交了未登记的键直接报错，避免把数据库当草稿本。
+// 写入与审计在同一个事务里提交，失败整体回滚（缓存也不会刷新）。
+func Update(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
+	values map[string]string, actor Actor) ([]string, error) {
+	// 先做纯校验，不碰数据库。
+	normalised := make(map[string]string, len(values))
+	for key, raw := range values {
+		d, ok := DefinitionOf(key)
+		if !ok {
+			return nil, fmt.Errorf("%w：未知配置项 %s", ErrInvalidSetting, key)
+		}
+		v := strings.TrimSpace(raw)
+		// 留空表示"恢复默认值"：与帮助文案「留空会回退为 GoWeb」保持一致，
+		// 让管理员改过站点名称后仍能方便地改回来。
+		if v == "" {
+			v = d.Default
+		}
+		if utf8.RuneCountInString(v) > d.MaxRunes {
+			return nil, fmt.Errorf("%w：%s不能超过 %d 个字符", ErrInvalidSetting, d.Label, d.MaxRunes)
+		}
+		normalised[key] = v
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin settings update: %w", err)
+	}
+	defer tx.Rollback()
+	qt := q.WithTx(tx)
+	rows, err := qt.ListSettings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read settings: %w", err)
+	}
+	current := Defaults()
+	for _, row := range rows {
+		if _, ok := DefinitionOf(row.Key); ok {
+			current[row.Key] = row.Value
+		}
+	}
+	changed := make([]string, 0, len(normalised))
+	now := time.Now().Unix()
+	for _, d := range definitions {
+		v, ok := normalised[d.Key]
+		if !ok || v == current[d.Key] {
+			continue
+		}
+		if err := qt.UpsertSetting(ctx, store.UpsertSettingParams{
+			Key: d.Key, Value: v, UpdatedAt: now,
+		}); err != nil {
+			return nil, fmt.Errorf("save setting %s: %w", d.Key, err)
+		}
+		changed = append(changed, d.Key)
+	}
+	if len(changed) == 0 {
+		// 没有变化就不写审计，避免“保存成功”噪声淹没真正的改动。
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("commit settings: %w", err)
+		}
+		return changed, nil
+	}
+	if err := audit.New(qt, log).Record(ctx, audit.Event{
+		EventType: "data_change", Module: "settings", Action: "update", Outcome: "success",
+		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP, UserAgent: actor.UserAgent,
+		RequestID: actor.RequestID, TargetType: "setting", TargetID: strings.Join(changed, ","),
+		Detail: map[string]any{"changed": changed},
+	}); err != nil {
+		return nil, fmt.Errorf("audit settings update: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit settings: %w", err)
+	}
+	return changed, nil
+}

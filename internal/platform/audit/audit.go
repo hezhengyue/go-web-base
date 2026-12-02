@@ -50,6 +50,17 @@ func (r *Recorder) WithQuerier(q store.Querier) *Recorder {
 	return New(q, r.log)
 }
 
+// 每条审计字段都来自请求或调用方，长度必须收口，否则一次超长 User-Agent
+// 或超长 TargetID 就能把库撑大、把内存吃满。数值按“够用即止”取。
+const (
+	maxCodeRunes      = 32  // event_type / module / action / outcome / target_type
+	maxActorRunes     = 128 // actor_name
+	maxTargetIDRunes  = 128 // target_id
+	maxUserAgentRunes = 256 // user_agent
+	maxIPRunes        = 64  // ip
+	maxRequestIDRunes = 64  // request_id
+)
+
 // Record writes one audit event. Errors are returned so transactional
 // callers can roll back; non-transactional callers should log and continue.
 func (r *Recorder) Record(ctx context.Context, ev Event) error {
@@ -64,17 +75,17 @@ func (r *Recorder) Record(ctx context.Context, ev Event) error {
 		ev.IP = ctxutil.ClientIP(ctx)
 	}
 	params := store.CreateAuditLogParams{
-		EventType:  ev.EventType,
-		Module:     ev.Module,
-		Action:     ev.Action,
-		Outcome:    ev.Outcome,
+		EventType:  security.TruncateRunes(ev.EventType, maxCodeRunes),
+		Module:     security.TruncateRunes(ev.Module, maxCodeRunes),
+		Action:     security.TruncateRunes(ev.Action, maxCodeRunes),
+		Outcome:    security.TruncateRunes(ev.Outcome, maxCodeRunes),
 		ActorID:    actor,
-		ActorName:  ev.ActorName,
-		TargetType: ev.TargetType,
-		TargetID:   ev.TargetID,
-		Ip:         ev.IP,
-		UserAgent:  ev.UserAgent,
-		RequestID:  ev.RequestID,
+		ActorName:  security.TruncateRunes(ev.ActorName, maxActorRunes),
+		TargetType: security.TruncateRunes(ev.TargetType, maxCodeRunes),
+		TargetID:   security.TruncateRunes(ev.TargetID, maxTargetIDRunes),
+		Ip:         security.TruncateRunes(ev.IP, maxIPRunes),
+		UserAgent:  security.TruncateRunes(ev.UserAgent, maxUserAgentRunes),
+		RequestID:  security.TruncateRunes(ev.RequestID, maxRequestIDRunes),
 		Detail:     security.BuildDetail(ev.Detail),
 		CreatedAt:  time.Now().Unix(),
 	}

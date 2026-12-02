@@ -212,6 +212,21 @@ func (q *Queries) ListUsersFiltered(ctx context.Context, arg ListUsersFilteredPa
 	return items, nil
 }
 
+const updateUserDisplayName = `-- name: UpdateUserDisplayName :exec
+UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdateUserDisplayNameParams struct {
+	DisplayName string
+	UpdatedAt   int64
+	ID          int64
+}
+
+func (q *Queries) UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) error {
+	_, err := q.db.ExecContext(ctx, updateUserDisplayName, arg.DisplayName, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const updateUserPassword = `-- name: UpdateUserPassword :exec
 UPDATE users SET password_hash = ?, must_change_password = ?, updated_at = ? WHERE id = ?
 `
@@ -231,6 +246,36 @@ func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPassword
 		arg.ID,
 	)
 	return err
+}
+
+const updateUserPasswordIfCurrent = `-- name: UpdateUserPasswordIfCurrent :execrows
+UPDATE users
+SET password_hash = ?,
+    must_change_password = ?,
+    updated_at = ?
+WHERE id = ?4 AND password_hash = ?5
+`
+
+type UpdateUserPasswordIfCurrentParams struct {
+	PasswordHash       string
+	MustChangePassword int64
+	UpdatedAt          int64
+	ID                 int64
+	ExpectedHash       string
+}
+
+func (q *Queries) UpdateUserPasswordIfCurrent(ctx context.Context, arg UpdateUserPasswordIfCurrentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateUserPasswordIfCurrent,
+		arg.PasswordHash,
+		arg.MustChangePassword,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ExpectedHash,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateUserStatus = `-- name: UpdateUserStatus :exec

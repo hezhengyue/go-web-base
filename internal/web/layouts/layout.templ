@@ -5,6 +5,7 @@ import (
 
 	templpkg "github.com/a-h/templ"
 	"goweb/internal/platform/session"
+	"goweb/internal/web/flash"
 	"goweb/internal/web/static"
 )
 
@@ -15,43 +16,64 @@ const htmxConfig = `{"allowEval":false,"includeIndicatorStyles":false,"responseH
 
 // Layout is the single global HTML shell. htmx picks up the session-bound
 // CSRF token from hx-headers, so every htmx request carries the header.
-templ Layout(title string, s session.SessionInfo, content templpkg.Component) {
+//
+// currentPath 由调用方传入（通常是 r.URL.Path），用于给当前菜单加 active 样式；
+// 导航项本身来自 nav.go 的声明式表，不在这里硬编码。
+templ Layout(title string, currentPath string, s session.SessionInfo, content templpkg.Component) {
 	<!doctype html>
 	<html lang="zh-CN">
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta name="htmx-config" content={ htmxConfig }/>
-			<title>{ title }</title>
-			<link rel="stylesheet" href="/static/app.css"/>
-			<script src="/static/htmx.min.js" integrity={ static.HTMXSRI } crossorigin="anonymous"></script>
+			<title>{ title } · { SiteName() }</title>
+			<link rel="stylesheet" href={ static.Asset("app.css") }/>
+			<script src={ static.Asset("htmx.min.js") } integrity={ static.HTMXSRI } crossorigin="anonymous"></script>
+			<!-- 外部脚本提供 data-confirm 二次确认：页面 CSP 为 script-src 'self'，内联事件不会被执行。 -->
+			<script src={ static.Asset("confirm.js") } defer></script>
 		</head>
 		<body hx-headers={ fmt.Sprintf(`{"X-CSRF-Token":%q}`, s.CSRF) }>
 			<header class="top">
-				<span class="brand">GoWeb</span>
+				<span class="brand">{ SiteName() }</span>
 				if s.Authenticated() {
-					<a href="/dashboard">Dashboard</a>
-					if s.HasPermission("users:read") {
-						<a href="/users">Users</a>
-					}
-					if s.HasPermission("roles:read") {
-						<a href="/roles">Roles</a>
-					}
-					if s.HasPermission("audit:read") {
-						<a href="/audit">Audit</a>
-					}
-					<a href="/change-password">Change password</a>
-					<form method="post" action="/logout" style="margin:0">
-						<input type="hidden" name="_csrf" value={ s.CSRF }/>
-						<button type="submit" class="secondary">Logout</button>
-					</form>
-				} else {
-					<a href="/login">Login</a>
+					<nav class="nav" aria-label="主导航">
+						for _, g := range NavGroups(s) {
+							if g.Visible() {
+								if g.Key == GroupAdmin {
+									<span class="nav-sep" aria-hidden="true"></span>
+								}
+								for _, item := range g.Items {
+									<a href={ templpkg.URL(item.Href) } class={ navClass(currentPath, item.Href) }>{ item.Label }</a>
+								}
+							}
+						}
+					</nav>
+					<div class="user">
+						<a href="/account" class={ navClass(currentPath, "/account") } title="个人中心">{ s.DisplayName }</a>
+						<form method="post" action="/logout">
+							<input type="hidden" name="_csrf" value={ s.CSRF }/>
+							<button type="submit" class="secondary">退出</button>
+						</form>
+					</div>
 				}
 			</header>
 			<main class="wrap">
+				if msg := flash.Message(s.Flash); msg != "" {
+					<div class="flash" role="status" data-flash="1">
+						<span class="flash-icon" aria-hidden="true">✓</span>
+						<span>{ msg }</span>
+					</div>
+				}
 				@content
 			</main>
 		</body>
 	</html>
+}
+
+// navClass 为当前页返回 active，其余返回空串。空 class 属性无副作用。
+func navClass(currentPath, href string) string {
+	if IsActive(currentPath, href) {
+		return "active"
+	}
+	return ""
 }

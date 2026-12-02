@@ -1,0 +1,167 @@
+package tests
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"goweb/internal/store"
+	"goweb/internal/users"
+	"goweb/internal/web/layouts"
+)
+
+// settings:read 能看到表单，没有 settings:write 保存被 403 拦下。
+func TestSettingsPermissions(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+
+	roleID, err := users.CreateRoleTx(ctx, db, q, nil, users.RoleInput{
+		Name: "设置查看", Permissions: []string{"settings:read"}, Actor: adminActor(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	reader, err := q.CreateUser(ctx, store.CreateUserParams{
+		Username: "setreader", DisplayName: "设置查看", PasswordHash: "unused",
+		Status: "active", MustChangePassword: 0, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: reader.ID, RoleID: roleID}); err != nil {
+		t.Fatal(err)
+	}
+	readerCookie, readerCSRF := makeSession(t, db, cfg, "setreader")
+
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(h, http.MethodGet, "/admin/settings", nil, readerCookie, "", false); rec.Code != http.StatusOK {
+		t.Fatalf("settings reader GET = %d", rec.Code)
+	}
+	form := url.Values{"site_name": {"x"}}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), readerCookie, readerCSRF, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("settings reader POST = %d, want 403", rec.Code)
+	}
+
+	// 没有角色的账号一个权限点都没有，连设置页的读都不行。
+	if _, err := q.CreateUser(ctx, store.CreateUserParams{
+		Username: "setplain", DisplayName: "普通", PasswordHash: "unused",
+		Status: "active", MustChangePassword: 0, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	plainCookie, _ := makeSession(t, db, cfg, "setplain")
+	if rec := request(h, http.MethodGet, "/admin/settings", nil, plainCookie, "", false); rec.Code != http.StatusForbidden {
+		t.Fatalf("plain GET settings = %d, want 403", rec.Code)
+	}
+}
+
+// 保存后：落库、进程内缓存与站点名刷新、写一条审计。
+func TestSettingsSaveAppliesImmediately(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { layouts.SetSiteName("GoWeb") })
+
+	form := url.Values{"site_name": {"示例站点"}}
+	rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin/settings" {
+		t.Fatalf("save settings = %d %q %s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+
+	var stored string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'site_name'`).Scan(&stored); err != nil || stored != "示例站点" {
+		t.Fatalf("site_name stored = %q, %v", stored, err)
+	}
+	// 品牌名立即生效（布局读的是进程内缓存）。
+	dash := request(h, http.MethodGet, "/dashboard", nil, cookie, "", false)
+	if dash.Code != http.StatusOK || !strings.Contains(dash.Body.String(), `<span class="brand">示例站点</span>`) {
+		t.Fatalf("dashboard brand not refreshed: %d", dash.Code)
+	}
+	// 登录页保持干净：公告与联系方式两个配置项已下线。
+	login := request(h, http.MethodGet, "/login", nil, nil, "", false)
+	body := login.Body.String()
+	for _, gone := range []string{"login_notice", "contact_email", "遇到问题请联系"} {
+		if strings.Contains(body, gone) {
+			t.Fatalf("login page still renders %q", gone)
+		}
+	}
+
+	var auditCount int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM audit_logs WHERE module = 'settings' AND action = 'update' AND actor_name = 'admin'`).Scan(&auditCount); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount != 1 {
+		t.Fatalf("settings audit rows = %d, want 1", auditCount)
+	}
+
+	// 再次保存同样的内容不应产生第二条审计（没有变化就不记录）。
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("resave settings = %d", rec.Code)
+	}
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM audit_logs WHERE module = 'settings' AND action = 'update'`).Scan(&auditCount); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount != 1 {
+		t.Fatalf("no-op save wrote audit rows: %d", auditCount)
+	}
+}
+
+// 站点名称留空表示恢复默认值（与帮助文案一致），超长仍被拒且库内保持原值。
+func TestSettingsValidation(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 先改成一个自定义名称，再用空白提交，应当回退为默认的 GoWeb。
+	custom := url.Values{"site_name": {"内部管理台"}}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(custom.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("custom site_name = %d", rec.Code)
+	}
+	empty := url.Values{"site_name": {"   "}}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(empty.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("empty site_name = %d, want 303 (fallback to default)", rec.Code)
+	}
+	var stored string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'site_name'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "GoWeb" {
+		t.Fatalf("empty site_name stored %q, want default GoWeb", stored)
+	}
+
+	long := url.Values{"site_name": {strings.Repeat("名", 33)}}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(long.Encode()), cookie, csrf, false); rec.Code != http.StatusBadRequest {
+		t.Fatalf("overlong site_name = %d, want 400", rec.Code)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'site_name'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "GoWeb" {
+		t.Fatalf("invalid save changed value to %q", stored)
+	}
+	// 导航项：管理员能看到「系统设置」。
+	dash := request(h, http.MethodGet, "/dashboard", nil, cookie, "", false)
+	if !strings.Contains(dash.Body.String(), "系统设置") {
+		t.Fatal("admin nav is missing 系统设置")
+	}
+}

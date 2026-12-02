@@ -50,3 +50,14 @@ UPDATE users SET status = ?, updated_at = ? WHERE id = ?;
 
 -- name: UpdateUserPassword :exec
 UPDATE users SET password_hash = ?, must_change_password = ?, updated_at = ? WHERE id = ?;
+
+-- name: UpdateUserPasswordIfCurrent :execrows
+UPDATE users
+SET password_hash = ?,
+    must_change_password = ?,
+    updated_at = ?
+WHERE id = sqlc.arg(id) AND password_hash = sqlc.arg(expected_hash);
+
+-- name: UpdateUserDisplayName :exec
+UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?;
+

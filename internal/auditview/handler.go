@@ -26,7 +26,7 @@ func New(q store.Querier, log *slog.Logger) *Handler { return &Handler{q: q, log
 // Routes returns the audit sub-router.
 func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /audit", h.list)
+	mux.HandleFunc("GET /admin/audit", h.list)
 	return mux
 }
 
@@ -37,7 +37,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	count, err := h.q.CountAuditLogsFiltered(r.Context(), params)
 	if err != nil {
 		h.log.Error("audit count", "error", err)
-		httpx.Error(w, r, http.StatusServiceUnavailable, "service temporarily unavailable")
+		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 		return
 	}
 	totalPages := int((count + pageSize - 1) / pageSize)
@@ -51,12 +51,12 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		h.log.Error("audit list", "error", err)
-		httpx.Error(w, r, http.StatusServiceUnavailable, "service temporarily unavailable")
+		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 		return
 	}
 	s := ctxutil.Session(r.Context())
 	view := List(rows, q, eventType, outcome, page, totalPages, count)
-	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("Audit log", s, view)); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("审计日志", r.URL.Path, s, view)); err != nil {
 		h.log.Error("render audit", "error", err)
 	}
 }
