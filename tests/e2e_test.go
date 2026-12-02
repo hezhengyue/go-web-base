@@ -52,6 +52,9 @@ func login(t *testing.T, h http.Handler, db *sql.DB, username, password string) 
 	if postRec.Code != http.StatusSeeOther {
 		t.Fatalf("login status = %d body=%s", postRec.Code, postRec.Body.String())
 	}
+	if loc := postRec.Header().Get("Location"); loc != "/account" {
+		t.Fatalf("login landed on %q, want /account", loc)
+	}
 	var sessionCookie *http.Cookie
 	for _, c := range postRec.Result().Cookies() {
 		if strings.Contains(c.Name, "session") && !strings.Contains(c.Name, "csrf") {
@@ -108,9 +111,26 @@ func TestUnauthenticatedRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := request(h, http.MethodGet, "/dashboard", nil, nil, "", false)
+	rec := request(h, http.MethodGet, "/account", nil, nil, "", false)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
 		t.Fatalf("got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestRootRedirectsToAccount(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anon := request(h, http.MethodGet, "/", nil, nil, "", false)
+	if anon.Code != http.StatusSeeOther || anon.Header().Get("Location") != "/login" {
+		t.Fatalf("anonymous root = %d %q", anon.Code, anon.Header().Get("Location"))
+	}
+	cookie, _ := login(t, h, db, "admin", testPassword)
+	rec := request(h, http.MethodGet, "/", nil, cookie, "", false)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/account" {
+		t.Fatalf("signed-in root = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
@@ -169,7 +189,7 @@ func TestRBACForbidden(t *testing.T) {
 	}
 	ctx := context.Background()
 	q := store.New(db)
-	// 没有任何角色的账号可以登录、可以进工作台，但打不开系统管理区。
+	// 没有任何角色的账号可以登录、可以进个人中心，但打不开系统管理区。
 	if _, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "nobody1", DisplayName: "Nobody", Password: testPassword,
 		Actor: adminActor(),
@@ -253,11 +273,11 @@ func TestChangePasswordRotatesSession(t *testing.T) {
 	if newCookie == nil || newCookie.Value == oldCookie.Value {
 		t.Fatal("no fresh session cookie was issued")
 	}
-	old := request(h, http.MethodGet, "/dashboard", nil, oldCookie, "", false)
+	old := request(h, http.MethodGet, "/account", nil, oldCookie, "", false)
 	if old.Code != http.StatusSeeOther || old.Header().Get("Location") != "/login" {
 		t.Fatalf("old session survived: %d %q", old.Code, old.Header().Get("Location"))
 	}
-	fresh := request(h, http.MethodGet, "/dashboard", nil, newCookie, "", false)
+	fresh := request(h, http.MethodGet, "/account", nil, newCookie, "", false)
 	if fresh.Code != http.StatusOK {
 		t.Fatalf("new session rejected: %d", fresh.Code)
 	}
@@ -299,14 +319,14 @@ func TestAdminResetPasswordKicksUserOffline(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("reset password = %d %s", rec.Code, rec.Body.String())
 	}
-	dead := request(h, http.MethodGet, "/dashboard", nil, victimCookie, "", false)
+	dead := request(h, http.MethodGet, "/account", nil, victimCookie, "", false)
 	if dead.Code != http.StatusSeeOther || dead.Header().Get("Location") != "/login" {
 		t.Fatalf("victim session survived reset: %d %q", dead.Code, dead.Header().Get("Location"))
 	}
 	newCookie, _ := login(t, h, db, "kickme", resetPassword)
-	forced := request(h, http.MethodGet, "/dashboard", nil, newCookie, "", false)
-	if forced.Code != http.StatusSeeOther || forced.Header().Get("Location") != "/account" {
-		t.Fatalf("reset did not force password change: %d %q", forced.Code, forced.Header().Get("Location"))
+	forced := request(h, http.MethodGet, "/account", nil, newCookie, "", false)
+	if forced.Code != http.StatusOK || !strings.Contains(forced.Body.String(), "请先设置新密码") {
+		t.Fatalf("reset did not force password change: %d", forced.Code)
 	}
 }
 

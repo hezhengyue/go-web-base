@@ -16,7 +16,6 @@ import (
 	"goweb/internal/auditview"
 	"goweb/internal/auth"
 	"goweb/internal/config"
-	"goweb/internal/dashboard"
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/database"
@@ -146,7 +145,6 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	layouts.SetSiteName(settingsStore.Get("site_name"))
 
 	authH := auth.New(db, q, sm, rec, loginLimiter, cfg, log)
-	dashboardH := dashboard.New(db, q, cfg, log)
 	usersH := users.New(db, q, sm, rec, cfg, log)
 	auditH := auditview.New(q, log)
 	settingsH := settingsview.New(db, q, settingsStore, log)
@@ -161,7 +159,7 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	need := func(p string, h http.Handler) http.Handler { return middleware.Require(sm, rec, p)(h) }
 	adminOnly := func(h http.Handler) http.Handler { return middleware.RequireAdmin(sm, rec)(h) }
 	business.Handle("GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		target := "/dashboard"
+		target := "/account"
 		if !ctxutil.Session(r.Context()).Authenticated() {
 			target = "/login"
 		}
@@ -170,10 +168,6 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /login", authRoutes)
 	business.Handle("POST /login", authRoutes)
 	business.Handle("POST /logout", authOnly(authRoutes))
-
-	// 业务区：只要求已登录，不要求任何权限点。
-	// 首页必须对所有已登录用户可用，否则无角色用户一登录就会撞上 403。
-	business.Handle("GET /dashboard", authOnly(dashboardH.Routes()))
 
 	// 个人中心：当前账号信息与自助改密，任何已登录用户可用。
 	business.Handle("GET /account", authOnly(usersRoutes))

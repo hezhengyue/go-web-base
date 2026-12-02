@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	templpkg "github.com/a-h/templ"
 	"goweb/internal/platform/rbac"
@@ -230,7 +231,7 @@ templ RoleDialog(csrf string, userID int64, username string, roles []store.Role,
 }
 
 // Account 是个人中心：当前账号信息 + 修改密码。
-templ Account(csrf string, username string, displayName string, status string, roleNames []string, mustChange bool, message string) {
+templ Account(csrf string, username string, displayName string, status string, roleNames []string, logins []store.ListRecentLoginsByActorRow, mustChange bool, message string) {
 	<div class="page-mid">
 		<h1>个人中心</h1>
 		if mustChange {
@@ -260,6 +261,32 @@ templ Account(csrf string, username string, displayName string, status string, r
 				</tr>
 			</tbody>
 		</table>
+	</div>
+	<div class="card">
+		<h2>最近登录</h2>
+		if len(logins) == 0 {
+			<p class="muted">暂无登录记录</p>
+		} else {
+			<table>
+				<thead><tr><th>时间</th><th>来源 IP</th><th>结果</th><th>客户端</th></tr></thead>
+				<tbody>
+					for _, login := range logins {
+						<tr>
+							<td class="nowrap">{ time.Unix(login.CreatedAt, 0).Format("2006-01-02 15:04") }</td>
+							<td class="nowrap">{ login.Ip }</td>
+							<td>
+								if login.Outcome == "success" {
+									<span class="pill active">成功</span>
+								} else {
+									<span class="pill disabled">失败</span>
+								}
+							</td>
+							<td class="detail">{ login.UserAgent }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		}
 	</div>
 	<div class="card">
 		<h2>修改密码</h2>

@@ -26,3 +26,11 @@ WHERE (CAST(sqlc.arg(q) AS TEXT) = '' OR instr(lower(actor_name), lower(CAST(sql
   AND (CAST(sqlc.arg(outcome) AS TEXT) = '' OR outcome = CAST(sqlc.arg(outcome) AS TEXT))
   AND (CAST(sqlc.arg(created_from) AS INTEGER) = 0 OR created_at >= CAST(sqlc.arg(created_from) AS INTEGER))
   AND (CAST(sqlc.arg(created_to) AS INTEGER) = 0 OR created_at < CAST(sqlc.arg(created_to) AS INTEGER));
+
+-- name: ListRecentLoginsByActor :many
+SELECT created_at, ip, user_agent, outcome
+FROM audit_logs
+WHERE event_type = 'authentication' AND action = 'login'
+  AND actor_name = sqlc.arg(actor_name)
+ORDER BY created_at DESC, id DESC
+LIMIT 5;

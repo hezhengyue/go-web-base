@@ -527,8 +527,13 @@ func (h *Handler) account(w http.ResponseWriter, r *http.Request) {
 		h.backendError(w, r, err)
 		return
 	}
+	logins, err := h.q.ListRecentLoginsByActor(r.Context(), s.Username)
+	if err != nil {
+		h.backendError(w, r, err)
+		return
+	}
 	h.page(w, r, "个人中心", Account(
-		s.CSRF, s.Username, s.DisplayName, s.Status, roleNames,
+		s.CSRF, s.Username, s.DisplayName, s.Status, roleNames, logins,
 		s.MustChangePassword, "",
 	))
 }

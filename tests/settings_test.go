@@ -86,9 +86,9 @@ func TestSettingsSaveAppliesImmediately(t *testing.T) {
 		t.Fatalf("site_name stored = %q, %v", stored, err)
 	}
 	// 品牌名立即生效（布局读的是进程内缓存）。
-	dash := request(h, http.MethodGet, "/dashboard", nil, cookie, "", false)
+	dash := request(h, http.MethodGet, "/account", nil, cookie, "", false)
 	if dash.Code != http.StatusOK || !strings.Contains(dash.Body.String(), `<span class="brand">示例站点</span>`) {
-		t.Fatalf("dashboard brand not refreshed: %d", dash.Code)
+		t.Fatalf("account brand not refreshed: %d", dash.Code)
 	}
 	// 登录页保持干净：公告与联系方式两个配置项已下线。
 	login := request(h, http.MethodGet, "/login", nil, nil, "", false)
@@ -160,7 +160,7 @@ func TestSettingsValidation(t *testing.T) {
 		t.Fatalf("invalid save changed value to %q", stored)
 	}
 	// 导航项：管理员能看到「系统设置」。
-	dash := request(h, http.MethodGet, "/dashboard", nil, cookie, "", false)
+	dash := request(h, http.MethodGet, "/account", nil, cookie, "", false)
 	if !strings.Contains(dash.Body.String(), "系统设置") {
 		t.Fatal("admin nav is missing 系统设置")
 	}

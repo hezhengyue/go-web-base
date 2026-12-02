@@ -35,6 +35,7 @@ type Querier interface {
 	InsertRolePermission(ctx context.Context, arg InsertRolePermissionParams) error
 	ListAuditLogsFiltered(ctx context.Context, arg ListAuditLogsFilteredParams) ([]AuditLog, error)
 	ListPermissionsForUser(ctx context.Context, userID int64) ([]string, error)
+	ListRecentLoginsByActor(ctx context.Context, actorName string) ([]ListRecentLoginsByActorRow, error)
 	ListRoleCodesForUser(ctx context.Context, userID int64) ([]string, error)
 	ListRolePermissions(ctx context.Context, roleID int64) ([]RolePermission, error)
 	ListRoles(ctx context.Context) ([]Role, error)

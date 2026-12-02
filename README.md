@@ -117,7 +117,7 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 | `internal/config` | 严格配置校验（任何非法值启动失败） |
 | `internal/platform/{ctxutil,logger,database,security,session,audit,dberr,rbac,settings}` | 横切基础设施：权限目录、可编辑配置 |
 | `internal/web/{httpx,middleware,layouts,components,static}` | 缓冲渲染、中间件链、布局组件、内嵌静态资源 |
-| `internal/auth`, `internal/dashboard`, `internal/users`, `internal/auditview`, `internal/settingsview` | 垂直模块：登录、工作台、用户/个人中心/角色、审计、系统设置，各自持有 Handler 与 `.templ` |
+| `internal/auth`, `internal/users`, `internal/auditview`, `internal/settingsview` | 垂直模块：登录、用户/个人中心/角色、审计、系统设置，各自持有 Handler 与 `.templ` |
 | `tests` | 跨模块集成测试与 HTTP 安全端到端测试 |
 
 ## 路由与分层
@@ -125,8 +125,7 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 | 路径 | 权限 | 说明 |
 | --- | --- | --- |
 | `/login`、`POST /login` | 公开 | 登录 |
-| `/dashboard` | 仅需登录 | 工作台：按权限展示指标卡与最近 5 条动态；无角色用户看到引导空状态而非 403 |
-| `/account`、`POST /account/password` | 仅需登录 | 个人中心：基本信息、当前角色（显示角色名称）、修改密码 |
+| `/account`、`POST /account/password` | 仅需登录 | 个人中心：基本信息、当前角色（显示角色名称）、最近 5 次登录（时间/IP/结果/客户端）、修改密码；登录后默认落地这里 |
 | `/admin/users` | `users:read` | 用户列表（行内操作在 `users:write` 下才渲染） |
 | `GET /admin/users/new`、`POST /admin/users` | `users:write` | 建号；可同时指定一个角色，该角色必须能被操作者分配 |
 | `GET/POST /admin/users/{id}/edit` | `users:write` | 修改资料（显示名）；不能动超级管理员账号，也不能动权限高于自己的账号 |
@@ -137,7 +136,7 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 | `/admin/audit` | `audit:read` | 审计日志（只读） |
 | `/admin/settings` | `settings:read` / `settings:write` | 系统设置：站点名称；保存立即生效 |
 
-约定：业务路由占根路径（`/orders`、`/projects`…），系统内置模块统一收口到 `/admin/*`。导航由 `internal/web/layouts/nav.go` 的 `NavItem` 表驱动 —— `Group` 决定归入「工作台/业务」还是「系统管理」分组，`Permission` 为空表示所有已登录用户可见，`AdminOnly` 表示只对超级管理员渲染；渲染时按 session 权限过滤并按当前路径加 `active` 高亮。
+约定：业务路由占根路径（`/orders`、`/projects`…），系统内置模块统一收口到 `/admin/*`。导航由 `internal/web/layouts/nav.go` 的 `NavItem` 表驱动 —— `Group` 决定归入「业务」还是「系统管理」分组，`Permission` 为空表示所有已登录用户可见，`AdminOnly` 表示只对超级管理员渲染；渲染时按 session 权限过滤并按当前路径加 `active` 高亮。
 
 ### RBAC：模块三态 + 单角色 + 角色配置只归超管
 
@@ -176,7 +175,7 @@ level=INFO msg="loaded local configuration file" path=/repo/.env
 
 需要只读账号时，在「角色与权限」里新建一个角色，各模块只选「只读」即可，不用改代码。角色名称有唯一索引兜底，同名（忽略大小写与首尾空白）在建角色时就会被拒绝。
 
-目录一共 5 个权限点：`users:read`、`users:write`、`audit:read`、`settings:read`、`settings:write`。工作台登录即可访问，不设 `dashboard:read`。
+目录一共 5 个权限点：`users:read`、`users:write`、`audit:read`、`settings:read`、`settings:write`。个人中心登录即可访问，不设额外权限点。
 
 > 审计日志只注册了 `audit:read`，角色页的「管理」格对它是禁用的：模板里没有修改或删除审计的操作，注册一个永远不被检查的 `audit:write` 只会让人误以为可以改日志。
 

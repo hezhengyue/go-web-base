@@ -176,11 +176,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		// 同上：只记日志，不让审计库故障把已成功的登录挡回去。
 		h.log.Error("audit login success", "error", err, "user_id", user.ID)
 	}
-	target := "/dashboard"
-	if user.MustChangePassword != 0 {
-		// 首次登录或被重置密码后先落到个人中心的改密区。
-		target = "/account"
-	}
+	target := "/account"
 	if httpx.IsHTMX(r) {
 		w.Header().Set("HX-Redirect", target)
 		w.WriteHeader(http.StatusNoContent)

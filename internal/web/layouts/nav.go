@@ -26,8 +26,6 @@ type NavItem struct {
 
 // navItems 是全局导航表。顺序即渲染顺序。
 var navItems = []NavItem{
-	{Label: "工作台", Href: "/dashboard", Group: GroupMain},
-
 	// ↓↓↓ 新项目的业务模块加在这里，例如：
 	// {Label: "项目管理", Href: "/projects", Permission: "projects:read", Group: GroupMain},
 
@@ -72,6 +70,17 @@ func NavGroups(s session.SessionInfo) []NavGroup {
 		groups[i].Items = append(groups[i].Items, item)
 	}
 	return groups
+}
+
+// HasMainNav 报告业务分组是否有可见项。没有业务菜单时不渲染分组分隔线，
+// 否则导航会以一个孤立竖线开头。
+func HasMainNav(s session.SessionInfo) bool {
+	for _, g := range NavGroups(s) {
+		if g.Key == GroupMain && g.Visible() {
+			return true
+		}
+	}
+	return false
 }
 
 // IsActive 报告当前路径是否命中导航项，用于高亮。

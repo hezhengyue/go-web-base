@@ -14,27 +14,7 @@ import (
 	"goweb/internal/users"
 )
 
-// 工作台只保留指标卡与最近动态，不再有业务概览占位区。
-func TestDashboardHasNoPlaceholderCard(t *testing.T) {
-	db, cfg := newDB(t)
-	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
-	cookie, _ := makeSession(t, db, cfg, "admin")
-	h, err := buildHandler(cfg, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec := request(h, http.MethodGet, "/dashboard", nil, cookie, "", false)
-	body := rec.Body.String()
-	if strings.Contains(body, "业务概览") || strings.Contains(body, "业务内容占位区") {
-		t.Fatal("dashboard still renders the placeholder card")
-	}
-	if !strings.Contains(body, "最近动态") {
-		t.Fatal("dashboard lost the recent activity card")
-	}
-}
-
-// 没有任何角色的账号只能进工作台和个人中心：系统管理区既看不到入口，
-// 直接打 URL 也会被 403 拦下。
+// 登录后的落地页是个人中心；任何已登录用户都能进，但看不到系统管理入口。
 func TestNoRoleUserHasNoAdminArea(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
@@ -60,18 +40,46 @@ func TestNoRoleUserHasNoAdminArea(t *testing.T) {
 		}
 	}
 
-	dash := request(h, http.MethodGet, "/dashboard", nil, cookie, "", false)
-	if dash.Code != http.StatusOK {
-		t.Fatalf("no-role GET /dashboard = %d, want 200", dash.Code)
+	account := request(h, http.MethodGet, "/account", nil, cookie, "", false)
+	if account.Code != http.StatusOK {
+		t.Fatalf("no-role GET /account = %d, want 200", account.Code)
 	}
-	body := dash.Body.String()
-	for _, forbidden := range []string{"用户管理", "角色与权限", "审计日志", "最近动态"} {
+	body := account.Body.String()
+	for _, forbidden := range []string{"用户管理", "角色与权限", "审计日志"} {
 		if strings.Contains(body, forbidden) {
-			t.Fatalf("no-role dashboard still exposes %q", forbidden)
+			t.Fatalf("no-role account still exposes %q", forbidden)
 		}
 	}
-	if !strings.Contains(body, "工作台") {
-		t.Fatal("dashboard should still render 工作台")
+	for _, want := range []string{"个人中心", "最近登录"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("account page lost %q", want)
+		}
+	}
+	if strings.Contains(body, "工作台") {
+		t.Fatal("工作台 entry should be gone")
+	}
+}
+
+// 最近登录取当前用户名下的成功与失败记录，按时间倒序展示。
+func TestAccountShowsRecentLogins(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	now := time.Now().Unix()
+	mustExec(t, db, `INSERT INTO audit_logs (event_type, module, action, outcome, actor_name, ip, user_agent, created_at)
+		VALUES ('authentication', 'auth', 'login', 'failure', 'admin', '10.0.0.10', 'curl/8', ?)`, now-60)
+	mustExec(t, db, `INSERT INTO audit_logs (event_type, module, action, outcome, actor_name, ip, user_agent, created_at)
+		VALUES ('authentication', 'auth', 'login', 'success', 'admin', '10.0.0.9', 'Mozilla/5.0', ?)`, now)
+	cookie, _ := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := request(h, http.MethodGet, "/account", nil, cookie, "", false)
+	body := rec.Body.String()
+	for _, want := range []string{"最近登录", "10.0.0.9", "10.0.0.10", "成功", "失败", "Mozilla/5.0"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("account page lost login detail %q", want)
+		}
 	}
 }
 

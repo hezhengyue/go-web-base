@@ -43,7 +43,7 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 					<nav class="nav" aria-label="主导航">
 						for _, g := range NavGroups(s) {
 							if g.Visible() {
-								if g.Key == GroupAdmin {
+								if g.Key == GroupAdmin && HasMainNav(s) {
 									<span class="nav-sep" aria-hidden="true"></span>
 								}
 								for _, item := range g.Items {

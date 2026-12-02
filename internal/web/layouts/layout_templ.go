@@ -213,7 +213,7 @@ func Layout(title string, currentPath string, s session.SessionInfo, content tem
 			}
 			for _, g := range NavGroups(s) {
 				if g.Visible() {
-					if g.Key == GroupAdmin {
+					if g.Key == GroupAdmin && HasMainNav(s) {
 						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "<span class=\"nav-sep\" aria-hidden=\"true\"></span> ")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err

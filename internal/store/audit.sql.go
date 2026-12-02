@@ -153,3 +153,47 @@ func (q *Queries) ListAuditLogsFiltered(ctx context.Context, arg ListAuditLogsFi
 	}
 	return items, nil
 }
+
+const listRecentLoginsByActor = `-- name: ListRecentLoginsByActor :many
+SELECT created_at, ip, user_agent, outcome
+FROM audit_logs
+WHERE event_type = 'authentication' AND action = 'login'
+  AND actor_name = ?1
+ORDER BY created_at DESC, id DESC
+LIMIT 5
+`
+
+type ListRecentLoginsByActorRow struct {
+	CreatedAt int64
+	Ip        string
+	UserAgent string
+	Outcome   string
+}
+
+func (q *Queries) ListRecentLoginsByActor(ctx context.Context, actorName string) ([]ListRecentLoginsByActorRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentLoginsByActor, actorName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentLoginsByActorRow{}
+	for rows.Next() {
+		var i ListRecentLoginsByActorRow
+		if err := rows.Scan(
+			&i.CreatedAt,
+			&i.Ip,
+			&i.UserAgent,
+			&i.Outcome,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
