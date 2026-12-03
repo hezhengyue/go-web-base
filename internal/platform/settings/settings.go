@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +38,9 @@ const (
 	// KindSecret 是密钥类配置：界面不回填真实值，留空表示「保持现值」，
 	// 只有输入了新内容才覆盖。避免有人在设置页把密钥看走，也避免误清空。
 	KindSecret = "secret"
+	// KindImage 是上传类配置：值只存 data/branding 下的文件名，由设置页
+	// 的独立上传接口写入；普通表单保存不会提交这类键。
+	KindImage = "image"
 )
 
 // Definition 登记一个配置项：键、中文名、帮助文案、类型、长度上限、默认值。
@@ -48,7 +53,9 @@ type Definition struct {
 	MaxRunes  int
 	Min       int64
 	Max       int64
-	Default   string
+	// MaxBytes 只对 KindImage 有意义：上传文件的字节上限。
+	MaxBytes int64
+	Default  string
 }
 
 var definitions = []Definition{
@@ -57,6 +64,16 @@ var definitions = []Definition{
 		Help:     "显示在导航左上角与浏览器标签页标题，留空会回退为 GoWeb。",
 		Kind:     KindText,
 		MaxRunes: 32, Default: "GoWeb",
+	},
+	{
+		Key: "site_logo", Label: "站点 Logo",
+		Help: "显示在导航左上角，替换默认的文字站点名。支持 PNG / JPG / WebP / SVG，建议高度 28–40px 的透明底图片，不超过 2MB。留空或不设置时显示站点名称文字。",
+		Kind: KindImage, MaxRunes: 100, MaxBytes: 2 << 20, Default: "",
+	},
+	{
+		Key: "site_favicon", Label: "浏览器图标",
+		Help: "浏览器标签页、书签栏里的小图标（favicon）。支持 ICO / PNG / SVG，建议正方形 32×32 或 64×64，不超过 512KB。留空时浏览器使用默认图标。",
+		Kind: KindImage, MaxRunes: 100, MaxBytes: 512 << 10, Default: "",
 	},
 	{
 		Key: "login_ip_whitelist", Label: "登录 IP 白名单",
@@ -252,6 +269,21 @@ func (s *Store) notify() {
 	}
 }
 
+// imageFileName 与 web/branding 的文件命名规则保持一致：品牌资源只接受
+// 程序生成的小写文件名，不允许目录分隔符和 ..。
+var imageFileName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,80}$`)
+
+var imageExts = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".svg": true, ".ico": true,
+}
+
+func validImageFileName(name string) bool {
+	if !imageFileName.MatchString(name) || strings.Contains(name, "..") {
+		return false
+	}
+	return imageExts[strings.ToLower(path.Ext(name))]
+}
+
 // Get 返回当前生效值（缺省时返回登记表里的默认值）。
 func (s *Store) Get(key string) string {
 	s.mu.RLock()
@@ -380,6 +412,12 @@ func Update(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 			return nil, fmt.Errorf("%w：%s不能超过 %d 个字符", ErrInvalidSetting, d.Label, d.MaxRunes)
 		}
 		switch d.Kind {
+		case KindImage:
+			// 图片项的值只能是上传接口生成的文件名，或空串（表示清除）。
+			// 不接受任意路径，避免把设置页当成写文件入口。
+			if v != "" && !validImageFileName(v) {
+				return nil, fmt.Errorf("%w：%s只能通过上传按钮设置", ErrInvalidSetting, d.Label)
+			}
 		case KindInt:
 			n, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {

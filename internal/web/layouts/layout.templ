@@ -28,6 +28,9 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<meta name="htmx-config" content={ htmxConfig }/>
 			<title>{ title } · { SiteName() }</title>
+			if FaviconURL() != "" {
+				<link rel="icon" href={ FaviconURL() }/>
+			}
 			<link rel="stylesheet" href={ static.Asset("app.css") }/>
 			<script src={ static.Asset("htmx.min.js") } integrity={ static.HTMXSRI } crossorigin="anonymous"></script>
 			<!-- 外部脚本提供 data-confirm 二次确认：页面 CSP 为 script-src 'self'，内联事件不会被执行。 -->
@@ -38,7 +41,13 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 		</head>
 		<body hx-headers={ fmt.Sprintf(`{"X-CSRF-Token":%q}`, s.CSRF) }>
 			<header class="top">
-				<span class="brand">{ SiteName() }</span>
+				<span class="brand">
+					if LogoURL() != "" {
+						<img class="brand-logo" src={ LogoURL() } alt={ SiteName() }/>
+					} else {
+						{ SiteName() }
+					}
+				</span>
 				if s.Authenticated() {
 					<nav class="nav" aria-label="主导航">
 						for _, g := range NavGroups(s) {

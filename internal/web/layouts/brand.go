@@ -5,6 +5,58 @@ import (
 	"sync/atomic"
 )
 
+// 品牌资源（Logo 与浏览器图标）同样来自系统设置。做法与站点名称一致：
+// 进程内缓存一份，启动时装载、设置页保存/上传后刷新，避免把品牌信息
+// 串成每个 Handler 的参数。
+type brand struct {
+	logo    string // data/branding 下的文件名
+	favicon string
+}
+
+var brandValue atomic.Value
+
+func init() { brandValue.Store(brand{}) }
+
+// SetBranding 更新品牌资源；文件名不合法时按「未设置」处理，回退到默认样式。
+func SetBranding(logo, favicon string) {
+	brandValue.Store(brand{logo: safeBrandName(logo), favicon: safeBrandName(favicon)})
+}
+
+// LogoURL 返回导航栏 Logo 的地址；未设置时返回空串。
+func LogoURL() string {
+	if b := currentBrand(); b.logo != "" {
+		return "/branding/" + b.logo
+	}
+	return ""
+}
+
+// FaviconName 返回浏览器图标的文件名；未设置时返回空串（/favicon.ico 用它做跳转）。
+func FaviconName() string { return currentBrand().favicon }
+
+// FaviconURL 返回浏览器图标的地址；未设置时返回空串。
+func FaviconURL() string {
+	if name := FaviconName(); name != "" {
+		return "/branding/" + name
+	}
+	return ""
+}
+
+func currentBrand() brand {
+	if b, ok := brandValue.Load().(brand); ok {
+		return b
+	}
+	return brand{}
+}
+
+// safeBrandName 只放行平铺的小写文件名，挡掉手改数据库塞进来的路径写法。
+func safeBrandName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") {
+		return ""
+	}
+	return name
+}
+
 // siteName 是站点名称的进程内副本。
 //
 // 站点名称来自数据库（系统设置），但布局在每次渲染时都要用到它，让它变成

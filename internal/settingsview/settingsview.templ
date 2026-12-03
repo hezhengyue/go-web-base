@@ -7,40 +7,50 @@ import (
 	"goweb/internal/web/components"
 )
 
-// Form 是系统设置页：所有配置直接在一张表单里修改，保存后立即生效。
-// 字段完全由 settings.Definitions() 驱动，加一项配置只需登记一行。
+// Form 是系统设置页：文字配置在一张表单里修改，图片配置（Logo、浏览器图标）
+// 走各自的上传表单，保存后立即生效。
 templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 	<h1>系统设置</h1>
 	<div class="page-mid">
 		<div class="card">
 			<p class="muted settings-tip">保存后立即生效，无需重启进程。</p>
 			@components.Errors(message)
+			if hasImageItems(items) {
+				<h2>品牌标识</h2>
+				for _, it := range items {
+					if it.Kind == settings.KindImage {
+						@imageSetting(csrf, it, canWrite)
+					}
+				}
+			}
 			<form id="settings-form" class="settings-form" method="post" action="/admin/settings">
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				for _, it := range items {
-					<div class="setting">
-						<label for={ "setting-" + it.Key }>{ it.Label }</label>
-						if it.Multiline {
-							<textarea id={ "setting-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) } placeholder="每行一个 IP 或 CIDR，留空表示不限制" disabled?={ !canWrite }>{ it.Value }</textarea>
-						} else if it.Kind == settings.KindInt {
-							<input id={ "setting-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value } disabled?={ !canWrite }/>
-						} else if it.Kind == settings.KindSecret {
-							<input id={ "setting-" + it.Key } name={ it.Key } type="password" value="" maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="new-password" placeholder={ it.Placeholder() } disabled?={ !canWrite }/>
-						} else {
-							<input id={ "setting-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite }/>
-						}
-						<p class="muted">
-							{ it.Help }
-							if it.Updated != "" {
-								<span class="setting-updated">最后更新：{ it.Updated }</span>
+					if it.Kind != settings.KindImage {
+						<div class="setting">
+							<label for={ "setting-" + it.Key }>{ it.Label }</label>
+							if it.Multiline {
+								<textarea id={ "setting-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) } placeholder="每行一个 IP 或 CIDR，留空表示不限制" disabled?={ !canWrite }>{ it.Value }</textarea>
+							} else if it.Kind == settings.KindInt {
+								<input id={ "setting-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value } disabled?={ !canWrite }/>
+							} else if it.Kind == settings.KindSecret {
+								<input id={ "setting-" + it.Key } name={ it.Key } type="password" value="" maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="new-password" placeholder={ it.Placeholder() } disabled?={ !canWrite }/>
+							} else {
+								<input id={ "setting-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite }/>
 							}
-						</p>
-					</div>
+							<p class="muted">
+								{ it.Help }
+								if it.Updated != "" {
+									<span class="setting-updated">最后更新：{ it.Updated }</span>
+								}
+							</p>
+						</div>
+					}
 				}
 			</form>
 			if canWrite {
 				<div class="settings-acts">
-					<form method="post" action="/admin/settings/reset" data-confirm="确认把所有系统设置恢复为默认值？当前的白名单、锁定策略和站点名称都会被清除。" data-confirm-tone="danger">
+					<form method="post" action="/admin/settings/reset" data-confirm="确认把所有系统设置恢复为默认值？当前的白名单、锁定策略、站点名称和已上传的图标都会被清除。" data-confirm-tone="danger">
 						<input type="hidden" name="_csrf" value={ csrf }/>
 						<button type="submit" class="secondary">恢复默认配置</button>
 					</form>
@@ -51,4 +61,75 @@ templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 			}
 		</div>
 	</div>
+}
+
+// imageSetting 渲染一个上传类配置：预览、上传表单、清除按钮。
+// 上传必须独立成表单，所以不能放进上面的 settings-form。
+templ imageSetting(csrf string, it settings.Item, canWrite bool) {
+	<div class="setting media-setting">
+		<label>{ it.Label }</label>
+		<div class="media-preview">
+			if it.Value != "" {
+				<img class={ previewClass(it.Key) } src={ brandURL(it.Value) } alt={ it.Label }/>
+			} else {
+				<span class="muted">{ emptyHint(it.Key) }</span>
+			}
+		</div>
+		if canWrite {
+			<form method="post" action="/admin/settings/branding" enctype="multipart/form-data" class="media-upload">
+				<input type="hidden" name="_csrf" value={ csrf }/>
+				<input type="hidden" name="kind" value={ it.Key }/>
+				<input type="file" name="file" accept={ acceptFor(it.Key) } required/>
+				<button type="submit">上传并替换</button>
+			</form>
+			if it.Value != "" {
+				<form method="post" action="/admin/settings/branding" data-confirm="确认清除该图片？清除后界面回到默认样式。" data-confirm-tone="danger">
+					<input type="hidden" name="_csrf" value={ csrf }/>
+					<input type="hidden" name="kind" value={ it.Key }/>
+					<input type="hidden" name="action" value="clear"/>
+					<button type="submit" class="btn danger">清除图片</button>
+				</form>
+			}
+		} else {
+			<p class="muted">当前账号只有查看权限，不能修改图片。</p>
+		}
+		<p class="muted">
+			{ it.Help }
+			if it.Updated != "" {
+				<span class="setting-updated">最后更新：{ it.Updated }</span>
+			}
+		</p>
+	</div>
+}
+
+func hasImageItems(items []settings.Item) bool {
+	for _, it := range items {
+		if it.Kind == settings.KindImage {
+			return true
+		}
+	}
+	return false
+}
+
+func brandURL(name string) string { return "/branding/" + name }
+
+func previewClass(key string) string {
+	if key == "site_favicon" {
+		return "icon-preview"
+	}
+	return "logo-preview"
+}
+
+func emptyHint(key string) string {
+	if key == "site_favicon" {
+		return "未设置，浏览器使用默认图标"
+	}
+	return "未设置，导航左上角显示站点名称文字"
+}
+
+func acceptFor(key string) string {
+	if key == "site_favicon" {
+		return "image/x-icon,image/png,image/svg+xml,.ico,.png,.svg"
+	}
+	return "image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
 }

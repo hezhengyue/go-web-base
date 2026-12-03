@@ -26,6 +26,7 @@ import (
 	"goweb/internal/settingsview"
 	"goweb/internal/store"
 	"goweb/internal/users"
+	"goweb/internal/web/branding"
 	"goweb/internal/web/layouts"
 	"goweb/internal/web/middleware"
 	"goweb/internal/web/static"
@@ -298,13 +299,14 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	if err := settingsStore.Load(context.Background()); err != nil {
 		return nil, fmt.Errorf("load settings: %w", err)
 	}
-	// 站点名称由系统设置决定；缓存一份供布局渲染，保存后立即刷新。
+	// 站点名称与品牌图片由系统设置决定；缓存一份供布局渲染，保存后立即刷新。
 	layouts.SetSiteName(settingsStore.Get("site_name"))
+	layouts.SetBranding(settingsStore.Get("site_logo"), settingsStore.Get("site_favicon"))
 
 	authH := auth.New(db, q, sm, rec, settingsStore, loginLimiter, cfg, log)
 	usersH := users.New(db, q, sm, rec, cfg, log)
 	auditH := auditview.New(q, log)
-	settingsH := settingsview.New(db, q, settingsStore, log)
+	settingsH := settingsview.New(db, q, settingsStore, log, branding.Dir(cfg.AppDir))
 	// ServeMux instances are immutable once built; reuse them instead of
 	// constructing a fresh one for every route prefix.
 	authRoutes := authH.Routes()
@@ -364,6 +366,7 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /admin/settings", need(rbac.PermSettingsRead, settingsRoutes))
 	business.Handle("POST /admin/settings", need(rbac.PermSettingsWrite, settingsRoutes))
 	business.Handle("POST /admin/settings/reset", need(rbac.PermSettingsWrite, settingsRoutes))
+	business.Handle("POST /admin/settings/branding", need(rbac.PermSettingsWrite, settingsRoutes))
 
 	isTrusted := cfg.IsTrustedProxy
 	// Order matters: resolve the client IP, then derive/validate the request
@@ -402,6 +405,18 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	// Health, readiness and static assets are mounted outside the business
 	// middleware chain and therefore outside rate limiting.
 	root.Handle("/static/", middleware.SecurityHeaders(cfg.CookieSecure)(static.Handler()))
+	// 品牌图片是公开资源（登录页也要显示 Logo），和静态资源一样挂在业务链
+	// 之外；文件名由程序生成且服务端只认平铺文件名，不暴露目录结构。
+	root.Handle("/branding/", middleware.SecurityHeaders(cfg.CookieSecure)(branding.Handler(branding.Dir(cfg.AppDir))))
+	// 浏览器在没看到 <link rel="icon"> 时会自动请求 /favicon.ico：配置了图标
+	// 就跳过去，没配置保持 404，由浏览器显示默认图标。
+	root.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		if name := layouts.FaviconName(); name != "" {
+			http.Redirect(w, r, "/branding/"+name, http.StatusFound)
+			return
+		}
+		http.NotFound(w, r)
+	})
 	root.Handle("/", chain)
 	return root, nil
 }
