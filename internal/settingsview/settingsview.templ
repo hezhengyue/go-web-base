@@ -7,47 +7,38 @@ import (
 	"goweb/internal/web/components"
 )
 
-// Form 是系统设置页：文字配置在一张表单里修改，图片配置（Logo、浏览器图标）
-// 走各自的上传表单，保存后立即生效。
+// Form 是系统设置页。配置按功能分组，每组一张卡片：
+//
+//   - 站点与品牌：站点名、Logo、浏览器图标（图片走各自的 multipart 上传）；
+//   - 登录防护、口令策略、会话安全：普通输入项。
+//
+// 输入框通过 form="settings-form" 归属到页面顶部的同一张表单：HTML 允许
+// input 写在 form 之外，用 form 属性指定归属。这样图片上传表单可以和普通
+// 输入项交错排版，同时保留“一次保存全部文字配置”的行为。
 templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 	<h1>系统设置</h1>
 	<div class="page-mid">
-		<div class="card">
-			<p class="muted settings-tip">保存后立即生效，无需重启进程。</p>
-			@components.Errors(message)
-			if hasImageItems(items) {
-				<h2>品牌标识</h2>
-				for _, it := range items {
+		<p class="muted settings-tip">配置按功能分组，保存后立即生效，无需重启进程。</p>
+		@components.Errors(message)
+		<form id="settings-form" method="post" action="/admin/settings">
+			<input type="hidden" name="_csrf" value={ csrf }/>
+		</form>
+		for _, g := range groupItems(items) {
+			<div class="card settings-group">
+				<h2>{ g.Name }</h2>
+				<p class="muted settings-group-intro">{ groupIntro(g.Name) }</p>
+				for _, it := range g.Items {
 					if it.Kind == settings.KindImage {
 						@imageSetting(csrf, it, canWrite)
+					} else {
+						@textSetting(it, canWrite)
 					}
 				}
-			}
-			<form id="settings-form" class="settings-form" method="post" action="/admin/settings">
-				<input type="hidden" name="_csrf" value={ csrf }/>
-				for _, it := range items {
-					if it.Kind != settings.KindImage {
-						<div class="setting">
-							<label for={ "setting-" + it.Key }>{ it.Label }</label>
-							if it.Multiline {
-								<textarea id={ "setting-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) } placeholder="每行一个 IP 或 CIDR，留空表示不限制" disabled?={ !canWrite }>{ it.Value }</textarea>
-							} else if it.Kind == settings.KindInt {
-								<input id={ "setting-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value } disabled?={ !canWrite }/>
-							} else if it.Kind == settings.KindSecret {
-								<input id={ "setting-" + it.Key } name={ it.Key } type="password" value="" maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="new-password" placeholder={ it.Placeholder() } disabled?={ !canWrite }/>
-							} else {
-								<input id={ "setting-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite }/>
-							}
-							<p class="muted">
-								{ it.Help }
-								if it.Updated != "" {
-									<span class="setting-updated">最后更新：{ it.Updated }</span>
-								}
-							</p>
-						</div>
-					}
-				}
-			</form>
+			</div>
+		}
+		<div class="card">
+			<h2>默认值与保存</h2>
+			<p class="muted">「恢复默认配置」会把上面所有分组清空为代码内置默认值，已上传的图片也会删除。</p>
 			if canWrite {
 				<div class="settings-acts">
 					<form method="post" action="/admin/settings/reset" data-confirm="确认把所有系统设置恢复为默认值？当前的白名单、锁定策略、站点名称和已上传的图标都会被清除。" data-confirm-tone="danger">
@@ -63,8 +54,31 @@ templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 	</div>
 }
 
+// textSetting 渲染一个普通输入项。form 属性把它挂到页面顶部的 settings-form，
+// 属性顺序保持 name/type/value 相邻，便于阅读生成的 HTML。
+templ textSetting(it settings.Item, canWrite bool) {
+	<div class="setting">
+		<label for={ "setting-" + it.Key }>{ it.Label }</label>
+		if it.Multiline {
+			<textarea id={ "setting-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) } placeholder="每行一个 IP 或 CIDR，留空表示不限制" disabled?={ !canWrite } form="settings-form">{ it.Value }</textarea>
+		} else if it.Kind == settings.KindInt {
+			<input id={ "setting-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value } disabled?={ !canWrite } form="settings-form"/>
+		} else if it.Kind == settings.KindSecret {
+			<input id={ "setting-" + it.Key } name={ it.Key } type="password" value="" maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="new-password" placeholder={ it.Placeholder() } disabled?={ !canWrite } form="settings-form"/>
+		} else {
+			<input id={ "setting-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite } form="settings-form"/>
+		}
+		<p class="muted">
+			{ it.Help }
+			if it.Updated != "" {
+				<span class="setting-updated">最后更新：{ it.Updated }</span>
+			}
+		</p>
+	</div>
+}
+
 // imageSetting 渲染一个上传类配置：预览、上传表单、清除按钮。
-// 上传必须独立成表单，所以不能放进上面的 settings-form。
+// 上传必须独立成表单，所以不能放进 settings-form。
 templ imageSetting(csrf string, it settings.Item, canWrite bool) {
 	<div class="setting media-setting">
 		<label>{ it.Label }</label>
@@ -102,13 +116,47 @@ templ imageSetting(csrf string, it settings.Item, canWrite bool) {
 	</div>
 }
 
-func hasImageItems(items []settings.Item) bool {
+// itemGroup 是设置页的一张分组卡片。
+type itemGroup struct {
+	Name  string
+	Items []settings.Item
+}
+
+// groupItems 按登记顺序把配置聚成组：分组顺序取第一次出现的顺序，组内保持
+// 登记顺序。新增配置只要登记时写上 Group 就会自动归位。
+func groupItems(items []settings.Item) []itemGroup {
+	groups := make([]itemGroup, 0, 4)
+	index := make(map[string]int, 4)
 	for _, it := range items {
-		if it.Kind == settings.KindImage {
-			return true
+		name := it.Group
+		if name == "" {
+			name = "其他"
 		}
+		pos, ok := index[name]
+		if !ok {
+			pos = len(groups)
+			index[name] = pos
+			groups = append(groups, itemGroup{Name: name})
+		}
+		groups[pos].Items = append(groups[pos].Items, it)
 	}
-	return false
+	return groups
+}
+
+// groupIntro 是一句话的分组说明，只解释「这一组管什么」，不重复每项的帮助文案。
+func groupIntro(name string) string {
+	switch name {
+	case settings.GroupBrand:
+		return "站点名称用于标题与导航；Logo 和浏览器图标通过上传替换，留空则回退到默认样式。"
+	case settings.GroupLogin:
+		return "控制谁能登录、连续失败多少次后锁定。保存白名单时不会把当前登录 IP 排除在外。"
+	case settings.GroupPassword:
+		return "新建账号、重置密码、自助改密都按这里的长度与类别校验；有效期到点后登录会被强制改密。"
+	case settings.GroupSession:
+		return "太久没有操作就自动注销；会话总时限固定 12 小时，不受这里的设置影响。"
+	default:
+		return ""
+	}
 }
 
 func brandURL(name string) string { return "/branding/" + name }

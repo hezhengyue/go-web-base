@@ -270,3 +270,46 @@ func TestSettingsResetDefaults(t *testing.T) {
 		t.Fatalf("settings reset audit rows = %d, want 1", auditCount)
 	}
 }
+
+// 设置页按功能分组：组标题顺序固定，每项配置只出现在自己的组里，
+// 普通输入通过 form 属性归属到顶部的 settings-form。
+func TestSettingsPageGroups(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, _ := login(t, h, db, "admin", testPassword)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+
+	page := request(h, http.MethodGet, "/admin/settings", nil, cookie, "", false)
+	if page.Code != http.StatusOK {
+		t.Fatalf("settings page = %d", page.Code)
+	}
+	body := page.Body.String()
+	groups := []string{"站点与品牌", "登录防护", "口令策略", "会话安全"}
+	pos := -1
+	for _, g := range groups {
+		at := strings.Index(body, "<h2>"+g+"</h2>")
+		if at < 0 {
+			t.Fatalf("settings page missing group %q", g)
+		}
+		if at < pos {
+			t.Fatalf("group %q rendered out of order", g)
+		}
+		pos = at
+	}
+	// 普通输入项挂在页面顶部的表单上，图片上传表单独立存在。
+	for _, want := range []string{
+		`name="site_name" type="text" value="GoWeb"`,
+		`name="login_lock_threshold" type="number" min="0" max="100" step="1" value="5"`,
+		`name="password_valid_days" type="number" min="0" max="3650" step="1" value="90"`,
+		`name="session_idle_minutes" type="number" min="0" max="1440" step="1" value="30"`,
+		`form="settings-form"`,
+		`action="/admin/settings/branding" enctype="multipart/form-data"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("settings page missing %q", want)
+		}
+	}
+}

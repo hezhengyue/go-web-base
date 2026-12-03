@@ -6,7 +6,13 @@
 	"use strict";
 
 	function button(form) {
-		return form.querySelector('button[type="submit"]');
+		var btn = form.querySelector('button[type="submit"]');
+		// 有些页面把输入框和按钮写在 form 之外，用 form 属性归属（例如
+		// 系统设置分组卡片），这时按钮不在 form 内部，需要按 form id 找。
+		if (!btn && form.id) {
+			btn = document.querySelector('button[type="submit"][form="' + form.id + '"]');
+		}
+		return btn;
 	}
 
 	function setLoading(form, loading) {

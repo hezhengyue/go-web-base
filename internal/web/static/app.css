@@ -322,26 +322,25 @@ form.inline { display: inline; }
 .mt0 { margin-top: 0; }
 .muted { color: var(--muted); }
 .pre { white-space: pre-wrap; word-break: break-all; }
-/* 系统设置：一页表单直接改，字段之间用细线分隔，恢复默认与保存分列两端 */
-.settings-tip { margin: 0 0 8px; }
-.settings-form .setting { padding: 14px 0; border-bottom: 1px solid var(--line); }
-.settings-form .setting:first-of-type { padding-top: 4px; }
-.settings-form .setting:last-of-type { border-bottom: 0; padding-bottom: 4px; }
-.settings-form .setting label { margin: 0 0 6px; }
-.settings-form .setting input[type=number] { max-width: 180px; }
-.settings-form .setting input[type=text] { max-width: 420px; }
-.settings-form .setting .muted { margin: 6px 0 0; font-size: 13px; }
-.settings-form .setting textarea { min-height: 96px; }
+/* 系统设置：按功能分成多张卡片，组内字段用细线分隔；恢复默认与保存放在末组 */
+.settings-tip { margin: 0 0 4px; }
+.settings-group h2 { margin: 0 0 2px; font-size: 17px; }
+.settings-group-intro { margin: 0 0 6px; font-size: 13px; }
+.settings-group .setting { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.settings-group .setting:first-of-type { padding-top: 4px; }
+.settings-group .setting:last-of-type { border-bottom: 0; padding-bottom: 4px; }
+.settings-group .setting label { display: block; margin: 0 0 6px; }
+.settings-group .setting input[type=number] { max-width: 180px; }
+.settings-group .setting input[type=text] { max-width: 420px; }
+.settings-group .setting .muted { margin: 6px 0 0; font-size: 13px; }
+.settings-group .setting textarea { min-height: 96px; }
 .setting-updated { display: inline-block; margin-left: 8px; }
 /* 品牌图片：预览区 + 独立的 multipart 上传表单 */
-.media-setting { padding: 14px 0; border-bottom: 1px solid var(--line); }
-.media-setting label { display: block; margin: 0 0 6px; font-weight: 600; }
 .media-preview { min-height: 44px; display: flex; align-items: center; }
 .media-preview img.logo-preview { max-height: 44px; max-width: 200px; border-radius: 6px; }
 .media-preview img.icon-preview { width: 32px; height: 32px; border-radius: 4px; }
 .media-upload { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0 6px; }
 .media-upload input[type=file] { font-size: 13px; }
-.media-setting .muted { margin: 6px 0 0; font-size: 13px; }
 .settings-acts { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
 .settings-acts form { margin: 0; }
 .hint { color: var(--muted); font-size: 12.5px; margin: 2px 0 0; }

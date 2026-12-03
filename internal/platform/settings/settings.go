@@ -56,24 +56,46 @@ type Definition struct {
 	// MaxBytes 只对 KindImage 有意义：上传文件的字节上限。
 	MaxBytes int64
 	Default  string
+	// Group 是设置页的分组标题。同组配置在界面上放在一张卡片里；
+	// 分组顺序取登记顺序中第一次出现的顺序。
+	Group string
 }
+
+// 设置页的分组名。放在登记表里而不是只写死在模板里：新增一项配置时
+// 只需在这一行补上 Group，就能自动落到对应卡片。
+const (
+	GroupBrand    = "站点与品牌"
+	GroupLogin    = "登录防护"
+	GroupPassword = "口令策略"
+	GroupSession  = "会话安全"
+)
 
 var definitions = []Definition{
 	{
 		Key: "site_name", Label: "站点名称",
 		Help:     "显示在导航左上角与浏览器标签页标题，留空会回退为 GoWeb。",
 		Kind:     KindText,
-		MaxRunes: 32, Default: "GoWeb",
+		MaxRunes: 32,
+		Default:  "GoWeb",
+		Group:    GroupBrand,
 	},
 	{
 		Key: "site_logo", Label: "站点 Logo",
-		Help: "显示在导航左上角，替换默认的文字站点名。支持 PNG / JPG / WebP / SVG，建议高度 28–40px 的透明底图片，不超过 2MB。留空或不设置时显示站点名称文字。",
-		Kind: KindImage, MaxRunes: 100, MaxBytes: 2 << 20, Default: "",
+		Help:     "显示在导航左上角，替换默认的文字站点名。支持 PNG / JPG / WebP / SVG，建议高度 28–40px 的透明底图片，不超过 2MB。留空或不设置时显示站点名称文字。",
+		Kind:     KindImage,
+		MaxRunes: 100,
+		MaxBytes: 2 << 20,
+		Default:  "",
+		Group:    GroupBrand,
 	},
 	{
 		Key: "site_favicon", Label: "浏览器图标",
-		Help: "浏览器标签页、书签栏里的小图标（favicon）。支持 ICO / PNG / SVG，建议正方形 32×32 或 64×64，不超过 512KB。留空时浏览器使用默认图标。",
-		Kind: KindImage, MaxRunes: 100, MaxBytes: 512 << 10, Default: "",
+		Help:     "浏览器标签页、书签栏里的小图标（favicon）。支持 ICO / PNG / SVG，建议正方形 32×32 或 64×64，不超过 512KB。留空时浏览器使用默认图标。",
+		Kind:     KindImage,
+		MaxRunes: 100,
+		MaxBytes: 512 << 10,
+		Default:  "",
+		Group:    GroupBrand,
 	},
 	{
 		Key: "login_ip_whitelist", Label: "登录 IP 白名单",
@@ -81,42 +103,61 @@ var definitions = []Definition{
 		Kind:      KindIPList,
 		Multiline: true,
 		MaxRunes:  4000,
+		Group:     GroupLogin,
 	},
 	{
 		Key: "login_lock_threshold", Label: "登录失败锁定次数",
-		Help: "同一账号连续密码错误达到该次数后锁定；0 表示关闭锁定。",
-		Kind: KindInt,
-		Min:  0, Max: 100, Default: "5",
+		Help:    "同一账号连续密码错误达到该次数后锁定；0 表示关闭锁定。",
+		Kind:    KindInt,
+		Min:     0,
+		Max:     100,
+		Default: "5",
+		Group:   GroupLogin,
 	},
 	{
 		Key: "login_lock_minutes", Label: "锁定时长（分钟）",
-		Help: "锁定后自动解锁的分钟数；0 表示永久锁定，直到管理员手动解锁或重置密码。",
-		Kind: KindInt,
-		Min:  0, Max: 10080, Default: "15",
+		Help:    "锁定后自动解锁的分钟数；0 表示永久锁定，直到管理员手动解锁或重置密码。",
+		Kind:    KindInt,
+		Min:     0,
+		Max:     10080,
+		Default: "15",
+		Group:   GroupLogin,
 	},
 	{
 		Key: "password_min_length", Label: "口令最短长度",
-		Help: "新建账号、重置密码、自助改密都按此校验；建议不少于 12 位。",
-		Kind: KindInt,
-		Min:  6, Max: 128, Default: "12",
+		Help:    "新建账号、重置密码、自助改密都按此校验；建议不少于 12 位。",
+		Kind:    KindInt,
+		Min:     6,
+		Max:     128,
+		Default: "12",
+		Group:   GroupPassword,
 	},
 	{
 		Key: "password_min_classes", Label: "口令最少字符类别",
-		Help: "大写字母、小写字母、数字、符号四类中至少要包含几类；设为 1 表示只校验长度。",
-		Kind: KindInt,
-		Min:  1, Max: 4, Default: "3",
+		Help:    "大写字母、小写字母、数字、符号四类中至少要包含几类；设为 1 表示只校验长度。",
+		Kind:    KindInt,
+		Min:     1,
+		Max:     4,
+		Default: "3",
+		Group:   GroupPassword,
 	},
 	{
 		Key: "password_valid_days", Label: "口令有效期（天）",
-		Help: "超过该天数后登录会被强制要求修改密码；0 表示不限制。",
-		Kind: KindInt,
-		Min:  0, Max: 3650, Default: "90",
+		Help:    "超过该天数后登录会被强制要求修改密码；0 表示不限制。",
+		Kind:    KindInt,
+		Min:     0,
+		Max:     3650,
+		Default: "90",
+		Group:   GroupPassword,
 	},
 	{
 		Key: "session_idle_minutes", Label: "无操作自动退出（分钟）",
-		Help: "连续该时长没有任何请求即注销登录；0 表示不限制（仍受会话总时限约束）。",
-		Kind: KindInt,
-		Min:  0, Max: 1440, Default: "30",
+		Help:    "连续该时长没有任何请求即注销登录；0 表示不限制（仍受会话总时限约束）。",
+		Kind:    KindInt,
+		Min:     0,
+		Max:     1440,
+		Default: "30",
+		Group:   GroupSession,
 	},
 }
 
