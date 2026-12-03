@@ -276,6 +276,11 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	}))
 
 	settingsStore := settings.New(q)
+	// 先把登记表里缺失的键写进库（只补缺、不覆盖），再读缓存：这样首次启动
+	// 就有完整的一行一配置，备份数据库时设置跟着走。
+	if _, err := settings.EnsureDefaults(context.Background(), q, log); err != nil {
+		return nil, fmt.Errorf("seed settings defaults: %w", err)
+	}
 	if err := settingsStore.Load(context.Background()); err != nil {
 		return nil, fmt.Errorf("load settings: %w", err)
 	}

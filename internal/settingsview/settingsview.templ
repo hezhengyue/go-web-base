@@ -24,6 +24,8 @@ templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 							<textarea id={ "setting-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) } placeholder="每行一个 IP 或 CIDR，留空表示不限制" disabled?={ !canWrite }>{ it.Value }</textarea>
 						} else if it.Kind == settings.KindInt {
 							<input id={ "setting-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value } disabled?={ !canWrite }/>
+						} else if it.Kind == settings.KindSecret {
+							<input id={ "setting-" + it.Key } name={ it.Key } type="password" value="" maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="new-password" placeholder={ it.Placeholder() } disabled?={ !canWrite }/>
 						} else {
 							<input id={ "setting-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite }/>
 						}

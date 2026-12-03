@@ -33,6 +33,9 @@ const (
 	KindText   = "text"
 	KindInt    = "int"
 	KindIPList = "ip_list"
+	// KindSecret 是密钥类配置：界面不回填真实值，留空表示「保持现值」，
+	// 只有输入了新内容才覆盖。避免有人在设置页把密钥看走，也避免误清空。
+	KindSecret = "secret"
 )
 
 // Definition 登记一个配置项：键、中文名、帮助文案、类型、长度上限、默认值。
@@ -108,6 +111,20 @@ type Item struct {
 	Definition
 	Value   string
 	Updated string
+	// Configured 只对 KindSecret 有意义：库里是否已经有值。
+	// 有值时界面不回填原文，只提示「已配置」。
+	Configured bool
+}
+
+// Placeholder 返回密钥输入框的占位提示：只说明是否已配置，绝不回显原文。
+func (it Item) Placeholder() string {
+	if it.Kind != KindSecret {
+		return ""
+	}
+	if it.Configured {
+		return "已配置，留空表示不修改"
+	}
+	return "未配置"
 }
 
 // Store 是配置的进程内缓存。
@@ -126,6 +143,40 @@ func New(q *store.Queries) *Store {
 		values:  Defaults(),
 		updated: map[string]int64{},
 	}
+}
+
+// EnsureDefaults 在启动时补齐数据库里还没有的配置项：只为缺失的键写入
+// 默认值，绝不覆盖管理员改过的值。这样首次启动 app_settings 就是登记表的
+// 全部行，备份数据库时配置跟着文件一起走；以后新增配置项，老库也能自动补
+// 上，不需要手工插数据。
+//
+// 补进去的行 updated_at 记为 0：值是默认值，没有人改过，设置页也就不显示
+// 修改时间。返回实际补了几行。
+func EnsureDefaults(ctx context.Context, q *store.Queries, log *slog.Logger) (int, error) {
+	rows, err := q.ListSettings(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list settings: %w", err)
+	}
+	have := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		have[row.Key] = true
+	}
+	added := 0
+	for _, d := range definitions {
+		if have[d.Key] {
+			continue
+		}
+		if err := q.UpsertSetting(ctx, store.UpsertSettingParams{
+			Key: d.Key, Value: d.Default, UpdatedAt: 0,
+		}); err != nil {
+			return added, fmt.Errorf("seed setting %s: %w", d.Key, err)
+		}
+		added++
+	}
+	if added > 0 && log != nil {
+		log.Info("settings defaults seeded", "count", added)
+	}
+	return added, nil
 }
 
 // Load 从数据库读取全部配置，未写入的键回退到默认值。
@@ -191,6 +242,11 @@ func (s *Store) Items() []Item {
 	out := make([]Item, 0, len(definitions))
 	for _, d := range definitions {
 		item := Item{Definition: d, Value: s.values[d.Key]}
+		if d.Kind == KindSecret {
+			// 密钥永远不回填到 HTML：只显示「有没有配」，需要改就整段重填。
+			item.Configured = strings.TrimSpace(item.Value) != ""
+			item.Value = ""
+		}
 		if ts := s.updated[d.Key]; ts > 0 {
 			item.Updated = time.Unix(ts, 0).Format("2006-01-02 15:04")
 		}
@@ -222,6 +278,18 @@ func Update(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 			return nil, fmt.Errorf("%w：未知配置项 %s", ErrInvalidSetting, key)
 		}
 		v := strings.TrimSpace(raw)
+		// 密钥：留空表示保持现值，非空才覆盖。不能走下面的「留空恢复默认」，
+		// 否则每次保存设置页都会把密钥清空。
+		if d.Kind == KindSecret {
+			if v == "" {
+				continue
+			}
+			if utf8.RuneCountInString(v) > d.MaxRunes {
+				return nil, fmt.Errorf("%w：%s不能超过 %d 个字符", ErrInvalidSetting, d.Label, d.MaxRunes)
+			}
+			normalised[key] = v
+			continue
+		}
 		// 留空表示"恢复默认值"：与帮助文案「留空会回退为 GoWeb」保持一致，
 		// 让管理员改过站点名称后仍能方便地改回来。
 		if v == "" {

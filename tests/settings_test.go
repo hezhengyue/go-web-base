@@ -8,10 +8,51 @@ import (
 	"testing"
 	"time"
 
+	"goweb/internal/platform/settings"
 	"goweb/internal/store"
 	"goweb/internal/users"
 	"goweb/internal/web/layouts"
 )
+
+// 启动时补齐默认项：空库写入全部登记键，重复执行不会多写、也不会覆盖改过的值。
+func TestSettingsEnsureDefaultsSeedsRegisteredKeys(t *testing.T) {
+	db, _ := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+
+	added, err := settings.EnsureDefaults(ctx, q, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs := settings.Definitions()
+	if added != len(defs) {
+		t.Fatalf("seeded %d rows, want %d", added, len(defs))
+	}
+	var rows int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM app_settings`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != len(defs) {
+		t.Fatalf("app_settings rows = %d, want %d", rows, len(defs))
+	}
+
+	// 管理员改过的值必须保留：再跑一次只补缺，不改已有行。
+	mustExec(t, db, `UPDATE app_settings SET value = '保留值' WHERE key = 'site_name'`)
+	again, err := settings.EnsureDefaults(ctx, q, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != 0 {
+		t.Fatalf("second seed added %d rows, want 0", again)
+	}
+	var stored string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'site_name'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "保留值" {
+		t.Fatalf("existing value overwritten: %q", stored)
+	}
+}
 
 // settings:read 能看到表单，没有 settings:write 保存被 403 拦下。
 func TestSettingsPermissions(t *testing.T) {
