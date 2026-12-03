@@ -125,18 +125,13 @@ func seed(ctx context.Context, db *sql.DB, adminPassword string, log *slog.Logge
 	defer tx.Rollback()
 	qt := store.New(tx)
 
-	// 出厂给两个角色（operator 只是初始化模板，管理员可随时调整）：
-	//   admin    超级管理员，权限由 rbac.EffectivePermissions 按目录自动补齐；
-	//   operator 业务管理员模板，默认管理用户、查看审计。
-	// 其余角色（运维、资产管理员、只读用户…）由管理员在「角色与权限」页面自建。
+	// 出厂只预置超级管理员。业务角色由管理员在「角色与权限」页面按需
+	// 创建，避免默认模板被误当成固定权限组。
 	roles := []struct {
 		code, name, desc string
 		perms            []string
 	}{
 		{rbac.SystemAdminCode, "超级管理员", "固定的全部权限；新增模块的权限自动生效", rbac.Codes()},
-		{rbac.DefaultOperator, "业务管理员", "默认模板：管理用户、查看审计；可按需调整", []string{
-			rbac.PermUsersRead, rbac.PermUsersWrite, rbac.PermAuditRead,
-		}},
 	}
 	for _, role := range roles {
 		// Only seed default permissions when the built-in role is first
@@ -167,6 +162,10 @@ func seed(ctx context.Context, db *sql.DB, adminPassword string, log *slog.Logge
 				return fmt.Errorf("seed permission %s: %w", p, err)
 			}
 		}
+	}
+
+	if err := pruneLegacyOperatorRole(ctx, tx, log); err != nil {
+		return err
 	}
 
 	count, err := qt.CountUsers(ctx)
@@ -219,5 +218,38 @@ func seed(ctx context.Context, db *sql.DB, adminPassword string, log *slog.Logge
 		return fmt.Errorf("seed commit: %w", err)
 	}
 	*created = adminCreated
+	return nil
+}
+
+const legacyOperatorCode = "operator"
+
+// pruneLegacyOperatorRole removes the old unused default template. If an
+// administrator has already assigned it to users, it is left in place so a
+// software upgrade cannot silently remove those accounts' role.
+func pruneLegacyOperatorRole(ctx context.Context, tx *sql.Tx, log *slog.Logger) error {
+	var assigned int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM user_roles WHERE role_id = (SELECT id FROM roles WHERE code = ?)`,
+		legacyOperatorCode).Scan(&assigned); err != nil {
+		return fmt.Errorf("count legacy operator users: %w", err)
+	}
+	if assigned > 0 {
+		if log != nil {
+			log.Warn("legacy operator role is still assigned; left unchanged",
+				"role", legacyOperatorCode, "users", assigned)
+		}
+		return nil
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM roles WHERE code = ?`, legacyOperatorCode)
+	if err != nil {
+		return fmt.Errorf("delete legacy operator role: %w", err)
+	}
+	removed, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("legacy operator rows: %w", err)
+	}
+	if removed > 0 && log != nil {
+		log.Info("removed unused legacy operator role")
+	}
 	return nil
 }

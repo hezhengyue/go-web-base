@@ -18,11 +18,9 @@ import (
 	"unicode/utf8"
 )
 
-// 内置角色。admin 是超级管理员，受保护；operator 只是初始化模板，
-// 管理员可以按需调整它的权限，也可以另建角色。
+// 内置角色只有超级管理员。其他角色由管理员在「角色与权限」页面按需创建。
 const (
 	SystemAdminCode = "admin"
-	DefaultOperator = "operator"
 )
 
 // 权限点常量。模块级：只读 + 管理（管理包含只读）。

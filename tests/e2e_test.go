@@ -302,7 +302,7 @@ func TestAdminResetPasswordKicksUserOffline(t *testing.T) {
 	q := store.New(db)
 	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "kickme", DisplayName: "Kick Me", Password: testPassword,
-		RoleID: roleIDByName(t, q, rbac.DefaultOperator), Actor: adminActor(),
+		RoleID: roleIDByName(t, q, testOperatorCode), Actor: adminActor(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -340,7 +340,7 @@ func TestRoleAssignmentAndRoleListing(t *testing.T) {
 	q := store.New(db)
 	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "roleuser", DisplayName: "Role User", Password: testPassword,
-		RoleID: roleIDByName(t, q, rbac.DefaultOperator), Actor: adminActor(),
+		RoleID: roleIDByName(t, q, testOperatorCode), Actor: adminActor(),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -101,7 +101,7 @@ func TestCreateUserSingleAudit(t *testing.T) {
 	q := store.New(db)
 	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "audit-once", DisplayName: "Audit Once", Password: testPassword,
-		RoleID: roleIDByName(t, q, rbac.DefaultOperator), Actor: adminActor(),
+		RoleID: roleIDByName(t, q, testOperatorCode), Actor: adminActor(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestLastAdminProtected(t *testing.T) {
 		t.Fatal("disabling the last admin unexpectedly succeeded")
 	}
 	// Demoting the admin (switching it to a non-admin role) must fail too.
-	if err := users.SetRoleTx(ctx, db, q, nil, admin.ID, roleIDByName(t, q, rbac.DefaultOperator), adminActor()); err == nil {
+	if err := users.SetRoleTx(ctx, db, q, nil, admin.ID, roleIDByName(t, q, testOperatorCode), adminActor()); err == nil {
 		t.Fatal("demoting the last admin unexpectedly succeeded")
 	}
 
@@ -150,7 +150,7 @@ func TestLastAdminProtected(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := users.SetRoleTx(ctx, db, q, nil, admin.ID, roleIDByName(t, q, rbac.DefaultOperator), adminActor()); err != nil {
+	if err := users.SetRoleTx(ctx, db, q, nil, admin.ID, roleIDByName(t, q, testOperatorCode), adminActor()); err != nil {
 		t.Fatalf("demote with a second admin should succeed: %v", err)
 	}
 }
@@ -249,7 +249,7 @@ func TestServiceInputValidation(t *testing.T) {
 	// 建号时指定的角色会被实际写入，且只有一个。
 	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "dedupe", DisplayName: "Dedupe", Password: testPassword,
-		RoleID: roleIDByName(t, q, rbac.DefaultOperator), Actor: adminActor(),
+		RoleID: roleIDByName(t, q, testOperatorCode), Actor: adminActor(),
 	})
 	if err != nil {
 		t.Fatal(err)

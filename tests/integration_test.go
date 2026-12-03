@@ -19,21 +19,19 @@ func TestMigrationAndIdempotentSeed(t *testing.T) {
 	q := store.New(db)
 
 	roles, err := q.ListRoles(ctx)
-	if err != nil || len(roles) != 2 {
+	if err != nil || len(roles) != 1 {
 		t.Fatalf("roles: %v %v", roles, err)
 	}
 	byCode := map[string]bool{}
 	for _, r := range roles {
 		byCode[r.Code] = true
 	}
-	// 出厂两个角色：超级管理员（固定全部权限）与业务管理员（模板）。
-	for _, want := range []string{rbac.SystemAdminCode, rbac.DefaultOperator} {
-		if !byCode[want] {
-			t.Fatalf("seed missing role %q: %v", want, roles)
-		}
+	// 出厂只预置超级管理员；业务角色由管理员按需创建。
+	if !byCode[rbac.SystemAdminCode] {
+		t.Fatalf("seed missing role %q: %v", rbac.SystemAdminCode, roles)
 	}
-	if byCode["viewer"] {
-		t.Fatalf("默认只读角色不应再预置: %v", roles)
+	if byCode[testOperatorCode] || byCode["viewer"] {
+		t.Fatalf("默认只应预置超级管理员: %v", roles)
 	}
 	perms, err := q.ListPermissionsForUser(ctx, 1)
 	if err != nil || len(perms) == 0 {
@@ -42,31 +40,6 @@ func TestMigrationAndIdempotentSeed(t *testing.T) {
 	// admin 必须拿到权限目录里的全部权限点，否则新加的页面自己都进不去。
 	if len(perms) != len(rbac.Codes()) {
 		t.Fatalf("admin permissions = %v, want all %v", perms, rbac.Codes())
-	}
-	operator, err := q.GetRoleByCode(ctx, rbac.DefaultOperator)
-	if err != nil {
-		t.Fatal(err)
-	}
-	operatorPerms, err := q.ListRolePermissions(ctx, operator.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	has := map[string]bool{}
-	for _, row := range operatorPerms {
-		has[row.Permission] = true
-	}
-	for _, want := range []string{rbac.PermUsersRead, rbac.PermUsersWrite, rbac.PermAuditRead} {
-		if !has[want] {
-			t.Fatalf("operator 模板缺少 %s：%v", want, operatorPerms)
-		}
-	}
-	for _, denied := range []string{rbac.PermSettingsRead, rbac.PermSettingsWrite} {
-		if has[denied] {
-			t.Fatalf("operator 模板不应默认拥有 %s", denied)
-		}
-	}
-	if has["roles:read"] || has["roles:write"] {
-		t.Fatalf("operator 不应拥有角色配置权限：%v", operatorPerms)
 	}
 	if count, err := q.CountUsers(ctx); err != nil || count != 1 {
 		t.Fatalf("user count = %d, %v", count, err)
@@ -79,7 +52,7 @@ func TestMigrationAndIdempotentSeed(t *testing.T) {
 	if count, err := q.CountUsers(ctx); err != nil || count != 1 {
 		t.Fatalf("seed is not idempotent: %d, %v", count, err)
 	}
-	if roles, err := q.ListRoles(ctx); err != nil || len(roles) != 2 {
+	if roles, err := q.ListRoles(ctx); err != nil || len(roles) != 1 {
 		t.Fatalf("seed duplicated roles: %d, %v", len(roles), err)
 	}
 
@@ -99,6 +72,28 @@ func TestMigrationAndIdempotentSeed(t *testing.T) {
 	}
 	if pkCols != 1 {
 		t.Fatalf("user_roles 主键列数 = %d, want 1（user_id）", pkCols)
+	}
+}
+
+func TestSeedRemovesUnusedLegacyOperatorRole(t *testing.T) {
+	db, _ := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+
+	if _, err := q.CreateRole(ctx, store.CreateRoleParams{
+		Code: testOperatorCode, Name: testOperatorName, Description: "旧默认模板",
+	}); err != nil {
+		t.Fatalf("create legacy role: %v", err)
+	}
+	if err := database.Seed(ctx, db, testPassword, nil); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	roles, err := q.ListRoles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(roles) != 1 || roles[0].Code != rbac.SystemAdminCode {
+		t.Fatalf("未使用的旧业务管理员角色应被清理: %v", roles)
 	}
 }
 
@@ -142,7 +137,7 @@ func TestUserHasExactlyOneRole(t *testing.T) {
 	q := store.New(db)
 	id, err := users.CreateUserTx(ctx, db, q, nil, users.CreateUserInput{
 		Username: "single", DisplayName: "Single Role", Password: testPassword,
-		RoleID: roleIDByName(t, q, rbac.DefaultOperator), Actor: adminActor(),
+		RoleID: roleIDByName(t, q, testOperatorCode), Actor: adminActor(),
 	})
 	if err != nil {
 		t.Fatalf("create user: %v", err)

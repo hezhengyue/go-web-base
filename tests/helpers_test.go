@@ -19,6 +19,11 @@ import (
 
 const testPassword = "a-very-strong-password-123"
 
+const (
+	testOperatorCode = "operator"
+	testOperatorName = "业务管理员"
+)
+
 // testEnv returns the three public settings used by the test configuration.
 // Storage paths are anchored separately with Config.SetAppDir so one test
 // cannot accidentally use another test's database.
@@ -103,7 +108,7 @@ func adminID(t *testing.T, db *sql.DB) int64 {
 
 // actorWith 构造一个只有指定权限、角色为业务管理员的普通操作者。
 func actorWith(perms ...string) users.Actor {
-	return users.Actor{ID: 999, Name: "hr", Role: rbac.DefaultOperator, Permissions: perms}
+	return users.Actor{ID: 999, Name: "hr", Role: testOperatorCode, Permissions: perms}
 }
 
 // roleIDByName 按「角色名称」查角色主键；内置超管也接受它的代码 "admin"，
@@ -119,8 +124,36 @@ func roleIDByName(t *testing.T, q *store.Queries, name string) int64 {
 			return r.ID
 		}
 	}
+	if name == testOperatorCode || name == testOperatorName {
+		return createTestOperatorRole(t, q)
+	}
 	t.Fatalf("role %q not found", name)
 	return 0
+}
+
+// createTestOperatorRole explicitly creates the old template for tests that
+// need a non-admin role. Production no longer seeds this role.
+func createTestOperatorRole(t *testing.T, q *store.Queries) int64 {
+	t.Helper()
+	ctx := context.Background()
+	id, err := q.CreateRole(ctx, store.CreateRoleParams{
+		Code:        testOperatorCode,
+		Name:        testOperatorName,
+		Description: "测试用业务管理员",
+	})
+	if err != nil {
+		t.Fatalf("create test operator role: %v", err)
+	}
+	for _, permission := range []string{
+		rbac.PermUsersRead, rbac.PermUsersWrite, rbac.PermAuditRead,
+	} {
+		if err := q.InsertRolePermission(ctx, store.InsertRolePermissionParams{
+			RoleID: id, Permission: permission,
+		}); err != nil {
+			t.Fatalf("insert test operator permission %s: %v", permission, err)
+		}
+	}
+	return id
 }
 
 // roleNameOf 返回账号当前角色的名称，用于断言"角色显示名称而不是内部代码"。

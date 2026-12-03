@@ -28,7 +28,7 @@ func TestUserServiceRequiresUsersWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	roleID := roleIDByName(t, q, rbac.DefaultOperator)
+	roleID := roleIDByName(t, q, testOperatorCode)
 
 	cases := []struct {
 		name string

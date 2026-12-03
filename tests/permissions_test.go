@@ -306,7 +306,7 @@ func TestRoleLifecycleAndLivePermissions(t *testing.T) {
 	}
 
 	// 重名角色不允许创建，库里保持一条。
-	dup := url.Values{"name": {"业务管理员"}, "level:audit": {"read"}}
+	dup := url.Values{"name": {"资产管理员"}, "level:audit": {"read"}}
 	if got := request(h, http.MethodPost, "/admin/roles", strings.NewReader(dup.Encode()), cookie, csrf, false); got.Code != http.StatusBadRequest {
 		t.Fatalf("duplicate name = %d, want 422", got.Code)
 	}
