@@ -15,7 +15,7 @@ func TestSessionCreateResolveAndStorage(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure)
+	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
 
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
@@ -53,7 +53,7 @@ func TestSessionCreateResolveAndStorage(t *testing.T) {
 	if sm.CookieName() != "goweb_session" {
 		t.Fatalf("unexpected dev cookie name: %s", sm.CookieName())
 	}
-	secure := session.New(q, cfg.SessionTTL, true)
+	secure := session.New(q, cfg.SessionTTL, true, "")
 	if secure.CookieName() != "__Host-goweb_session" {
 		t.Fatalf("unexpected secure cookie name: %s", secure.CookieName())
 	}
@@ -63,7 +63,7 @@ func TestSessionNotFoundAndExpiry(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure)
+	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestSessionRevokeAndBackendError(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure)
+	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)

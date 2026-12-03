@@ -31,7 +31,7 @@ func makeSession(t *testing.T, db *sql.DB, cfg config.Config, username string) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure)
+	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
 	token, csrf, err := sm.Create(ctx, user.ID, "127.0.0.1", "test-agent")
 	if err != nil {
 		t.Fatal(err)

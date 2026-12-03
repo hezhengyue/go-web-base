@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/ctxutil"
@@ -66,10 +67,12 @@ func CSRF(sm *session.Manager) func(http.Handler) http.Handler {
 			}
 			token := r.Header.Get("X-CSRF-Token")
 			if token == "" {
-				if !httpx.ParseForm(w, r) {
+				var ok bool
+				token, ok = formCSRFToken(w, r)
+				if !ok {
+					// 表单解析失败，响应已经写出。
 					return
 				}
-				token = r.PostFormValue("_csrf")
 			}
 			if token == "" || !security.SecureEqual(token, s.CSRF) {
 				http.Error(w, "拒绝访问：请求令牌无效", http.StatusForbidden)
@@ -78,6 +81,40 @@ func CSRF(sm *session.Manager) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// multipartCSRFMemory bounds how much of an upload is held in memory while the
+// CSRF middleware reads the hidden _csrf field. File parts beyond this spill to
+// disk; the standard library removes those temporary files when the request
+// finishes.
+const multipartCSRFMemory = 8 << 20
+
+// formCSRFToken reads _csrf from the request body. multipart/form-data needs a
+// separate parse: ParseForm does not read a multipart body, so the field would
+// otherwise always look missing and every upload would be rejected with
+// "请求令牌无效".
+//
+// ok is false when parsing failed and an error response was already written.
+func formCSRFToken(w http.ResponseWriter, r *http.Request) (token string, ok bool) {
+	if isMultipart(r) {
+		if !httpx.ParseMultipartForm(w, r, multipartCSRFMemory) {
+			return "", false
+		}
+		if r.MultipartForm != nil {
+			if vs := r.MultipartForm.Value["_csrf"]; len(vs) > 0 {
+				return vs[0], true
+			}
+		}
+		return "", true
+	}
+	if !httpx.ParseForm(w, r) {
+		return "", false
+	}
+	return r.PostFormValue("_csrf"), true
+}
+
+func isMultipart(r *http.Request) bool {
+	return strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
 }
 
 func isSafeMethod(m string) bool {

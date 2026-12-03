@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
 
@@ -97,11 +98,18 @@ type Manager struct {
 	cookieName string
 }
 
-// New builds a session manager.
-func New(q store.Querier, ttl time.Duration, secure bool) *Manager {
+// New builds a session manager. addr is the listener address (for example
+// "0.0.0.0:24443"): its port is appended to the cookie name so two instances
+// running on the same host do not overwrite each other's session cookie —
+// browsers do not separate cookies by port. Pass an empty addr to keep the
+// plain name (tests, one-off helpers).
+func New(q store.Querier, ttl time.Duration, secure bool, addr string) *Manager {
 	name := devCookieName
 	if secure {
 		name = secureCookieName
+	}
+	if _, port, err := net.SplitHostPort(addr); err == nil && port != "" {
+		name = name + "_" + port
 	}
 	return &Manager{q: q, ttl: ttl, secure: secure, cookieName: name}
 }

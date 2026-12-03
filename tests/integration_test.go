@@ -167,7 +167,7 @@ func TestStatusChangeRevokesSessionsInSameTransaction(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure)
+	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)

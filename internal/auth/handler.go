@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -63,11 +64,17 @@ func (h *Handler) Routes() http.Handler {
 	return mux
 }
 
+// loginCookieName 带上实例端口：同一台机器跑多个实例时，登录页的匿名
+// CSRF Cookie 也不会互相覆盖（Cookie 不分端口）。
 func (h *Handler) loginCookieName() string {
-	if h.cfg.CookieSecure {
-		return "__Host-goweb_login_csrf"
+	suffix := ""
+	if _, port, err := net.SplitHostPort(h.cfg.Addr); err == nil && port != "" {
+		suffix = "_" + port
 	}
-	return "goweb_login_csrf"
+	if h.cfg.CookieSecure {
+		return "__Host-goweb_login_csrf" + suffix
+	}
+	return "goweb_login_csrf" + suffix
 }
 
 // form issues an anonymous double-submit token for the login form. The outer
@@ -337,7 +344,7 @@ func (h *Handler) revokeAndAudit(ctx context.Context, r *http.Request, s session
 	defer tx.Rollback()
 	qt := h.q.WithTx(tx)
 	if token != "" {
-		if err := session.New(qt, h.cfg.SessionTTL, h.cfg.CookieSecure).Revoke(ctx, token); err != nil {
+		if err := session.New(qt, h.cfg.SessionTTL, h.cfg.CookieSecure, h.cfg.Addr).Revoke(ctx, token); err != nil {
 			return err
 		}
 	}

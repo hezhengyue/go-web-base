@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -80,7 +81,7 @@ func runConsole() {
 		pauseIfInteractive()
 		os.Exit(2)
 	}
-	log := logger.New(cfg.AppEnv)
+	log := logger.NewWithDir(cfg.AppEnv, cfg.AppDir)
 	log.Info("application directory", "path", cfg.AppDir, "addr", cfg.Addr, "tls", cfg.TLSMode)
 	if cfg.DotEnvPath != "" {
 		log.Info("configuration file", "path", cfg.DotEnvPath)
@@ -97,7 +98,7 @@ func runConsole() {
 	}
 	defer rt.Close()
 	if rt.Bootstrapped() {
-		printInitialCredentials(rt.InitialAdminPassword())
+		writeInitialCredentials(cfg, rt.InitialAdminPassword())
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -167,7 +168,7 @@ func runServiceCommand(args []string) error {
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
-	log := logger.New(cfg.AppEnv)
+	log := logger.NewWithDir(cfg.AppEnv, cfg.AppDir)
 	prg := service.NewProgram(cfg, log)
 	s, err := kservice.New(prg, service.OSConfig(cfg))
 	if err != nil {
@@ -185,7 +186,7 @@ func runServiceCommand(args []string) error {
 			return fmt.Errorf("初始化失败: %w", err)
 		}
 		if rt.Bootstrapped() {
-			printInitialCredentials(rt.InitialAdminPassword())
+			writeInitialCredentials(cfg, rt.InitialAdminPassword())
 		}
 		_ = rt.Close()
 		if cfg.IsProduction() && !cfg.TLSMode {
@@ -341,7 +342,7 @@ func runResetAdmin(args []string) error {
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
-	log := logger.New(cfg.AppEnv)
+	log := logger.NewWithDir(cfg.AppEnv, cfg.AppDir)
 	rt, err := app.Open(cfg, log, false)
 	if err != nil {
 		return fmt.Errorf("打开数据库失败（服务尚未初始化时请先运行一次 server）: %w", err)
@@ -387,6 +388,27 @@ func runResetAdmin(args []string) error {
 func printInitialCredentials(password string) {
 	fmt.Fprintf(os.Stderr, "\n首次初始化完成。\n  管理员账号：%s\n  临时密码：%s\n  临时密码只显示这一次；首次登录必须修改密码。\n\n",
 		security.DefaultAdminUsername, password)
+}
+
+// writeInitialCredentials 打印初始账号，并把同一份内容写到 <AppDir>/data/初始密码.txt。
+//
+// 服务模式下 stderr 进不了任何窗口，双击 exe 的用户也常常关掉控制台才发现
+// 密码没记住，所以这里同时落一个只在本机可读的文件。首次登录改完密码后可以
+// 手工删掉该文件。
+func writeInitialCredentials(cfg config.Config, password string) {
+	printInitialCredentials(password)
+	if password == "" {
+		return
+	}
+	path := filepath.Join(cfg.AppDir, "data", "初始密码.txt")
+	content := "管理员账号: " + security.DefaultAdminUsername + "\n初始密码: " + password +
+		"\n\n首次登录后会要求修改密码。本文件仅保存在本机，请勿外传；\n" +
+		"改完密码后可以删除本文件。\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "写入初始密码文件失败：", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "初始密码已同时写入：%s\n\n", path)
 }
 
 // listenHint turns common listener failures into actionable text.

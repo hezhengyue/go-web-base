@@ -598,7 +598,9 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 	if err := qt.DeleteSessionsForUser(ctx, userID); err != nil {
 		return "", "", fmt.Errorf("revoke sessions: %w", err)
 	}
-	sm := session.New(qt, ttl, secure)
+	// 这里只为签发 token，Cookie 名与端口无关（写 Cookie 由 handler 的
+	// 会话管理器负责），所以端口参数传空串。
+	sm := session.New(qt, ttl, secure, "")
 	token, csrf, err := sm.Create(ctx, userID, ip, ua)
 	if err != nil {
 		return "", "", err

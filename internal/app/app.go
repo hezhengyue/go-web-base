@@ -258,7 +258,7 @@ func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 // exercise the exact production routing and middleware chain with httptest.
 func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, error) {
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure)
+	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
 	rec := audit.New(q, log)
 	limiter := middleware.NewBoundedLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst, 4096)
 	loginLimiter := middleware.NewBoundedLimiter(cfg.LoginRateLimitRPS, cfg.LoginRateLimitBurst, 4096)

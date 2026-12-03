@@ -280,16 +280,44 @@ func NewCSRFToken() (string, error) { return RandomToken(32) }
 // is intentionally not used here.
 func GenerateTemporaryPassword() (string, error) {
 	for i := 0; i < 8; i++ {
-		token, err := RandomToken(18)
+		password, err := RandomPassword()
 		if err != nil {
 			return "", err
 		}
-		password := token + "aA1!"
 		if err := ValidatePasswordStrength(password); err == nil {
 			return password, nil
 		}
 	}
 	return "", errors.New("生成临时密码失败")
+}
+
+// RandomPassword 生成 18 位随机密码，用于首次初始化和重置管理员。
+// 字母表排除了 0/O、1/l/I 等易混字符，方便用户照着手抄。
+// 与 RandomToken 一样，随机源失败必须上抛，绝不退化成可预测的密码。
+func RandomPassword() (string, error) {
+	const alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_"
+	const length = 18
+	// 字母表 59 个字符，不能整除 256，直接取模会有偏差；丢弃高位区间后
+	// 每个字符的出现概率才完全均等。
+	const limit = 256 / len(alphabet) * len(alphabet)
+
+	out := make([]byte, 0, length)
+	buf := make([]byte, 32)
+	for len(out) < length {
+		if _, err := rand.Read(buf); err != nil {
+			return "", fmt.Errorf("random password: %w", err)
+		}
+		for _, v := range buf {
+			if int(v) >= limit {
+				continue
+			}
+			out = append(out, alphabet[int(v)%len(alphabet)])
+			if len(out) == length {
+				break
+			}
+		}
+	}
+	return string(out), nil
 }
 
 // SecureEqual performs a constant-time comparison of two strings.

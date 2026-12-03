@@ -57,17 +57,35 @@ func RenderOr500(w http.ResponseWriter, r *http.Request, status int, c templ.Com
 // ParseForm parses the request form and reports whether the caller may
 // continue. MaxBytesReader errors become 413, all other errors 400. Returns
 // false after writing the error response, so callers can simply `return`.
+//
+// It only handles application/x-www-form-urlencoded. For multipart/form-data
+// (file uploads) use ParseMultipartForm: ParseForm leaves the body unread, so
+// every field would look empty.
 func ParseForm(w http.ResponseWriter, r *http.Request) bool {
 	if err := r.ParseForm(); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			http.Error(w, "请求内容过大", http.StatusRequestEntityTooLarge)
-		} else {
-			http.Error(w, "请求参数不合法", http.StatusBadRequest)
-		}
+		writeFormError(w, err)
 		return false
 	}
 	return true
+}
+
+// ParseMultipartForm is ParseForm for multipart/form-data requests. Parsing is
+// idempotent: a second call (middleware then handler) returns immediately.
+func ParseMultipartForm(w http.ResponseWriter, r *http.Request, maxMemory int64) bool {
+	if err := r.ParseMultipartForm(maxMemory); err != nil {
+		writeFormError(w, err)
+		return false
+	}
+	return true
+}
+
+func writeFormError(w http.ResponseWriter, err error) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		http.Error(w, "请求内容过大", http.StatusRequestEntityTooLarge)
+		return
+	}
+	http.Error(w, "请求参数不合法", http.StatusBadRequest)
 }
 
 // Error writes a minimal, information-free error page. htmx requests get only
