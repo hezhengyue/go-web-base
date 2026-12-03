@@ -59,6 +59,9 @@
 		});
 	}
 
+	// 必须用捕获阶段：htmx 在表单自身的 submit 监听器里就会发请求，
+	// 冒泡到 document 再拦截时请求已经发出去了，页面看起来就是“没确认就删除”。
+	// 捕获阶段先拦住事件，等用户点「确定」后再 requestSubmit 重新触发。
 	document.addEventListener("submit", function (event) {
 		var form = event.target;
 		if (!form || form.tagName !== "FORM") {
@@ -89,5 +92,5 @@
 				form.submit();
 			}
 		});
-	});
+	}, true);
 })();
