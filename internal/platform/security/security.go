@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -32,14 +33,74 @@ const (
 	DefaultAdminUsername = "admin"
 )
 
-// ValidatePasswordStrength enforces length in runes, the bcrypt byte cap and
-// a composition floor: at least three of upper/lower/digit/symbol, no spaces.
+// PasswordPolicy 是「口令复杂度」的可配置部分：长度下限与必须包含的字符
+// 类别数（大写、小写、数字、符号四类中至少几类）。默认值就是模板原先写死
+// 的规则，所以不配置时行为完全不变。
+type PasswordPolicy struct {
+	MinLength  int
+	MinClasses int
+}
+
+// DefaultPasswordPolicy 返回代码内置的默认规则：12 位、至少三类字符。
+func DefaultPasswordPolicy() PasswordPolicy {
+	return PasswordPolicy{MinLength: MinPasswordLength, MinClasses: 3}
+}
+
+// passwordPolicy 保存设置页下发的当前策略。用 atomic.Value 是为了让每个请求
+// 都能无锁读到最新值：保存设置后立即生效，不需要重启。
+var passwordPolicy atomic.Value
+
+// SetPasswordPolicy 应用新的口令策略。越界的值一律收敛到安全区间，
+// 避免设置页写入 0 或 1000 之后把校验逻辑弄坏。
+func SetPasswordPolicy(p PasswordPolicy) {
+	if p.MinLength < 6 {
+		p.MinLength = 6
+	}
+	if p.MinLength > 128 {
+		p.MinLength = 128
+	}
+	if p.MinClasses < 1 {
+		p.MinClasses = 1
+	}
+	if p.MinClasses > 4 {
+		p.MinClasses = 4
+	}
+	passwordPolicy.Store(p)
+}
+
+// CurrentPasswordPolicy 返回当前生效的策略；未设置过时是内置默认。
+func CurrentPasswordPolicy() PasswordPolicy {
+	if v, ok := passwordPolicy.Load().(PasswordPolicy); ok {
+		return v
+	}
+	return DefaultPasswordPolicy()
+}
+
+// PasswordPolicyHint 是表单下方的提示文案，随策略变化，避免页面写着 12 位
+// 而实际要求 16 位。
+func PasswordPolicyHint() string {
+	p := CurrentPasswordPolicy()
+	if p.MinClasses <= 1 {
+		return fmt.Sprintf("至少 %d 位，不能包含空格。", p.MinLength)
+	}
+	return fmt.Sprintf("至少 %d 位，且大写字母、小写字母、数字、符号中至少包含 %d 类，不能包含空格。",
+		p.MinLength, p.MinClasses)
+}
+
+// ValidatePasswordStrength 用内置默认策略校验，供启动初始化和不依赖设置页
+// 的场景使用。
 func ValidatePasswordStrength(password string) error {
+	return ValidatePassword(password, DefaultPasswordPolicy())
+}
+
+// ValidatePassword 按给定策略校验：长度（按字符数）、bcrypt 字节上限、
+// 字符类别数，并拒绝空格。
+func ValidatePassword(password string, policy PasswordPolicy) error {
 	if strings.TrimSpace(password) == "" {
 		return errors.New("请输入密码")
 	}
-	if n := utf8.RuneCountInString(password); n < MinPasswordLength {
-		return fmt.Errorf("密码至少需要 %d 位，当前只有 %d 位", MinPasswordLength, n)
+	if n := utf8.RuneCountInString(password); n < policy.MinLength {
+		return fmt.Errorf("密码至少需要 %d 位，当前只有 %d 位", policy.MinLength, n)
 	}
 	if len(password) > MaxPasswordBytes {
 		return fmt.Errorf("密码超过 %d 字节上限（bcrypt 限制），当前 %d 字节", MaxPasswordBytes, len(password))
@@ -65,16 +126,20 @@ func ValidatePasswordStrength(password string) error {
 			kinds++
 		}
 	}
-	if kinds < 3 {
-		return errors.New("密码需包含大写字母、小写字母、数字、符号中的至少三类")
+	if kinds < policy.MinClasses {
+		if policy.MinClasses >= 4 {
+			return errors.New("密码需同时包含大写字母、小写字母、数字和符号")
+		}
+		return fmt.Errorf("密码需包含大写字母、小写字母、数字、符号中的至少 %d 类", policy.MinClasses)
 	}
 	return nil
 }
 
 // ValidatePasswordForUser additionally rejects a password equal to the
 // username, which is the most common weak choice and trivially guessable.
+// 复杂度按设置页当前的策略校验。
 func ValidatePasswordForUser(password, username string) error {
-	if err := ValidatePasswordStrength(password); err != nil {
+	if err := ValidatePassword(password, CurrentPasswordPolicy()); err != nil {
 		return err
 	}
 	if strings.EqualFold(strings.TrimSpace(password), NormaliseUsername(username)) {
@@ -279,12 +344,18 @@ func NewCSRFToken() (string, error) { return RandomToken(32) }
 // temporary password for reset-admin. The fixed factory administrator password
 // is intentionally not used here.
 func GenerateTemporaryPassword() (string, error) {
+	// 临时密码自身也要满足当前策略；设置了更长的口令时不能生成一个
+	// 连自己都通不过的密码。
+	length := 18
+	if p := CurrentPasswordPolicy(); p.MinLength > length {
+		length = p.MinLength
+	}
 	for i := 0; i < 8; i++ {
-		password, err := RandomPassword()
+		password, err := RandomPasswordN(length)
 		if err != nil {
 			return "", err
 		}
-		if err := ValidatePasswordStrength(password); err == nil {
+		if err := ValidatePassword(password, CurrentPasswordPolicy()); err == nil {
 			return password, nil
 		}
 	}
@@ -292,11 +363,16 @@ func GenerateTemporaryPassword() (string, error) {
 }
 
 // RandomPassword 生成 18 位随机密码，用于首次初始化和重置管理员。
+func RandomPassword() (string, error) { return RandomPasswordN(18) }
+
+// RandomPasswordN 生成指定长度的随机密码。
 // 字母表排除了 0/O、1/l/I 等易混字符，方便用户照着手抄。
 // 与 RandomToken 一样，随机源失败必须上抛，绝不退化成可预测的密码。
-func RandomPassword() (string, error) {
+func RandomPasswordN(length int) (string, error) {
 	const alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_"
-	const length = 18
+	if length <= 0 {
+		length = 18
+	}
 	// 字母表 59 个字符，不能整除 256，直接取模会有偏差；丢弃高位区间后
 	// 每个字符的出现概率才完全均等。
 	const limit = 256 / len(alphabet) * len(alphabet)

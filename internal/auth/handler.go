@@ -222,6 +222,33 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 口令有效期：到期后旧密码不再允许长期使用，登录成功即标记为「必须先改密」。
+	// 设置 days=0 表示不限制；password_changed_at=0 是迁移前的历史数据，按不判定处理。
+	if days := h.st.PasswordValidDays(); days > 0 && user.PasswordChangedAt > 0 {
+		expiredAt := user.PasswordChangedAt + int64(days)*86400
+		if now > expiredAt {
+			if err := h.q.SetUserMustChangePassword(r.Context(), store.SetUserMustChangePasswordParams{
+				MustChangePassword: 1, UpdatedAt: now, ID: user.ID,
+			}); err != nil {
+				h.log.Error("mark expired password", "error", err, "user_id", user.ID)
+			} else {
+				user.MustChangePassword = 1
+			}
+			if err := h.rec.Record(r.Context(), audit.Event{
+				EventType: "security", Module: "auth", Action: "password_expired", Outcome: "success",
+				ActorID: user.ID, ActorName: user.Username, IP: ip, UserAgent: r.UserAgent(),
+				TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10),
+				Detail: map[string]any{
+					"valid_days": days,
+					"changed_at": user.PasswordChangedAt,
+					"expired_at": expiredAt,
+				},
+			}); err != nil {
+				h.log.Error("audit expired password", "error", err, "user_id", user.ID)
+			}
+		}
+	}
+
 	token, _, err := h.sm.Create(r.Context(), user.ID, ip, r.UserAgent())
 	if err != nil {
 		h.log.Error("login session", "error", err)

@@ -96,6 +96,12 @@ type Manager struct {
 	ttl        time.Duration
 	secure     bool
 	cookieName string
+	// idle 返回「无操作多少时间就注销」；返回 0 表示不启用空闲超时。
+	// 用函数而不是固定值，是为了设置页保存后立即生效，不必重启进程。
+	idle func() time.Duration
+	// 记录上次活动时间的写库间隔：每个请求都写一次会产生大量无意义的写，
+	// 一分钟一次足够精确表达「最近活动」。
+	touchEvery time.Duration
 }
 
 // New builds a session manager. addr is the listener address (for example
@@ -111,7 +117,21 @@ func New(q store.Querier, ttl time.Duration, secure bool, addr string) *Manager 
 	if _, port, err := net.SplitHostPort(addr); err == nil && port != "" {
 		name = name + "_" + port
 	}
-	return &Manager{q: q, ttl: ttl, secure: secure, cookieName: name}
+	return &Manager{q: q, ttl: ttl, secure: secure, cookieName: name, touchEvery: time.Minute}
+}
+
+// SetIdleProvider 注入空闲超时来源。返回 0 表示关闭空闲超时（仍受 ttl 的
+// 会话总时限约束）。
+func (m *Manager) SetIdleProvider(fn func() time.Duration) { m.idle = fn }
+
+func (m *Manager) idleLimit() time.Duration {
+	if m.idle == nil {
+		return 0
+	}
+	if d := m.idle(); d > 0 {
+		return d
+	}
+	return 0
 }
 
 // CookieName is the name of the session cookie for this environment.
@@ -133,10 +153,11 @@ func (m *Manager) Create(ctx context.Context, userID int64, ip, ua string) (stri
 		UserID:    userID,
 		CsrfToken: csrf,
 		// UA 与 IP 都来自请求头，落库前限长，避免单行被超大请求撑爆。
-		Ip:        security.TruncateRunes(ip, 64),
-		UserAgent: security.TruncateRunes(ua, 256),
-		ExpiresAt: now.Add(m.ttl).Unix(),
-		CreatedAt: now.Unix(),
+		Ip:         security.TruncateRunes(ip, 64),
+		UserAgent:  security.TruncateRunes(ua, 256),
+		ExpiresAt:  now.Add(m.ttl).Unix(),
+		CreatedAt:  now.Unix(),
+		LastSeenAt: now.Unix(),
 	}
 	if err := m.q.CreateSession(ctx, params); err != nil {
 		return "", "", fmt.Errorf("create session: %w", err)
@@ -162,6 +183,26 @@ func (m *Manager) GetSession(ctx context.Context, token string) (SessionInfo, er
 		// Expiry is a normal outcome; a best-effort cleanup is enough.
 		_ = m.q.DeleteSessionByTokenHash(ctx, row.TokenHash)
 		return SessionInfo{}, ErrSessionNotFound
+	}
+	// 无操作自动退出：最后一次活动距今超过阈值就当作会话失效，顺手删行。
+	// 与绝对时限二选一不冲突：两者谁先到都会让会话结束。
+	now := time.Now()
+	if idle := m.idleLimit(); idle > 0 {
+		last := row.LastSeenAt
+		if last <= 0 {
+			last = row.CreatedAt
+		}
+		if now.Sub(time.Unix(last, 0)) > idle {
+			_ = m.q.DeleteSessionByTokenHash(ctx, row.TokenHash)
+			return SessionInfo{}, ErrSessionNotFound
+		}
+		// 活动续期：写库按 touchEvery 节流，避免每个请求一次 UPDATE。
+		// 续期失败只是让空闲判定提前触发，不该把这个请求打成 5xx。
+		if now.Sub(time.Unix(last, 0)) >= m.touchEvery {
+			_ = m.q.TouchSession(ctx, store.TouchSessionParams{
+				LastSeenAt: now.Unix(), TokenHash: row.TokenHash,
+			})
+		}
 	}
 	user, err := m.q.GetUserByID(ctx, row.UserID)
 	if err != nil {

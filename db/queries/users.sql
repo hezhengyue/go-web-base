@@ -3,12 +3,12 @@ SELECT COUNT(*) FROM users;
 
 -- name: GetUserByID :one
 SELECT id, username, display_name, password_hash, status, must_change_password,
-       created_at, updated_at, failed_login_attempts, locked_until
+       created_at, updated_at, failed_login_attempts, locked_until, password_changed_at
 FROM users WHERE id = ?;
 
 -- name: GetUserByUsername :one
 SELECT id, username, display_name, password_hash, status, must_change_password,
-       created_at, updated_at, failed_login_attempts, locked_until
+       created_at, updated_at, failed_login_attempts, locked_until, password_changed_at
 FROM users WHERE username = ?;
 
 -- Counts active users holding the admin role. Used inside transactions to
@@ -44,27 +44,32 @@ WHERE (CAST(sqlc.arg(q) AS TEXT) = '' OR instr(lower(u.username), lower(CAST(sql
   AND (CAST(sqlc.arg(status) AS TEXT) = '' OR u.status = CAST(sqlc.arg(status) AS TEXT));
 
 -- name: CreateUser :one
-INSERT INTO users (username, display_name, password_hash, status, must_change_password, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO users (username, display_name, password_hash, status, must_change_password, created_at, updated_at, password_changed_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id, username, display_name, password_hash, status, must_change_password,
-          created_at, updated_at, failed_login_attempts, locked_until;
+          created_at, updated_at, failed_login_attempts, locked_until, password_changed_at;
 
 -- name: UpdateUserStatus :exec
 UPDATE users SET status = ?, updated_at = ? WHERE id = ?;
 
 -- name: UpdateUserPassword :exec
 UPDATE users
-SET password_hash = ?, must_change_password = ?, failed_login_attempts = 0, locked_until = 0, updated_at = ?
+SET password_hash = ?, password_changed_at = ?,
+    must_change_password = ?, failed_login_attempts = 0, locked_until = 0, updated_at = ?
 WHERE id = ?;
 
 -- name: UpdateUserPasswordIfCurrent :execrows
 UPDATE users
 SET password_hash = ?,
+    password_changed_at = ?,
     must_change_password = ?,
     failed_login_attempts = 0,
     locked_until = 0,
     updated_at = ?
 WHERE id = sqlc.arg(id) AND password_hash = sqlc.arg(expected_hash);
+
+-- name: SetUserMustChangePassword :exec
+UPDATE users SET must_change_password = ?, updated_at = ? WHERE id = ?;
 
 -- name: UpdateUserDisplayName :exec
 UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?;

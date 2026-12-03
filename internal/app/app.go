@@ -276,6 +276,20 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	}))
 
 	settingsStore := settings.New(q)
+	// 配置刷新时把新值推给其他组件：口令复杂度、无操作自动退出。设置页保存
+	// 或恢复默认后都会重新 Load，所以改完立即生效，不需要重启进程。
+	settingsStore.Subscribe(func(st *settings.Store) {
+		security.SetPasswordPolicy(security.PasswordPolicy{
+			MinLength:  st.PasswordMinLength(),
+			MinClasses: st.PasswordMinClasses(),
+		})
+		sm.SetIdleProvider(func() time.Duration {
+			if minutes := st.SessionIdleMinutes(); minutes > 0 {
+				return time.Duration(minutes) * time.Minute
+			}
+			return 0
+		})
+	})
 	// 先把登记表里缺失的键写进库（只补缺、不覆盖），再读缓存：这样首次启动
 	// 就有完整的一行一配置，备份数据库时设置跟着走。
 	if _, err := settings.EnsureDefaults(context.Background(), q, log); err != nil {

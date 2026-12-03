@@ -8,6 +8,7 @@ import (
 
 	templpkg "github.com/a-h/templ"
 	"goweb/internal/platform/rbac"
+	"goweb/internal/platform/security"
 	"goweb/internal/store"
 	"goweb/internal/web/components"
 )
@@ -144,7 +145,7 @@ templ NewUser(csrf string, roles []store.Role, message string) {
 				<input id="display_name" name="display_name" type="text" autocomplete="off" required/>
 				<label for="password">初始密码</label>
 				<input id="password" name="password" type="password" autocomplete="new-password" required/>
-				<p class="muted">至少 12 位，包含大写、小写、数字、符号中的至少三类。</p>
+				<p class="muted">{ security.PasswordPolicyHint() }</p>
 				<label for="role">角色</label>
 				<select id="role" name="role_id">
 					<option value="">暂不分配</option>
@@ -210,7 +211,7 @@ templ ResetPassword(csrf string, userID int64, username string, message string) 
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				<label for="password">新密码</label>
 				<input id="password" name="password" type="password" autocomplete="new-password" required/>
-				<p class="muted">至少 12 位，包含大写、小写、数字、符号中的至少三类。</p>
+				<p class="muted">{ security.PasswordPolicyHint() }</p>
 				<label class="check"><input type="checkbox" name="must_change" value="1"/> 下次登录要求修改密码</label>
 				<p class="muted">勾选则把新密码当临时密码，登录后必须先改密；不勾选则直接作为长期密码。</p>
 				@components.Errors(message)
@@ -232,7 +233,7 @@ templ ResetPasswordDialog(csrf string, userID int64, username string, message st
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				<label for="dialog-password">新密码</label>
 				<input id="dialog-password" name="password" type="password" autocomplete="new-password" required/>
-					<p class="muted">至少 12 位，包含大写、小写、数字、符号中的至少三类。</p>
+					<p class="muted">{ security.PasswordPolicyHint() }</p>
 				<label class="check"><input type="checkbox" name="must_change" value="1"/> 下次登录要求修改密码</label>
 				<p class="muted">勾选则把新密码当临时密码，登录后必须先改密。</p>
 				<div class="modal-acts">
@@ -310,7 +311,7 @@ templ Account(csrf string, username string, displayName string, status string, r
 					<input id="current_password" name="current_password" type="password" autocomplete="current-password" required/>
 					<label for="new_password">新密码</label>
 					<input id="new_password" name="new_password" type="password" autocomplete="new-password" required/>
-					<p class="muted">至少 12 位，包含大写、小写、数字、符号中的至少三类。</p>
+					<p class="muted">{ security.PasswordPolicyHint() }</p>
 					<label for="new_password_confirm">确认新密码</label>
 					<input id="new_password_confirm" name="new_password_confirm" type="password" autocomplete="new-password" required/>
 					@components.Errors(message)

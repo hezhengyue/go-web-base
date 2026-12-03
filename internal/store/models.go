@@ -44,13 +44,14 @@ type RolePermission struct {
 }
 
 type Session struct {
-	TokenHash string
-	UserID    int64
-	CsrfToken string
-	Ip        string
-	UserAgent string
-	ExpiresAt int64
-	CreatedAt int64
+	TokenHash  string
+	UserID     int64
+	CsrfToken  string
+	Ip         string
+	UserAgent  string
+	ExpiresAt  int64
+	CreatedAt  int64
+	LastSeenAt int64
 }
 
 type User struct {
@@ -64,6 +65,7 @@ type User struct {
 	UpdatedAt           int64
 	FailedLoginAttempts int64
 	LockedUntil         int64
+	PasswordChangedAt   int64
 }
 
 type UserRole struct {

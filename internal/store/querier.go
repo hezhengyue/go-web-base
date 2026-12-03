@@ -46,6 +46,8 @@ type Querier interface {
 	// A user may hold multiple roles; aggregate them so each user yields exactly one row.
 	ListUsersFiltered(ctx context.Context, arg ListUsersFilteredParams) ([]ListUsersFilteredRow, error)
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (RecordLoginFailureRow, error)
+	SetUserMustChangePassword(ctx context.Context, arg SetUserMustChangePasswordParams) error
+	TouchSession(ctx context.Context, arg TouchSessionParams) error
 	UpdateRole(ctx context.Context, arg UpdateRoleParams) error
 	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) error
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error

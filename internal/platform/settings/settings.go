@@ -77,6 +77,30 @@ var definitions = []Definition{
 		Kind: KindInt,
 		Min:  0, Max: 10080, Default: "15",
 	},
+	{
+		Key: "password_min_length", Label: "口令最短长度",
+		Help: "新建账号、重置密码、自助改密都按此校验；建议不少于 12 位。",
+		Kind: KindInt,
+		Min:  6, Max: 128, Default: "12",
+	},
+	{
+		Key: "password_min_classes", Label: "口令最少字符类别",
+		Help: "大写字母、小写字母、数字、符号四类中至少要包含几类；设为 1 表示只校验长度。",
+		Kind: KindInt,
+		Min:  1, Max: 4, Default: "3",
+	},
+	{
+		Key: "password_valid_days", Label: "口令有效期（天）",
+		Help: "超过该天数后登录会被强制要求修改密码；0 表示不限制。",
+		Kind: KindInt,
+		Min:  0, Max: 3650, Default: "90",
+	},
+	{
+		Key: "session_idle_minutes", Label: "无操作自动退出（分钟）",
+		Help: "连续该时长没有任何请求即注销登录；0 表示不限制（仍受会话总时限约束）。",
+		Kind: KindInt,
+		Min:  0, Max: 1440, Default: "30",
+	},
 }
 
 // Definitions 返回配置项登记表的副本：调用方拿到的是自己的切片，
@@ -134,6 +158,12 @@ type Store struct {
 	mu      sync.RWMutex
 	values  map[string]string
 	updated map[string]int64
+
+	// subscribers 在每次 Load 之后调用，用来把新值推给其他组件
+	// （口令策略、会话空闲超时）。设置页保存/恢复默认后都会 Load，
+	// 所以只要挂在这里就能立即生效，不需要重启。
+	subsMu      sync.Mutex
+	subscribers []func(*Store)
 }
 
 // New 创建一个空缓存（调用 Load 之后才有值）。
@@ -198,7 +228,28 @@ func (s *Store) Load(ctx context.Context) error {
 	s.mu.Lock()
 	s.values, s.updated = values, updated
 	s.mu.Unlock()
+	s.notify()
 	return nil
+}
+
+// Subscribe 注册一个「配置已刷新」的回调。回调在 Load 写完缓存之后执行，
+// 拿到的 *Store 可以直接读新值。
+func (s *Store) Subscribe(fn func(*Store)) {
+	if fn == nil {
+		return
+	}
+	s.subsMu.Lock()
+	s.subscribers = append(s.subscribers, fn)
+	s.subsMu.Unlock()
+}
+
+func (s *Store) notify() {
+	s.subsMu.Lock()
+	subs := append([]func(*Store){}, s.subscribers...)
+	s.subsMu.Unlock()
+	for _, fn := range subs {
+		fn(s)
+	}
 }
 
 // Get 返回当前生效值（缺省时返回登记表里的默认值）。
@@ -227,10 +278,40 @@ func (s *Store) LoginLockMinutes() int {
 	return s.getInt("login_lock_minutes", 15)
 }
 
+// PasswordMinLength 返回口令长度下限；非法值回落到 12。
+func (s *Store) PasswordMinLength() int { return s.getIntRange("password_min_length", 12, 6, 128) }
+
+// PasswordMinClasses 返回必须包含的字符类别数（1-4）；非法值回落到 3。
+func (s *Store) PasswordMinClasses() int { return s.getIntRange("password_min_classes", 3, 1, 4) }
+
+// PasswordValidDays 返回口令有效期天数；0 表示不限制。
+func (s *Store) PasswordValidDays() int { return s.getIntRange("password_valid_days", 90, 0, 3650) }
+
+// SessionIdleMinutes 返回无操作自动退出的分钟数；0 表示不限制。
+func (s *Store) SessionIdleMinutes() int {
+	return s.getIntRange("session_idle_minutes", 30, 0, 1440)
+}
+
 func (s *Store) getInt(key string, fallback int) int {
 	n, err := strconv.Atoi(s.Get(key))
 	if err != nil || n < 0 {
 		return fallback
+	}
+	return n
+}
+
+// getIntRange 与 getInt 相同，但额外把越界值收敛到 [min,max]：设置页写入
+// 的范围已经校验过，这里防的是有人直接改数据库或旧数据。
+func (s *Store) getIntRange(key string, fallback, min, max int) int {
+	n, err := strconv.Atoi(s.Get(key))
+	if err != nil {
+		return fallback
+	}
+	if n < min {
+		return min
+	}
+	if n > max {
+		return max
 	}
 	return n
 }

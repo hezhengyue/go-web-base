@@ -56,13 +56,14 @@ func TestMigrationAndIdempotentSeed(t *testing.T) {
 		t.Fatalf("seed duplicated roles: %d, %v", len(roles), err)
 	}
 
-	// 结构版本：00001 基线 + 00002 登录保护字段，不允许再回放出历史补丁。
+	// 结构版本：00001 基线 + 00002 登录保护 + 00003 口令有效期 + 00004 空闲超时，
+	// 不允许再回放出历史补丁。
 	var version int64
 	if err := db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil {
 		t.Fatalf("read schema version: %v", err)
 	}
-	if version != 2 {
-		t.Fatalf("schema version = %d, want 2", version)
+	if version != 4 {
+		t.Fatalf("schema version = %d, want 4", version)
 	}
 	// 结构层保证“一用户一角色”：user_id 是 user_roles 的主键。
 	var pkCols int

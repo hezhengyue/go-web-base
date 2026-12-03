@@ -10,18 +10,19 @@ import (
 )
 
 const createSession = `-- name: CreateSession :exec
-INSERT INTO sessions (token_hash, user_id, csrf_token, ip, user_agent, expires_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO sessions (token_hash, user_id, csrf_token, ip, user_agent, expires_at, created_at, last_seen_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateSessionParams struct {
-	TokenHash string
-	UserID    int64
-	CsrfToken string
-	Ip        string
-	UserAgent string
-	ExpiresAt int64
-	CreatedAt int64
+	TokenHash  string
+	UserID     int64
+	CsrfToken  string
+	Ip         string
+	UserAgent  string
+	ExpiresAt  int64
+	CreatedAt  int64
+	LastSeenAt int64
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
@@ -33,6 +34,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.UserAgent,
 		arg.ExpiresAt,
 		arg.CreatedAt,
+		arg.LastSeenAt,
 	)
 	return err
 }
@@ -65,7 +67,7 @@ func (q *Queries) DeleteSessionsForUser(ctx context.Context, userID int64) error
 }
 
 const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
-SELECT token_hash, user_id, csrf_token, ip, user_agent, expires_at, created_at
+SELECT token_hash, user_id, csrf_token, ip, user_agent, expires_at, created_at, last_seen_at
 FROM sessions WHERE token_hash = ?
 `
 
@@ -80,6 +82,21 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash string) (
 		&i.UserAgent,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.LastSeenAt,
 	)
 	return i, err
+}
+
+const touchSession = `-- name: TouchSession :exec
+UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?
+`
+
+type TouchSessionParams struct {
+	LastSeenAt int64
+	TokenHash  string
+}
+
+func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
+	_, err := q.db.ExecContext(ctx, touchSession, arg.LastSeenAt, arg.TokenHash)
+	return err
 }

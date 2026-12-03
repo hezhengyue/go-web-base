@@ -218,7 +218,7 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		// 管理员设置的是临时密码：首次登录必须改密，和初始化管理员、
 		// 管理员重置密码保持同一套规则。
 		PasswordHash: hash, Status: "active", MustChangePassword: 1,
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now, PasswordChangedAt: now,
 	})
 	if err != nil {
 		if dberr.IsUnique(err) {
@@ -446,7 +446,8 @@ func resetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 		mustChange = 1
 	}
 	if err := qt.UpdateUserPassword(ctx, store.UpdateUserPasswordParams{
-		PasswordHash: hash, MustChangePassword: mustChange, UpdatedAt: time.Now().Unix(), ID: userID,
+		PasswordHash: hash, PasswordChangedAt: time.Now().Unix(),
+		MustChangePassword: mustChange, UpdatedAt: time.Now().Unix(), ID: userID,
 	}); err != nil {
 		return fmt.Errorf("update password: %w", err)
 	}
@@ -585,8 +586,8 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
 	affected, err := qt.UpdateUserPasswordIfCurrent(ctx, store.UpdateUserPasswordIfCurrentParams{
-		PasswordHash: hash, MustChangePassword: 0, UpdatedAt: time.Now().Unix(),
-		ID: userID, ExpectedHash: user.PasswordHash,
+		PasswordHash: hash, PasswordChangedAt: time.Now().Unix(), MustChangePassword: 0,
+		UpdatedAt: time.Now().Unix(), ID: userID, ExpectedHash: user.PasswordHash,
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("update password: %w", err)

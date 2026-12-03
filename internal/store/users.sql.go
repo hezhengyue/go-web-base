@@ -74,10 +74,10 @@ func (q *Queries) CountUsersFiltered(ctx context.Context, arg CountUsersFiltered
 }
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (username, display_name, password_hash, status, must_change_password, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO users (username, display_name, password_hash, status, must_change_password, created_at, updated_at, password_changed_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id, username, display_name, password_hash, status, must_change_password,
-          created_at, updated_at, failed_login_attempts, locked_until
+          created_at, updated_at, failed_login_attempts, locked_until, password_changed_at
 `
 
 type CreateUserParams struct {
@@ -88,6 +88,7 @@ type CreateUserParams struct {
 	MustChangePassword int64
 	CreatedAt          int64
 	UpdatedAt          int64
+	PasswordChangedAt  int64
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
@@ -99,6 +100,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		arg.MustChangePassword,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.PasswordChangedAt,
 	)
 	var i User
 	err := row.Scan(
@@ -112,13 +114,14 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.UpdatedAt,
 		&i.FailedLoginAttempts,
 		&i.LockedUntil,
+		&i.PasswordChangedAt,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
 SELECT id, username, display_name, password_hash, status, must_change_password,
-       created_at, updated_at, failed_login_attempts, locked_until
+       created_at, updated_at, failed_login_attempts, locked_until, password_changed_at
 FROM users WHERE id = ?
 `
 
@@ -136,13 +139,14 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (User, error) {
 		&i.UpdatedAt,
 		&i.FailedLoginAttempts,
 		&i.LockedUntil,
+		&i.PasswordChangedAt,
 	)
 	return i, err
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
 SELECT id, username, display_name, password_hash, status, must_change_password,
-       created_at, updated_at, failed_login_attempts, locked_until
+       created_at, updated_at, failed_login_attempts, locked_until, password_changed_at
 FROM users WHERE username = ?
 `
 
@@ -160,6 +164,7 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 		&i.UpdatedAt,
 		&i.FailedLoginAttempts,
 		&i.LockedUntil,
+		&i.PasswordChangedAt,
 	)
 	return i, err
 }
@@ -275,6 +280,21 @@ func (q *Queries) RecordLoginFailure(ctx context.Context, arg RecordLoginFailure
 	return i, err
 }
 
+const setUserMustChangePassword = `-- name: SetUserMustChangePassword :exec
+UPDATE users SET must_change_password = ?, updated_at = ? WHERE id = ?
+`
+
+type SetUserMustChangePasswordParams struct {
+	MustChangePassword int64
+	UpdatedAt          int64
+	ID                 int64
+}
+
+func (q *Queries) SetUserMustChangePassword(ctx context.Context, arg SetUserMustChangePasswordParams) error {
+	_, err := q.db.ExecContext(ctx, setUserMustChangePassword, arg.MustChangePassword, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const updateUserDisplayName = `-- name: UpdateUserDisplayName :exec
 UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?
 `
@@ -292,12 +312,14 @@ func (q *Queries) UpdateUserDisplayName(ctx context.Context, arg UpdateUserDispl
 
 const updateUserPassword = `-- name: UpdateUserPassword :exec
 UPDATE users
-SET password_hash = ?, must_change_password = ?, failed_login_attempts = 0, locked_until = 0, updated_at = ?
+SET password_hash = ?, password_changed_at = ?,
+    must_change_password = ?, failed_login_attempts = 0, locked_until = 0, updated_at = ?
 WHERE id = ?
 `
 
 type UpdateUserPasswordParams struct {
 	PasswordHash       string
+	PasswordChangedAt  int64
 	MustChangePassword int64
 	UpdatedAt          int64
 	ID                 int64
@@ -306,6 +328,7 @@ type UpdateUserPasswordParams struct {
 func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error {
 	_, err := q.db.ExecContext(ctx, updateUserPassword,
 		arg.PasswordHash,
+		arg.PasswordChangedAt,
 		arg.MustChangePassword,
 		arg.UpdatedAt,
 		arg.ID,
@@ -316,15 +339,17 @@ func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPassword
 const updateUserPasswordIfCurrent = `-- name: UpdateUserPasswordIfCurrent :execrows
 UPDATE users
 SET password_hash = ?,
+    password_changed_at = ?,
     must_change_password = ?,
     failed_login_attempts = 0,
     locked_until = 0,
     updated_at = ?
-WHERE id = ?4 AND password_hash = ?5
+WHERE id = ?5 AND password_hash = ?6
 `
 
 type UpdateUserPasswordIfCurrentParams struct {
 	PasswordHash       string
+	PasswordChangedAt  int64
 	MustChangePassword int64
 	UpdatedAt          int64
 	ID                 int64
@@ -334,6 +359,7 @@ type UpdateUserPasswordIfCurrentParams struct {
 func (q *Queries) UpdateUserPasswordIfCurrent(ctx context.Context, arg UpdateUserPasswordIfCurrentParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateUserPasswordIfCurrent,
 		arg.PasswordHash,
+		arg.PasswordChangedAt,
 		arg.MustChangePassword,
 		arg.UpdatedAt,
 		arg.ID,
