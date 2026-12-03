@@ -371,7 +371,7 @@ templ RoleList(roles []store.Role, perms map[int64][]string) {
 							} else {
 								for _, m := range rbac.Modules() {
 									if level := rbac.LevelOf(perms[role.ID], m); level != "none" {
-										<span class="pill">{ m.Label }：{ levelLabel(level) }</span>
+										<span class="pill">{ m.Label }：{ levelLabel(m, level) }</span>
 									}
 								}
 							}
@@ -403,7 +403,7 @@ templ permissionGrid(modules []rbac.Module, assigned []string, disabled bool) {
 							<td>
 								<label class="inline">
 									<input type="radio" name={ "level:" + m.Key } value={ l.Value } checked?={ rbac.LevelOf(assigned, m) == l.Value } disabled?={ disabled }/>
-									{ l.Label }
+									{ levelOptionLabel(m, l) }
 								</label>
 							</td>
 						}
