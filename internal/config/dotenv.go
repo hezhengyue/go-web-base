@@ -2,123 +2,77 @@ package config
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-// dotEnvName is the conventional local override file. It lives next to the
-// binary, is gitignored, and is read at runtime — never embedded — so editing
-// it costs a restart, not a rebuild.
 const dotEnvName = ".env"
 
-// loadDotEnv fills the process environment from .env and returns the file it
-// used (empty when no file was loaded).
+// EnsureDotEnv returns the application-root .env, creating it with safe
+// defaults when it does not exist. It never overwrites an existing file.
 //
-// Rules, in priority order:
-//   - The real process environment always wins. .env only fills gaps, so a
-//     container, a CI runner or a shell that exports variables keeps full
-//     control and nothing here can silently override it.
-//   - APP_ENV=production in the real environment disables loading entirely, so
-//     a forgotten .env file can never leak development settings into
-//     production.
-//   - A missing or unreadable file is not an error: the process falls back to
-//     plain os.Getenv, which is exactly the behaviour described in README.
-//
-// The file is decoded leniently. A typo in a local convenience file must not
-// prevent the server from starting; anything that fails to parse is skipped and
-// the strict validation in LoadFrom reports the real problem.
-func loadDotEnv() string {
-	// 与 LoadFrom 的解析保持一致：带空白的 "production " 也必须被识别为生产，
-	// 否则一次手写空格就会让生产环境意外加载 .env。
-	if strings.TrimSpace(os.Getenv("APP_ENV")) == "production" {
-		return ""
+// goRun selects the development default for `go run`; a compiled release gets
+// production. An existing file is always left untouched so an operator's
+// explicit choice is never silently replaced.
+func EnsureDotEnv(appDir string, goRun bool) (string, error) {
+	path := filepath.Join(appDir, dotEnvName)
+	if st, err := os.Stat(path); err == nil {
+		if st.IsDir() {
+			return "", fmt.Errorf("%s is a directory, not a configuration file", path)
+		}
+		return path, nil
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("stat %s: %w", path, err)
 	}
-	path, ok := findDotEnv()
-	if !ok {
-		return ""
+
+	appEnv := DefaultAppEnv
+	if goRun {
+		appEnv = "dev"
 	}
+	body := fmt.Sprintf(`# 运行环境：dev 开发环境，production 生产环境
+# dev + TLS_MODE=false 时允许普通 HTTP Cookie；production 始终要求 Secure Cookie。
+APP_ENV=%s
+
+# 监听地址。默认对局域网开放 24443 端口；只允许本机访问可改成 127.0.0.1:24443。
+ADDR=%s
+
+# true：程序自动生成自签证书并启用 HTTPS（默认）。
+# false：关闭内置 HTTPS，改用普通 HTTP；生产环境应放在 HTTPS 反向代理之后。
+TLS_MODE=true
+`, appEnv, DefaultAddr)
+
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		return "", fmt.Errorf("create %s: %w", path, err)
+	}
+	return path, nil
+}
+
+// loadDotEnv fills unset process variables from one explicit .env file.
+// Exported environment variables always win. Unlike the old implementation,
+// production does not skip this file: the application directory is the only
+// configuration source.
+func loadDotEnv(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
 
 	for key, value := range parseDotEnv(f) {
 		if _, exists := os.LookupEnv(key); exists {
-			continue // explicit environment wins
-		}
-		_ = os.Setenv(key, rebasePath(key, value, filepath.Dir(path)))
-	}
-	return path
-}
-
-// rebasePath anchors a relative DB_PATH at the directory holding .env, so a
-// relative path means the same thing no matter where the process was started.
-// Without this, double-clicking bin/server.exe (working directory bin\) would
-// quietly create bin\data\goweb.db instead of the repo-level data\goweb.db.
-// Other variables keep their literal value: nothing else is a filesystem path.
-func rebasePath(key, value, base string) string {
-	if key != "DB_PATH" || value == "" || filepath.IsAbs(value) {
-		return value
-	}
-	return filepath.Join(base, value)
-}
-
-// findDotEnv returns the first .env that exists in the search path.
-func findDotEnv() (string, bool) {
-	for _, dir := range dotEnvDirs() {
-		if dir == "" {
 			continue
 		}
-		p := filepath.Join(dir, dotEnvName)
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			return p, true
+		if err := os.Setenv(key, value); err != nil {
+			return fmt.Errorf("set %s from %s: %w", key, path, err)
 		}
 	}
-	return "", false
-}
-
-// dotEnvDirs lists where .env is searched, nearest first: the executable's
-// directory and the working directory, each followed by one parent directory.
-//
-// Two levels cover the layouts this project actually uses — the repo-root .env
-// sitting beside bin/server.exe (double-click starts in bin\), and `go run`
-// from a subdirectory — while stopping short of letting a stray file several
-// levels up hijack configuration. Duplicates are removed so one candidate is
-// never inspected twice.
-func dotEnvDirs() []string {
-	var roots []string
-	if exe, err := os.Executable(); err == nil {
-		// go run places the real binary in a temp dir; resolving the path keeps
-		// that from producing a misleading search entry.
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = resolved
-		}
-		roots = append(roots, filepath.Dir(exe))
-	}
-	if wd, err := os.Getwd(); err == nil {
-		roots = append(roots, wd)
-	}
-
-	seen := make(map[string]bool, len(roots)*2)
-	dirs := make([]string, 0, len(roots)*2)
-	for _, root := range roots {
-		dir := root
-		for depth := 0; depth < 2; depth++ {
-			if !seen[dir] {
-				seen[dir] = true
-				dirs = append(dirs, dir)
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break // reached the filesystem root
-			}
-			dir = parent
-		}
-	}
-	return dirs
+	return nil
 }
 
 // parseDotEnv reads KEY=VALUE pairs. It tolerates a UTF-8 BOM, CRLF line
@@ -145,8 +99,6 @@ func parseDotEnv(r io.Reader) map[string]string {
 			continue
 		}
 		key = strings.TrimSpace(key)
-		// Reject keys that cannot be environment variables instead of exporting
-		// them: an accidental `some sentence = x` line should not become one.
 		if key == "" || strings.ContainsAny(key, " \t") {
 			continue
 		}
@@ -156,11 +108,6 @@ func parseDotEnv(r io.Reader) map[string]string {
 }
 
 // cleanValue strips one layer of matching quotes, or a trailing comment.
-//
-// A quoted value keeps '#' verbatim, because passwords legitimately contain
-// one. An unquoted value ends at a '#' that is preceded by whitespace, which is
-// how `.env.example` documents defaults inline. An unbalanced quote is returned
-// unchanged rather than silently truncated in the middle of a secret.
 func cleanValue(v string) string {
 	if v == "" {
 		return ""

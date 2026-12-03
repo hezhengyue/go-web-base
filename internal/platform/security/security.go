@@ -25,6 +25,11 @@ const (
 	// at startup and on every password change.
 	MinPasswordLength = 12
 	MaxPasswordBytes  = 72 // bcrypt hard limit
+
+	// DefaultAdminUsername is the factory account name. The initial password
+	// is generated randomly when the first database is seeded and is shown
+	// once on the terminal; it is never stored in code or .env.
+	DefaultAdminUsername = "admin"
 )
 
 // ValidatePasswordStrength enforces length in runes, the bcrypt byte cap and
@@ -214,10 +219,25 @@ func NormaliseRoleCodes(codes []string) []string {
 	return out
 }
 
-// HashPassword produces a bcrypt hash with the default cost.
+// HashPassword produces a bcrypt hash with the default cost after enforcing
+// the user-facing password policy.
 func HashPassword(password string) (string, error) {
 	if err := ValidatePasswordStrength(password); err != nil {
 		return "", err
+	}
+	return HashPasswordRaw(password)
+}
+
+// HashPasswordRaw hashes any non-empty password without applying the
+// composition policy. It exists for the factory administrator password and the
+// offline reset-admin escape hatch. Callers must only pass fixed or
+// cryptographically generated values, never arbitrary user input.
+func HashPasswordRaw(password string) (string, error) {
+	if strings.TrimSpace(password) == "" {
+		return "", errors.New("密码不能为空")
+	}
+	if len(password) > MaxPasswordBytes {
+		return "", fmt.Errorf("密码超过 %d 字节上限（bcrypt 限制），当前 %d 字节", MaxPasswordBytes, len(password))
 	}
 	h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -255,6 +275,23 @@ func SHA256Hex(s string) string {
 // NewCSRFToken creates a per-session unguessable CSRF token.
 func NewCSRFToken() (string, error) { return RandomToken(32) }
 
+// GenerateTemporaryPassword returns a cryptographically random, policy-valid
+// temporary password for reset-admin. The fixed factory administrator password
+// is intentionally not used here.
+func GenerateTemporaryPassword() (string, error) {
+	for i := 0; i < 8; i++ {
+		token, err := RandomToken(18)
+		if err != nil {
+			return "", err
+		}
+		password := token + "aA1!"
+		if err := ValidatePasswordStrength(password); err == nil {
+			return password, nil
+		}
+	}
+	return "", errors.New("生成临时密码失败")
+}
+
 // SecureEqual performs a constant-time comparison of two strings.
 func SecureEqual(a, b string) bool {
 	if len(a) != len(b) {
@@ -270,6 +307,7 @@ var detailKeys = map[string]bool{
 	"role": true, "roles": true, "reason": true, "target": true,
 	"q": true, "page": true, "page_size": true, "field": true,
 	"count": true, "must_change_password": true, "error": true,
+	"failed_attempts": true, "locked_until": true,
 	"previous_status": true, "new_status": true,
 	// RBAC：角色改名、权限变更、账号数都进审计，便于回溯谁放开了什么。
 	"permissions": true, "previous_permissions": true,

@@ -157,7 +157,7 @@ func TestLastAdminProtected(t *testing.T) {
 
 // P0 #5: Seed must not reset an administrator's permission edits on restart.
 func TestSeedDoesNotResetPermissions(t *testing.T) {
-	db, cfg := newDB(t)
+	db, _ := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
 	adminRole, err := q.GetRoleByCode(ctx, "admin")
@@ -169,7 +169,7 @@ func TestSeedDoesNotResetPermissions(t *testing.T) {
 	// Admin adds a custom permission.
 	mustExec(t, db, `INSERT INTO role_permissions (role_id, permission) VALUES (?, 'custom:perm')`, adminRole.ID)
 
-	if err := database.Seed(ctx, db, cfg.AdminInitPassword, nil); err != nil {
+	if err := database.Seed(ctx, db, testPassword, nil); err != nil {
 		t.Fatal(err)
 	}
 	var removedStillGone int
@@ -211,11 +211,11 @@ func TestDataDirectoryPermissionsTightened(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := testEnv(t)
-	env["DB_PATH"] = filepath.Join(sub, "goweb.db")
 	cfg, err := config.LoadFrom(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.SetAppDir(filepath.Dir(sub))
 	db, err := database.Open(cfg)
 	if err != nil {
 		t.Fatal(err)

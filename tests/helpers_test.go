@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,21 +19,15 @@ import (
 
 const testPassword = "a-very-strong-password-123"
 
-// testEnv returns a valid environment map with a per-test temporary database.
+// testEnv returns the three public settings used by the test configuration.
+// Storage paths are anchored separately with Config.SetAppDir so one test
+// cannot accidentally use another test's database.
 func testEnv(t *testing.T) map[string]string {
 	t.Helper()
-	dir := t.TempDir()
 	return map[string]string{
-		"APP_ENV":                "dev",
-		"DB_PATH":                filepath.Join(dir, "goweb.db"),
-		"ADMIN_INIT_PASSWORD":    testPassword,
-		"COOKIE_SECURE":          "false",
-		"RATE_LIMIT_RPS":         "200",
-		"RATE_LIMIT_BURST":       "400",
-		"LOGIN_RATE_LIMIT_RPS":   "200",
-		"LOGIN_RATE_LIMIT_BURST": "400",
-		"MAX_BODY_BYTES":         "1048576",
-		"TRUSTED_PROXY_CIDRS":    "127.0.0.1/32,::1/128",
+		"APP_ENV":  "dev",
+		"ADDR":     "127.0.0.1:24443",
+		"TLS_MODE": "false",
 	}
 }
 
@@ -45,6 +38,15 @@ func loadTestConfig(t *testing.T) config.Config {
 	if err != nil {
 		t.Fatalf("load test config: %v", err)
 	}
+	cfg.SetAppDir(t.TempDir())
+	// Tests seed a strong, known password directly; production initialisation
+	// generates a random one-time password instead.
+	// Production defaults are intentionally strict; tests issue many requests
+	// from one address and would otherwise trip the login limiter.
+	cfg.RateLimitRPS = 200
+	cfg.RateLimitBurst = 400
+	cfg.LoginRateLimitRPS = 200
+	cfg.LoginRateLimitBurst = 400
 	return cfg
 }
 
@@ -60,7 +62,7 @@ func newDB(t *testing.T) (*sql.DB, config.Config) {
 	if err := database.Migrate(db); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if err := database.Seed(context.Background(), db, cfg.AdminInitPassword, nil); err != nil {
+	if err := database.Seed(context.Background(), db, testPassword, nil); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	return db, cfg

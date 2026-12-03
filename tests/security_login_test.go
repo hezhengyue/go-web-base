@@ -47,6 +47,28 @@ func TestLoginIPWhitelist(t *testing.T) {
 	}
 }
 
+func TestGeneratedAdminPasswordAllowedFromRemote(t *testing.T) {
+	db, cfg := newDB(t)
+	password, err := security.GenerateTemporaryPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := security.HashPasswordRaw(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE users SET password_hash = ?, must_change_password = 1 WHERE username = 'admin'`, hash)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// httptest 的默认来源 IP 是 192.0.2.1，这里验证随机初始密码不再受来源限制。
+	rec := postLogin(t, h, "admin", password, "go-test")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("generated admin login = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 // 白名单保存时不能把当前操作者自己排除在外，否则一次误操作就会全员锁死。
 func TestWhitelistRejectsSelfLockout(t *testing.T) {
 	db, cfg := newDB(t)

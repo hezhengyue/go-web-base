@@ -9,8 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os/signal"
-	"syscall"
+	"sync"
 	"time"
 
 	"goweb/internal/auditview"
@@ -20,8 +19,10 @@ import (
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/database"
 	"goweb/internal/platform/rbac"
+	"goweb/internal/platform/security"
 	"goweb/internal/platform/session"
 	"goweb/internal/platform/settings"
+	"goweb/internal/platform/tlsutil"
 	"goweb/internal/settingsview"
 	"goweb/internal/store"
 	"goweb/internal/users"
@@ -30,69 +31,206 @@ import (
 	"goweb/internal/web/static"
 )
 
-// Run initialises storage, builds the router and serves until a signal arrives
-// or the listener fails. It returns only after graceful shutdown completes.
-func Run(cfg config.Config, log *slog.Logger) error {
+// Runtime owns the database, router and HTTP server for one process. Opening
+// it performs one-time initialisation; Run only starts serving and can be
+// cancelled by either a console signal or a service manager stop callback.
+type Runtime struct {
+	cfg          config.Config
+	log          *slog.Logger
+	db           *sql.DB
+	handler      http.Handler
+	bootstrapped bool
+	initialPass  string
+	ready        func(string)
+	readyCh      chan error
+	readyOnce    sync.Once
+	closeOnce    sync.Once
+}
+
+// Open initialises storage and builds the router. allowBootstrap must be true
+// only for an interactive first run or `service install`; a service manager
+// starting an uninitialised data directory must fail instead of creating an
+// administrator nobody can see.
+func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, error) {
+	if log == nil {
+		log = slog.Default()
+	}
 	db, err := database.Open(cfg)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer db.Close()
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = db.Close()
+		}
+	}()
 
 	if err := database.Migrate(db); err != nil {
-		return err
+		return nil, err
 	}
-	if err := database.Seed(ctx, db, cfg.AdminInitPassword, log); err != nil {
-		return err
+	q := store.New(db)
+	count, err := q.CountUsers(context.Background())
+	if err != nil {
+		return nil, fmt.Errorf("count users: %w", err)
+	}
+	if count == 0 && !allowBootstrap {
+		return nil, errors.New("database is not initialised: run `server service install` or start the program interactively first")
+	}
+	if cfg.TLSMode {
+		if cfg.CertFile == "" || cfg.KeyFile == "" {
+			return nil, errors.New("TLS certificate paths are not configured")
+		}
+		if err := tlsutil.EnsureCertificate(cfg.CertFile, cfg.KeyFile); err != nil {
+			return nil, fmt.Errorf("ensure TLS certificate: %w", err)
+		}
 	}
 	handler, err := NewHandler(cfg, db, log)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	initialPass := ""
+	if count == 0 {
+		initialPass, err = security.GenerateTemporaryPassword()
+		if err != nil {
+			return nil, fmt.Errorf("generate initial administrator password: %w", err)
+		}
+	}
+	createdAdmin, err := database.SeedWithResult(context.Background(), db, initialPass, log)
+	if err != nil {
+		return nil, err
+	}
+	if !createdAdmin {
+		initialPass = ""
+	}
+	ok = true
+	return &Runtime{
+		cfg: cfg, log: log, db: db, handler: handler,
+		bootstrapped: createdAdmin,
+		initialPass:  initialPass,
+		readyCh:      make(chan error, 1),
+	}, nil
+}
 
-	// Expired sessions are purged once at startup, then hourly. The deferred
-	// barrier stops the goroutine and waits for it before db.Close() runs.
+// Bootstrapped reports whether Open created the first administrator.
+func (r *Runtime) Bootstrapped() bool { return r.bootstrapped }
+
+// InitialAdminPassword is the one-time random password generated when Open
+// created the first administrator. It is empty for an already-initialised
+// database and must be printed only once.
+func (r *Runtime) InitialAdminPassword() string { return r.initialPass }
+
+// DB exposes the database for CLI maintenance commands. HTTP code must keep
+// using the queries passed into handlers instead of reaching for this.
+func (r *Runtime) DB() *sql.DB { return r.db }
+
+// OnReady installs a callback invoked once the listener is bound. Console mode
+// uses it to open the browser only after the port is actually serving.
+func (r *Runtime) OnReady(fn func(string)) { r.ready = fn }
+
+// WaitReady blocks until Run has bound the listener, or returns the startup
+// error that prevented it from doing so. Service managers use this to avoid
+// reporting a running service before the HTTP port is actually available.
+func (r *Runtime) WaitReady(ctx context.Context) error {
+	select {
+	case err := <-r.readyCh:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *Runtime) signalReady(err error) {
+	r.readyOnce.Do(func() {
+		r.readyCh <- err
+	})
+}
+
+// Close releases the database. It is safe to call more than once.
+func (r *Runtime) Close() error {
+	var err error
+	r.closeOnce.Do(func() {
+		if r.db != nil {
+			err = r.db.Close()
+		}
+	})
+	return err
+}
+
+// Run serves until ctx is cancelled or the listener fails. It performs a
+// graceful shutdown and waits for the session cleaner before returning.
+func (r *Runtime) Run(ctx context.Context) (runErr error) {
+	// Any failure before the listener is bound must be visible to WaitReady;
+	// otherwise a service manager could see a healthy process with no port.
+	defer func() {
+		if runErr != nil {
+			r.signalReady(runErr)
+		}
+	}()
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	cleanupDone := make(chan struct{})
 	go func() {
 		defer close(cleanupDone)
-		purgeExpiredSessions(ctx, db, log)
+		purgeExpiredSessions(runCtx, r.db, r.log)
 	}()
 	defer func() {
-		stop()
+		cancel()
 		<-cleanupDone
 	}()
 
+	ln, err := net.Listen("tcp", r.cfg.Addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", r.cfg.Addr, err)
+	}
+	defer ln.Close()
+
 	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           handler,
-		ReadHeaderTimeout: cfg.ConnTimeout,
-		ReadTimeout:       cfg.ConnTimeout,
-		WriteTimeout:      cfg.RequestTimeout + cfg.ConnTimeout,
-		// Keep-alive idle is unrelated to request execution time; 10s was too
-		// aggressive for real browsers.
-		IdleTimeout: 60 * time.Second,
-		BaseContext: func(net.Listener) context.Context { return context.Background() },
+		Addr:              r.cfg.Addr,
+		Handler:           r.handler,
+		ReadHeaderTimeout: r.cfg.ConnTimeout,
+		ReadTimeout:       r.cfg.ConnTimeout,
+		WriteTimeout:      r.cfg.RequestTimeout + r.cfg.ConnTimeout,
+		IdleTimeout:       60 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return runCtx },
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Info("server listening", "addr", cfg.Addr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
+		var serveErr error
+		if r.cfg.TLSMode {
+			serveErr = srv.ServeTLS(ln, r.cfg.CertFile, r.cfg.KeyFile)
+		} else {
+			serveErr = srv.Serve(ln)
+		}
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			errCh <- serveErr
 		}
 	}()
 
+	scheme := "http"
+	if r.cfg.TLSMode {
+		scheme = "https"
+	}
+	urls := tlsutil.AccessURLs(r.cfg.Addr, r.cfg.TLSMode)
+	for _, u := range urls {
+		r.log.Info("server listening", "url", u, "scheme", scheme)
+	}
+	if r.ready != nil && len(urls) > 0 {
+		r.ready(urls[0])
+	}
+	r.signalReady(nil)
+
 	select {
-	case <-ctx.Done():
-		log.Info("shutting down", "signal", "interrupt")
+	case <-runCtx.Done():
+		r.log.Info("shutting down", "reason", "context canceled")
 	case err := <-errCh:
 		return fmt.Errorf("listen and serve: %w", err)
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer cancel()
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), r.cfg.ShutdownTimeout)
+	defer cancelShutdown()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}

@@ -1,74 +1,81 @@
-# 生成干净的发布包：只收 git 跟踪的文件，运行数据（.env / data / 日志 / bin）一律不进包。
-# 用法：
-#   .\package.ps1                 -> dist\go-web-base-<yyyyMMdd-HHmm>.zip
-#   .\package.ps1 -Out D:\gw.zip
+# Build production release packages. Each archive contains only the single
+# binary, .env.example and documentation; .env, data/ and certificates are
+# never packaged.
+#
+# Usage:
+#   .\package.ps1
+#   .\package.ps1 -OutDir D:\tmp\goweb-release
 param(
-    [string]$Out = ""
+    [string]$OutDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
+$stageRoot = $null
 Push-Location $root
 try {
-    $isRepo = (Test-Path (Join-Path $root ".git"))
-    if (-not $isRepo) {
-        throw "不是在 git 仓库里运行：请联系作者，或手工按 README「发布打包」清单排除 .env / data / *.log 后再压缩。"
-    }
-
-    # 收录“已跟踪 + 未跟踪但未被忽略”的文件：新写的源码也能进包，而 .env / data / 日志
-    # 仍被 .gitignore 挡在外面。
-    $files = & git ls-files --cached --others --exclude-standard
-    if ($LASTEXITCODE -ne 0 -or -not $files) {
-        throw "git ls-files 没有返回文件，确认仓库状态。"
-    }
-
-    # 双保险：即使有人误把运行数据提交进库，也在打包阶段剔除。
-    $blocked = @(
-        '(^|/)\.env$',
-        '(^|/)data/',
-        '\.db$', '\.db-wal$', '\.db-shm$',
-        '\.log$',
-        '^bin/',
-        '^dist/'
-    )
-    $keep = foreach ($f in $files) {
-        $rel = $f -replace '\\', '/'
-        $skip = $false
-        foreach ($p in $blocked) {
-            if ($rel -match $p) { $skip = $true; break }
-        }
-        if (-not $skip) { $f }
-    }
-    if (-not $keep) { throw "过滤后没有可打包文件。" }
-
     $stamp = Get-Date -Format "yyyyMMdd-HHmm"
-    if (-not $Out) {
-        $Out = Join-Path $root "dist\go-web-base-$stamp.zip"
+    if (-not $OutDir) {
+        $OutDir = Join-Path $root "dist\go-web-base-$stamp"
     }
-    $outDir = Split-Path -Parent $Out
-    if ($outDir -and -not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
+    New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+    $stageRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("goweb-release-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
 
-    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("gwpack-" + [guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    try {
-        foreach ($f in $keep) {
-            $src = Join-Path $root $f
-            if (-not (Test-Path -LiteralPath $src)) { continue }
-            $dst = Join-Path $stage $f
-            $dstDir = Split-Path -Parent $dst
-            if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
-            Copy-Item -LiteralPath $src -Destination $dst -Force
+    $docs = @("README.md", "CONFIG.md", "TLS.md", "SERVICE.md", ".env.example")
+
+    function Build-Binary([string]$goos, [string]$goarch, [string]$output) {
+        $env:CGO_ENABLED = "0"
+        $env:GOOS = $goos
+        $env:GOARCH = $goarch
+        & go build -trimpath -ldflags "-s -w" -o $output ./cmd/server
+        if ($LASTEXITCODE -ne 0) { throw "go build failed for $goos/$goarch" }
+    }
+
+    function Stage([string]$name, [string]$binary, [string]$targetName) {
+        $dir = Join-Path $stageRoot $name
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        Copy-Item -LiteralPath $binary -Destination (Join-Path $dir $targetName) -Force
+        foreach ($doc in $docs) {
+            Copy-Item -LiteralPath (Join-Path $root $doc) -Destination (Join-Path $dir $doc) -Force
         }
-        if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Force }
-        Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $Out -CompressionLevel Optimal
-    }
-    finally {
-        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        # Never ship runtime state, especially the real .env. The template only
+        # carries .env.example; config.Load creates .env on first run.
+        foreach ($forbidden in @(".env", "data")) {
+            if (Test-Path -LiteralPath (Join-Path $dir $forbidden)) {
+                throw "release staging unexpectedly contains $forbidden"
+            }
+        }
+        return $dir
     }
 
-    $item = Get-Item -LiteralPath $Out
-    "打包完成：$($item.FullName)（$([math]::Round($item.Length / 1KB, 1)) KB，$($keep.Count) 个文件）"
+    $winExe = Join-Path $stageRoot "server.exe"
+    Build-Binary "windows" "amd64" $winExe
+    $winDir = Stage "windows-amd64" $winExe "server.exe"
+    $winZip = Join-Path $OutDir "go-web-base-windows-amd64.zip"
+    if (Test-Path -LiteralPath $winZip) { Remove-Item -LiteralPath $winZip -Force }
+    Compress-Archive -Path (Join-Path $winDir "*") -DestinationPath $winZip -CompressionLevel Optimal
+
+    $linuxAmd64 = Join-Path $stageRoot "goweb-linux-amd64"
+    Build-Binary "linux" "amd64" $linuxAmd64
+    $linuxAmd64Dir = Stage "linux-amd64" $linuxAmd64 "server"
+    $linuxAmd64Zip = Join-Path $OutDir "go-web-base-linux-amd64.zip"
+    if (Test-Path -LiteralPath $linuxAmd64Zip) { Remove-Item -LiteralPath $linuxAmd64Zip -Force }
+    Compress-Archive -Path (Join-Path $linuxAmd64Dir "*") -DestinationPath $linuxAmd64Zip -CompressionLevel Optimal
+
+    $linuxArm64 = Join-Path $stageRoot "goweb-linux-arm64"
+    Build-Binary "linux" "arm64" $linuxArm64
+    $linuxArm64Dir = Stage "linux-arm64" $linuxArm64 "server"
+    $linuxArm64Zip = Join-Path $OutDir "go-web-base-linux-arm64.zip"
+    if (Test-Path -LiteralPath $linuxArm64Zip) { Remove-Item -LiteralPath $linuxArm64Zip -Force }
+    Compress-Archive -Path (Join-Path $linuxArm64Dir "*") -DestinationPath $linuxArm64Zip -CompressionLevel Optimal
+
+    Get-ChildItem -LiteralPath $OutDir -Filter "*.zip" |
+        Select-Object FullName, @{Name = "KB"; Expression = { [math]::Round($_.Length / 1KB, 1) } }
 }
 finally {
+    if ($stageRoot -and (Test-Path -LiteralPath $stageRoot)) {
+        Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
     Pop-Location
 }

@@ -10,7 +10,7 @@ func TestParseDotEnv(t *testing.T) {
 
 	const src = "\ufeff# comment line\r\n" +
 		"\r\n" +
-		"APP_ENV=dev                       # dev | staging | production\r\n" +
+		"APP_ENV=dev                       # dev | production\r\n" +
 		"ADDR = 127.0.0.1:18080 \r\n" +
 		"export DB_PATH=./data/goweb.db\r\n" +
 		"EMPTY=\r\n" +

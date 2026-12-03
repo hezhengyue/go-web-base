@@ -1,0 +1,309 @@
+// Package service integrates the application with the operating system service
+// manager through github.com/kardianos/service. The dependency is compiled into
+// the single binary; there is no WinSW or wrapper executable.
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	kservice "github.com/kardianos/service"
+
+	"goweb/internal/app"
+	"goweb/internal/config"
+)
+
+const (
+	Name        = "goweb"
+	DisplayName = "GoWeb"
+	Description = "GoWeb web application with built-in HTTPS"
+
+	// startupTimeout bounds how long the service manager waits for the HTTP
+	// listener. It is a readiness deadline, not a fixed sleep.
+	startupTimeout = 8 * time.Second
+)
+
+// OSConfig builds the kardianos configuration for the current platform.
+func OSConfig(cfg config.Config) *kservice.Config {
+	exe, err := os.Executable()
+	if err == nil {
+		if resolved, e := filepath.EvalSymlinks(exe); e == nil {
+			exe = resolved
+		}
+		exe = filepath.Clean(exe)
+	}
+
+	user := ""
+	switch runtime.GOOS {
+	case "windows":
+		// Windows CreateService returns a misleading 1115 "shutdown in progress"
+		// when a built-in account is supplied during creation. Install with the
+		// default LocalSystem account, then switch to LocalService through
+		// sc.exe in AfterInstall.
+		user = ""
+	case "linux":
+		user = "goweb"
+	}
+
+	options := kservice.KeyValue{}
+	if runtime.GOOS == "linux" {
+		options["SystemdScript"] = systemdScript
+		options["Restart"] = "on-failure"
+	}
+	if runtime.GOOS == "windows" {
+		// Create the service disabled. AfterInstall switches it to
+		// LocalService and only then enables delayed automatic startup, so a
+		// crash between Install and AfterInstall cannot leave an auto-start
+		// LocalSystem service behind.
+		options["StartType"] = "disabled"
+		options["DelayedAutoStart"] = false
+		options["OnFailure"] = "restart"
+		options["OnFailureDelayDuration"] = "5s"
+		options["OnFailureResetPeriod"] = 60
+	}
+
+	return &kservice.Config{
+		Name:             Name,
+		DisplayName:      DisplayName,
+		Description:      Description,
+		Executable:       exe,
+		WorkingDirectory: cfg.AppDir,
+		UserName:         user,
+		Option:           options,
+	}
+}
+
+// RollbackInstall removes a service created earlier in the same install
+// transaction when post-install configuration fails. It disables automatic
+// startup first, then stops and uninstalls, so a service that was created as
+// LocalSystem cannot survive as an auto-start SYSTEM service.
+func RollbackInstall(s kservice.Service) error {
+	disableErr := DisableAutoStart()
+	// Stop is best-effort: the service may never have started. Uninstall is the
+	// operation that decides whether the rollback actually succeeded.
+	_ = s.Stop()
+	uninstallErr := s.Uninstall()
+	if uninstallErr == nil || errors.Is(uninstallErr, kservice.ErrNotInstalled) {
+		return nil
+	}
+	if disableErr != nil {
+		return errors.Join(disableErr, fmt.Errorf("卸载服务: %w", uninstallErr))
+	}
+	return fmt.Errorf("卸载服务: %w", uninstallErr)
+}
+
+// Program is the kardianos service lifecycle adapter. Start launches the HTTP
+// server in a goroutine and waits for the listener to become ready before it
+// reports success; Stop cancels it.
+type Program struct {
+	cfg config.Config
+	log *slog.Logger
+
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	done   chan struct{}
+	rt     *app.Runtime
+
+	// exitOnError makes a fatal runtime failure end the service process with a
+	// non-zero status, so systemd/Windows can apply restart policy instead of
+	// showing a healthy service that no longer serves HTTP.
+	exitOnError bool
+}
+
+// NewProgram creates a lifecycle adapter. The logger is usually replaced with
+// a system-log adapter after kservice.New returns.
+func NewProgram(cfg config.Config, log *slog.Logger) *Program {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Program{cfg: cfg, log: log}
+}
+
+// SetLogger replaces the logger before the service starts.
+func (p *Program) SetLogger(log *slog.Logger) {
+	if log != nil {
+		p.log = log
+	}
+}
+
+// SetExitOnError enables process termination on a fatal runtime failure. It is
+// set once by the service entry point before Start; tests can leave it off.
+func (p *Program) SetExitOnError(enabled bool) { p.exitOnError = enabled }
+
+// Start opens the already-initialised database and starts serving. A service
+// manager must never trigger first-run initialisation: there is no terminal to
+// show the factory credentials.
+func (p *Program) Start(s kservice.Service) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done != nil {
+		return errors.New("service is already running")
+	}
+	rt, err := app.Open(p.cfg, p.log, false)
+	if err != nil {
+		p.log.Error("service start failed", "app_dir", p.cfg.AppDir, "error", err)
+		writeServiceError(p.cfg, "app.Open", err)
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancel = cancel
+	p.rt = rt
+	p.done = make(chan struct{})
+	go func() {
+		defer close(p.done)
+		defer rt.Close()
+		if err := rt.Run(ctx); err != nil && ctx.Err() == nil {
+			p.log.Error("service stopped with error", "error", err)
+			writeServiceError(p.cfg, "runtime", err)
+			if p.exitOnError {
+				os.Exit(1)
+			}
+		}
+	}()
+
+	// Do not report success until the TCP listener is actually bound. This is
+	// what closes the "service Running but port closed" race.
+	readyCtx, cancelReady := context.WithTimeout(context.Background(), startupTimeout)
+	err = rt.WaitReady(readyCtx)
+	cancelReady()
+	if err != nil {
+		cancel()
+		select {
+		case <-p.done:
+		case <-time.After(5 * time.Second):
+		}
+		p.cancel, p.done, p.rt = nil, nil, nil
+		p.log.Error("service did not become ready", "app_dir", p.cfg.AppDir, "error", err)
+		writeServiceError(p.cfg, "ready", err)
+		return fmt.Errorf("web listener did not become ready: %w", err)
+	}
+	return nil
+}
+
+// Stop cancels the HTTP server and waits for graceful shutdown.
+func (p *Program) Stop(s kservice.Service) error {
+	p.mu.Lock()
+	cancel, done := p.cancel, p.done
+	p.cancel, p.done, p.rt = nil, nil, nil
+	p.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+	return nil
+}
+
+// Shutdown uses the same path as Stop; kardianos calls it when the machine is
+// being shut down or restarted.
+func (p *Program) Shutdown(s kservice.Service) error { return p.Stop(s) }
+
+// writeServiceError leaves a small breadcrumb for failures that happen before
+// the service logger or the HTTP server is available.
+func writeServiceError(cfg config.Config, stage string, err error) {
+	dir := filepath.Join(cfg.AppDir, "data")
+	_ = os.MkdirAll(dir, 0700)
+	path := filepath.Join(dir, "service-error.log")
+	f, openErr := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if openErr != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s pid=%d stage=%s app_dir=%s error=%v\n",
+		time.Now().Format(time.RFC3339), os.Getpid(), stage, cfg.AppDir, err)
+}
+
+// LastError returns the last breadcrumb written by writeServiceError.
+func LastError(cfg config.Config) string {
+	b, err := os.ReadFile(filepath.Join(cfg.AppDir, "data", "service-error.log"))
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// serviceWriter adapts kservice.Logger to io.Writer so slog output lands in
+// the Windows Event Log or Linux syslog/journal.
+type serviceWriter struct {
+	l kservice.Logger
+}
+
+func (w serviceWriter) Write(p []byte) (int, error) {
+	msg := strings.TrimSpace(string(p))
+	if msg == "" {
+		return len(p), nil
+	}
+	if err := w.l.Info(msg); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// SystemLogger returns a slog logger backed by both the platform service log
+// and <AppDir>/data/server.log. The file is the reliable path on Windows,
+// where the Event Log adapter may register the source but leave messages empty.
+func SystemLogger(s kservice.Service, cfg config.Config) *slog.Logger {
+	writers := make([]io.Writer, 0, 2)
+	if l, err := s.Logger(nil); err == nil && l != nil {
+		writers = append(writers, serviceWriter{l: l})
+	}
+	if f, err := openServiceLog(cfg); err == nil {
+		writers = append(writers, f)
+	}
+	if len(writers) == 0 {
+		return slog.Default()
+	}
+	level := slog.LevelInfo
+	if cfg.AppEnv == "dev" {
+		level = slog.LevelDebug
+	}
+	return slog.New(slog.NewTextHandler(io.MultiWriter(writers...), &slog.HandlerOptions{Level: level})).
+		With("app", Name, "env", cfg.AppEnv)
+}
+
+func openServiceLog(cfg config.Config) (*os.File, error) {
+	dir := filepath.Join(cfg.AppDir, "data")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+}
+
+// StatusText renders a status for the CLI.
+func StatusText(st kservice.Status) string {
+	switch st {
+	case kservice.StatusRunning:
+		return "运行中"
+	case kservice.StatusStopped:
+		return "已停止"
+	default:
+		return "未知"
+	}
+}
+
+// Usage describes the supported service commands.
+func Usage() string {
+	return "用法: server service install|uninstall|start|stop|restart|status"
+}
+
+// InstallError explains a common failure without hiding the original error.
+func InstallError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("服务操作失败（Windows 请用管理员终端，Linux 请用 sudo）：%w", err)
+}

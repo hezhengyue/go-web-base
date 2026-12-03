@@ -64,6 +64,26 @@ func TestRandomTokenAndDigest(t *testing.T) {
 	}
 }
 
+func TestGenerateTemporaryPassword(t *testing.T) {
+	a, err := security.GenerateTemporaryPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := security.GenerateTemporaryPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatal("temporary passwords are not random")
+	}
+	if err := security.ValidatePasswordStrength(a); err != nil {
+		t.Fatalf("temporary password is not policy-compliant: %v", err)
+	}
+	if a == "admin" {
+		t.Fatal("temporary password must not be the old fixed factory password")
+	}
+}
+
 func TestSecureEqual(t *testing.T) {
 	if !security.SecureEqual("abc", "abc") {
 		t.Fatal("equal strings rejected")
@@ -75,12 +95,14 @@ func TestSecureEqual(t *testing.T) {
 
 func TestAuditDetailAllowListAndRedaction(t *testing.T) {
 	detail := security.BuildDetail(map[string]any{
-		"username":      "alice",
-		"password":      "should-never-appear",
-		"session_token": "secret",
-		"csrf_token":    "secret",
-		"unknown_field": "drop-me",
-		"display_name":  strings.Repeat("x", 300),
+		"username":        "alice",
+		"password":        "should-never-appear",
+		"session_token":   "secret",
+		"csrf_token":      "secret",
+		"unknown_field":   "drop-me",
+		"display_name":    strings.Repeat("x", 300),
+		"failed_attempts": 3,
+		"locked_until":    int64(1700000000),
 	})
 	for _, forbidden := range []string{"should-never-appear", "secret", "drop-me"} {
 		if strings.Contains(detail, forbidden) {
@@ -89,6 +111,9 @@ func TestAuditDetailAllowListAndRedaction(t *testing.T) {
 	}
 	if !strings.Contains(detail, `"username":"alice"`) {
 		t.Fatalf("allowed field missing: %s", detail)
+	}
+	if !strings.Contains(detail, `"failed_attempts":3`) || !strings.Contains(detail, `"locked_until":1700000000`) {
+		t.Fatalf("login lock fields missing: %s", detail)
 	}
 	if !strings.Contains(detail, "[REDACTED]") {
 		t.Fatalf("redaction marker missing: %s", detail)

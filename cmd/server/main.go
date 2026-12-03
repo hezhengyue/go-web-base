@@ -1,41 +1,79 @@
-// Command server is the intentionally thin entry point: load and validate
-// configuration, initialise logging, then hand control to app.Run.
-//
-// It also carries the only out-of-band administrative escape hatch: -reset-admin
-// puts the administrator password back to ADMIN_INIT_PASSWORD from .env, revokes
-// every existing session and forces a change on next login. A base template has
-// no mail or SMS channel, so self-service recovery is deliberately absent and
-// offline recovery is a local operator action instead.
+// Command server is the single entry point for the console application, the
+// operating-system service, and the offline administrative commands.
 package main
 
 import (
 	"bufio"
 	"context"
-	"database/sql"
+	"crypto/tls"
 	"errors"
-	"flag"
 	"fmt"
-	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
+
+	kservice "github.com/kardianos/service"
 
 	"goweb/internal/app"
 	"goweb/internal/config"
-	"goweb/internal/platform/database"
 	"goweb/internal/platform/logger"
 	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
+	"goweb/internal/platform/service"
+	"goweb/internal/platform/tlsutil"
 	"goweb/internal/store"
 	"goweb/internal/users"
 )
 
 func main() {
-	resetAdmin := flag.Bool("reset-admin", false,
-		"把账号密码重置为 .env 里的 ADMIN_INIT_PASSWORD，踢掉旧会话并强制下次登录改密")
-	resetUser := flag.String("reset-user", "admin", "配合 -reset-admin 指定要重置的账号名")
-	flag.Parse()
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "service":
+			if err := runServiceCommand(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				pauseIfInteractive()
+				os.Exit(1)
+			}
+			return
+		case "reset-admin":
+			if err := runResetAdmin(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				pauseIfInteractive()
+				os.Exit(1)
+			}
+			return
+		case "help", "-h", "--help":
+			printUsage()
+			return
+		default:
+			printUsage()
+			os.Exit(2)
+		}
+	}
 
+	// The service manager starts the executable with no arguments. In that
+	// mode kardianos owns the process lifecycle. A double-click or terminal
+	// invocation takes the console path and handles Ctrl+C itself.
+	if kservice.Interactive() {
+		runConsole()
+		return
+	}
+	runServiceLoop()
+}
+
+func printUsage() {
+	fmt.Fprintln(os.Stderr, `用法:
+  server                         前台运行（自动初始化、HTTPS、打开浏览器地址）
+  server service install         安装并启动系统服务
+  server service uninstall       停止并卸载系统服务（保留数据）
+  server service start|stop|restart|status
+  server reset-admin [用户名]    为超级管理员生成随机临时密码，并强制下次改密`)
+}
+
+func runConsole() {
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "invalid configuration:", err)
@@ -43,21 +81,33 @@ func main() {
 		os.Exit(2)
 	}
 	log := logger.New(cfg.AppEnv)
+	log.Info("application directory", "path", cfg.AppDir, "addr", cfg.Addr, "tls", cfg.TLSMode)
 	if cfg.DotEnvPath != "" {
-		log.Info("loaded local configuration file", "path", cfg.DotEnvPath)
+		log.Info("configuration file", "path", cfg.DotEnvPath)
+	}
+	if cfg.IsProduction() && !cfg.TLSMode {
+		log.Warn("production TLS_MODE=false: login cookies require an HTTPS reverse proxy")
 	}
 
-	if *resetAdmin {
-		if err := resetAccount(cfg, log, *resetUser); err != nil {
-			fmt.Fprintln(os.Stderr, "重置失败:", err)
-			pauseIfInteractive()
-			os.Exit(1)
-		}
+	rt, err := app.Open(cfg, log, true)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "启动失败:", err)
 		pauseIfInteractive()
-		return
+		os.Exit(1)
+	}
+	defer rt.Close()
+	if rt.Bootstrapped() {
+		printInitialCredentials(rt.InitialAdminPassword())
 	}
 
-	if err := app.Run(cfg, log); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	rt.OnReady(func(url string) {
+		if err := openBrowser(url); err != nil {
+			log.Warn("open browser", "url", url, "error", err)
+		}
+	})
+	if err := rt.Run(ctx); err != nil {
 		log.Error("server stopped with error", "error", err)
 		if hint := listenHint(cfg, err); hint != "" {
 			log.Error(hint)
@@ -67,69 +117,294 @@ func main() {
 	}
 }
 
-// resetAccount restores an account to the bootstrap credential. The new
-// password is never printed: it is exactly the value the operator already has
-// in .env, so echoing it would only leak it into a terminal scrollback or a
-// transcript.
-func resetAccount(cfg config.Config, log *slog.Logger, username string) error {
-	if err := security.ValidatePasswordForUser(cfg.AdminInitPassword, username); err != nil {
-		return fmt.Errorf("ADMIN_INIT_PASSWORD 不满足强度要求（至少 12 位，且包含大小写、数字、符号中的三类）: %w", err)
-	}
-	db, err := database.Open(cfg)
+func runServiceLoop() {
+	cfg, err := config.Load()
 	if err != nil {
-		return err
+		fmt.Fprintln(os.Stderr, "invalid configuration:", err)
+		os.Exit(2)
 	}
-	defer db.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	q := store.New(db)
-
-	user, err := q.GetUserByUsername(ctx, username)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("账号 %q 不存在；若库里还没有任何用户，直接启动一次服务就会自动创建 admin", username)
-	}
+	prg := service.NewProgram(cfg, nil)
+	s, err := kservice.New(prg, service.OSConfig(cfg))
 	if err != nil {
-		return fmt.Errorf("查询账号: %w", err)
+		fmt.Fprintln(os.Stderr, "创建服务对象失败:", err)
+		os.Exit(1)
+	}
+	prg.SetLogger(service.SystemLogger(s, cfg))
+	prg.SetExitOnError(true)
+	if err := s.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "服务运行失败:", err)
+		os.Exit(1)
+	}
+}
+
+func runServiceCommand(args []string) error {
+	if len(args) != 1 {
+		return errors.New(service.Usage())
+	}
+	action := args[0]
+	switch action {
+	case "install", "uninstall", "start", "stop", "restart", "status":
+	default:
+		return errors.New(service.Usage())
 	}
 
-	// 复用业务层的重置方法，而不是在这里另写一遍 SQL：改密、踢会话、写审计
-	// 三件事共用一个事务，任一步失败就整体回滚，不会出现“密码改了但会话还在”。
-	// CLI 是运维逃生通道，按系统管理员身份执行（拥有全部权限点）。
-	if err := users.ResetPasswordTx(ctx, db, q, log, user.ID, cfg.AdminInitPassword, true, users.Actor{
-		Name: "server-cli", Permissions: rbac.Codes(), Role: rbac.SystemAdminCode,
-	}); err != nil {
-		return fmt.Errorf("重置密码: %w", err)
+	if action == "install" {
+		// Resolve and protect the install directory before config.Load creates
+		// .env and before app.Open creates the database or certificate.
+		appDir, _, err := config.ResolveAppDir()
+		if err != nil {
+			return fmt.Errorf("解析应用目录失败: %w", err)
+		}
+		if err := service.ValidateInstallPath(appDir); err != nil {
+			return err
+		}
+		if err := service.PreflightInstallPath(appDir); err != nil {
+			return err
+		}
 	}
 
-	fmt.Fprintf(os.Stderr,
-		"已重置账号 %q：密码恢复为 .env 里的 ADMIN_INIT_PASSWORD，旧会话已全部失效，下次登录会强制改密。\n",
-		username)
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
+	log := logger.New(cfg.AppEnv)
+	prg := service.NewProgram(cfg, log)
+	s, err := kservice.New(prg, service.OSConfig(cfg))
+	if err != nil {
+		return fmt.Errorf("创建服务对象失败: %w", err)
+	}
+
+	switch action {
+	case "install":
+		if _, err := s.Status(); err == nil {
+			return errors.New("服务已经安装；如需重新安装，请先执行 service uninstall")
+		}
+		log.Info("initialising application before service install", "path", cfg.AppDir)
+		rt, err := app.Open(cfg, log, true)
+		if err != nil {
+			return fmt.Errorf("初始化失败: %w", err)
+		}
+		if rt.Bootstrapped() {
+			printInitialCredentials(rt.InitialAdminPassword())
+		}
+		_ = rt.Close()
+		if cfg.IsProduction() && !cfg.TLSMode {
+			log.Warn("production TLS_MODE=false: login cookies require an HTTPS reverse proxy")
+		}
+		if err := service.Prepare(cfg); err != nil {
+			return err
+		}
+		if err := s.Install(); err != nil {
+			return service.InstallError(err)
+		}
+		if err := service.AfterInstall(); err != nil {
+			return rollbackInstalledService(s, fmt.Errorf("服务已安装，但配置运行账号失败: %w", err))
+		}
+		if err := s.Start(); err != nil {
+			return rollbackInstalledService(s, fmt.Errorf("服务已安装，但启动失败: %w", err))
+		}
+		if err := waitServiceRunning(s, cfg); err != nil {
+			return rollbackInstalledService(s, fmt.Errorf("服务已安装，但没有保持运行: %w", err))
+		}
+		fmt.Println("服务已安装并运行。")
+		return nil
+	case "uninstall":
+		if err := s.Stop(); err != nil && !errors.Is(err, kservice.ErrNotInstalled) {
+			fmt.Fprintln(os.Stderr, "停止服务:", err)
+		}
+		if err := s.Uninstall(); err != nil {
+			return service.InstallError(err)
+		}
+		fmt.Println("服务已卸载；.env、data 和证书均已保留。")
+		return nil
+	case "status":
+		st, err := s.Status()
+		if errors.Is(err, kservice.ErrNotInstalled) {
+			fmt.Println("服务未安装")
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("查询服务状态失败: %w", err)
+		}
+		fmt.Println("服务状态:", service.StatusText(st))
+		return nil
+	case "start":
+		if err := service.InstallError(s.Start()); err != nil {
+			return err
+		}
+		if err := waitServiceRunning(s, cfg); err != nil {
+			return fmt.Errorf("服务没有保持运行: %w", err)
+		}
+		fmt.Println("服务已启动。")
+		return nil
+	case "stop":
+		return service.InstallError(s.Stop())
+	case "restart":
+		if err := service.InstallError(s.Restart()); err != nil {
+			return err
+		}
+		if err := waitServiceRunning(s, cfg); err != nil {
+			return fmt.Errorf("服务重启后未就绪: %w", err)
+		}
+		fmt.Println("服务已重启。")
+		return nil
+	}
 	return nil
 }
 
-// listenHint turns the two startup failures a local developer actually hits
-// into an actionable sentence. Go's own message is correct but says nothing
-// about which port or what to do next.
+// rollbackInstalledService disables and removes a service that was created but
+// could not be configured or started, so a LocalSystem auto-start service is
+// not left behind after a failed install.
+func rollbackInstalledService(s kservice.Service, cause error) error {
+	if err := service.RollbackInstall(s); err != nil {
+		return fmt.Errorf("%w；回滚失败: %v", cause, err)
+	}
+	return fmt.Errorf("%w；已回滚已创建的服务", cause)
+}
+
+// waitServiceRunning catches the Windows case where Start returns before the
+// service process exits a moment later; without it install prints success for
+// a service that is already stopped. It also probes /readyz, because a
+// service manager can report Running while the HTTP listener or database
+// readiness check failed.
+func waitServiceRunning(s kservice.Service, cfg config.Config) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st, err := s.Status()
+		if err == nil && st == kservice.StatusRunning {
+			time.Sleep(300 * time.Millisecond)
+			if st2, err2 := s.Status(); err2 == nil && st2 == kservice.StatusRunning {
+				if err := waitWebReady(cfg); err != nil {
+					return fmt.Errorf("服务状态为运行中，但 HTTP 未就绪: %w", err)
+				}
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			st, _ := s.Status()
+			msg := "服务状态: " + service.StatusText(st)
+			if detail := service.LastError(cfg); detail != "" {
+				msg += "；最近错误: " + detail
+			}
+			return errors.New(msg)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// waitWebReady verifies the actual HTTP endpoint instead of trusting only the
+// service manager. The certificate is local and self-signed, so verification
+// is intentionally skipped for this loopback health check.
+func waitWebReady(cfg config.Config) error {
+	urls := tlsutil.AccessURLs(cfg.Addr, cfg.TLSMode)
+	if len(urls) == 0 {
+		return errors.New("无法推导本机访问地址")
+	}
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- loopback self-signed cert
+		},
+	}
+	defer client.CloseIdleConnections()
+	endpoint := strings.TrimRight(urls[0], "/") + "/readyz"
+	deadline := time.Now().Add(5 * time.Second)
+	var lastErr error
+	for {
+		resp, err := client.Get(endpoint)
+		if err == nil {
+			code := resp.StatusCode
+			_ = resp.Body.Close()
+			if code == http.StatusOK {
+				return nil
+			}
+			lastErr = fmt.Errorf("GET %s 返回 HTTP %d", endpoint, code)
+		} else {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			if detail := service.LastError(cfg); detail != "" {
+				return fmt.Errorf("%v；最近错误: %s", lastErr, detail)
+			}
+			return lastErr
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+func runResetAdmin(args []string) error {
+	username := security.DefaultAdminUsername
+	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+		username = strings.TrimSpace(args[0])
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
+	log := logger.New(cfg.AppEnv)
+	rt, err := app.Open(cfg, log, false)
+	if err != nil {
+		return fmt.Errorf("打开数据库失败（服务尚未初始化时请先运行一次 server）: %w", err)
+	}
+	defer rt.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	q := store.New(rt.DB())
+	user, err := q.GetUserByUsername(ctx, username)
+	if err != nil {
+		return fmt.Errorf("账号 %q 不存在: %w", username, err)
+	}
+	codes, err := q.ListRoleCodesForUser(ctx, user.ID)
+	if err != nil {
+		return fmt.Errorf("查询账号 %q 的角色: %w", username, err)
+	}
+	isAdmin := false
+	for _, code := range codes {
+		if code == rbac.SystemAdminCode {
+			isAdmin = true
+			break
+		}
+	}
+	if !isAdmin {
+		return fmt.Errorf("账号 %q 不是超级管理员；reset-admin 只允许重置超级管理员账号", username)
+	}
+	password, err := security.GenerateTemporaryPassword()
+	if err != nil {
+		return fmt.Errorf("生成临时密码: %w", err)
+	}
+	if err := users.ResetPasswordUncheckedTx(ctx, rt.DB(), q, log, user.ID,
+		password, true, users.Actor{
+			ID: user.ID, Name: "server-cli", Role: rbac.SystemAdminCode, Permissions: rbac.Codes(),
+		}); err != nil {
+		return fmt.Errorf("重置管理员密码: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "已重置账号 %q：临时密码为 %s，旧会话已全部失效，下次登录必须修改密码。\n",
+		username, password)
+	return nil
+}
+
+func printInitialCredentials(password string) {
+	fmt.Fprintf(os.Stderr, "\n首次初始化完成。\n  管理员账号：%s\n  临时密码：%s\n  临时密码只显示这一次；首次登录必须修改密码。\n\n",
+		security.DefaultAdminUsername, password)
+}
+
+// listenHint turns common listener failures into actionable text.
 func listenHint(cfg config.Config, err error) string {
 	msg := err.Error()
 	busy := strings.Contains(msg, "Only one usage of each socket address") || // Windows
 		strings.Contains(msg, "address already in use") // unix
 	if busy {
-		return fmt.Sprintf("%s 已被占用：可能是本程序已在运行，或同级的另一个项目（例如 baidu-face）也用了这个端口。"+
-			"先结束占用进程，或改 .env 里的 ADDR 再启动。", cfg.Addr)
+		return fmt.Sprintf("%s 已被占用：可能程序已在运行，或同机的其他程序占用了该端口。先结束占用进程，或改 .env 里的 ADDR。", cfg.Addr)
 	}
 	if strings.Contains(msg, "Permission denied") || strings.Contains(msg, "拒绝访问") {
-		return fmt.Sprintf("%s 无法监听：端口小于 1024 时需要管理员权限，或该端口被系统保留。"+
-			"建议改用 8080 / 18080 这类高位端口。", cfg.Addr)
+		return fmt.Sprintf("%s 无法监听：端口小于 1024 时需要管理员权限，或该端口被系统保留。建议使用 24443。", cfg.Addr)
 	}
 	return ""
 }
 
-// pauseIfInteractive keeps the console window open when the binary was started
-// by double-click and exited immediately, so the error stays readable instead
-// of flashing away. It only pauses when stdin is a real terminal: a service, a
-// CI run, or any redirected invocation returns immediately and never blocks.
+// pauseIfInteractive keeps a double-clicked window open after an error. A
+// service, CI run, or redirected invocation returns immediately.
 func pauseIfInteractive() {
 	info, err := os.Stdin.Stat()
 	if err != nil || info.Mode()&os.ModeCharDevice == 0 {

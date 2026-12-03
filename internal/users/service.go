@@ -397,6 +397,19 @@ func UnlockUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 // 临时密码），不勾选则直接把新密码当长期密码使用。
 func ResetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 	userID int64, password string, forceChange bool, actor Actor) error {
+	return resetPasswordTx(ctx, db, q, log, userID, password, forceChange, actor, true)
+}
+
+// ResetPasswordUncheckedTx is the CLI-only escape hatch. It hashes the fixed
+// factory password without applying the user-facing composition policy. It
+// must never be called from an HTTP handler.
+func ResetPasswordUncheckedTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
+	userID int64, password string, forceChange bool, actor Actor) error {
+	return resetPasswordTx(ctx, db, q, log, userID, password, forceChange, actor, false)
+}
+
+func resetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
+	userID int64, password string, forceChange bool, actor Actor, validate bool) error {
 	if err := requireUserWrite(actor); err != nil {
 		return err
 	}
@@ -407,10 +420,15 @@ func ResetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 		}
 		return fmt.Errorf("lookup user: %w", err)
 	}
-	if err := security.ValidatePasswordForUser(password, user.Username); err != nil {
-		return fmt.Errorf("%w：%v", ErrInvalidInput, err)
+	var hash string
+	if validate {
+		if err := security.ValidatePasswordForUser(password, user.Username); err != nil {
+			return fmt.Errorf("%w：%v", ErrInvalidInput, err)
+		}
+		hash, err = security.HashPassword(password)
+	} else {
+		hash, err = security.HashPasswordRaw(password)
 	}
-	hash, err := security.HashPassword(password)
 	if err != nil {
 		return err
 	}

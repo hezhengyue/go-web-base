@@ -204,6 +204,8 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 初始密码是随机临时密码，账号被标记为必须改密；首次登录后只能进入
+	// 个人中心，完成改密前无法使用其他功能。
 	// 成功登录清零失败计数；写失败只记日志，不能把已通过的密码校验挡回去。
 	if user.FailedLoginAttempts > 0 || user.LockedUntil != 0 {
 		if err := h.q.ClearLoginFailures(r.Context(), store.ClearLoginFailuresParams{

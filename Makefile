@@ -5,9 +5,11 @@ HTMX_VERSION  := 2.0.11
 HTMX_SRI      := sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg
 
 TOOLS_DIR ?= $(CURDIR)/bin
+GOEXE     := $(shell go env GOEXE)
+BINARY    := bin/server$(GOEXE)
 export PATH := $(TOOLS_DIR):$(PATH)
 
-.PHONY: all setup-tools assets gen build test test-race tidy run fmt clean
+.PHONY: all setup-tools assets gen build build-linux build-windows test test-race tidy run fmt vet clean
 
 all: gen build test
 
@@ -29,15 +31,26 @@ assets:
 	 fi
 	@echo "htmx $(HTMX_VERSION) SRI verified"
 
-## Generate SQLC store code and templ views. Generated Go code is committed.
-gen: assets
+## Generate SQLC store code and templ views. setup-tools makes a fresh checkout
+## work with one command; generated Go code is committed.
+gen: setup-tools assets
 	sqlc generate
 	templ generate
 
-## Static CGO-free binary. The directory is created before building.
+## Static CGO-free binary for the current platform.
 build:
 	mkdir -p bin
-	CGO_ENABLED=0 go build -o bin/server ./cmd/server
+	CGO_ENABLED=0 go build -o $(BINARY) ./cmd/server
+
+## Cross-compiled release binaries. They contain no .env, data or certificates.
+build-linux:
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/goweb-linux-amd64 ./cmd/server
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/goweb-linux-arm64 ./cmd/server
+
+build-windows:
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/server.exe ./cmd/server
 
 ## Race-enabled unit, integration and HTTP tests plus go vet.
 ## On hosts without a C compiler (CGO/race unavailable) it falls back to a
@@ -62,10 +75,13 @@ tidy:
 ## Local development: regenerate, build, then run. The binary loads .env itself.
 ## tidy is deliberately absent.
 run: gen build
-	./bin/server
+	./$(BINARY)
 
 fmt:
 	gofmt -w $$(find . -name '*.go' -not -path './bin/*')
 
+vet:
+	go vet ./...
+
 clean:
-	rm -f bin/server
+	rm -f bin/server bin/server.exe

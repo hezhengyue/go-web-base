@@ -15,135 +15,121 @@ func TestConfigValid(t *testing.T) {
 	}
 }
 
-func TestConfigProductionRequiresSecureCookie(t *testing.T) {
-	env := testEnv(t)
-	env["APP_ENV"] = "production"
-	env["COOKIE_SECURE"] = "false"
-	if _, err := config.LoadFrom(func(k string) string { return env[k] }); err == nil ||
-		!strings.Contains(err.Error(), "COOKIE_SECURE") {
-		t.Fatalf("expected COOKIE_SECURE error, got %v", err)
+func TestConfigDefaults(t *testing.T) {
+	cfg, err := config.LoadFrom(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("empty config rejected: %v", err)
 	}
-	env["COOKIE_SECURE"] = "true"
-	if _, err := config.LoadFrom(func(k string) string { return env[k] }); err != nil {
-		t.Fatalf("production with secure cookie rejected: %v", err)
+	if cfg.AppEnv != config.DefaultAppEnv {
+		t.Fatalf("AppEnv = %q, want %q", cfg.AppEnv, config.DefaultAppEnv)
+	}
+	if cfg.Addr != config.DefaultAddr {
+		t.Fatalf("Addr = %q, want %q", cfg.Addr, config.DefaultAddr)
+	}
+	if !cfg.TLSMode || !cfg.CookieSecure {
+		t.Fatalf("TLSMode=%v CookieSecure=%v, want true/true", cfg.TLSMode, cfg.CookieSecure)
+	}
+	if cfg.SessionTTL != config.DefaultSessionTTL ||
+		cfg.MaxBodyBytes != config.DefaultMaxBodyBytes {
+		t.Fatalf("fixed defaults not applied: %+v", cfg)
 	}
 }
 
-func TestConfigWeakAdminPassword(t *testing.T) {
-	for _, pw := range []string{"", "short", "12345678901"} {
+func TestConfigCookieMatrix(t *testing.T) {
+	cases := []struct {
+		env, tls string
+		secure   bool
+	}{
+		{"dev", "true", true},
+		{"dev", "false", false},
+		{"production", "true", true},
+		{"production", "false", true},
+	}
+	for _, tc := range cases {
+		cfg, err := config.LoadFrom(func(k string) string {
+			switch k {
+			case "APP_ENV":
+				return tc.env
+			case "TLS_MODE":
+				return tc.tls
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatalf("%s/%s rejected: %v", tc.env, tc.tls, err)
+		}
+		if cfg.CookieSecure != tc.secure {
+			t.Fatalf("%s/%s CookieSecure = %v, want %v", tc.env, tc.tls, cfg.CookieSecure, tc.secure)
+		}
+	}
+}
+
+func TestConfigRejectsInvalidValues(t *testing.T) {
+	cases := map[string]string{
+		"APP_ENV":  "staging",
+		"ADDR":     "127.0.0.1:70000",
+		"TLS_MODE": "auto",
+	}
+	for key, value := range cases {
 		env := testEnv(t)
-		env["ADMIN_INIT_PASSWORD"] = pw
+		env[key] = value
 		if _, err := config.LoadFrom(func(k string) string { return env[k] }); err == nil {
-			t.Fatalf("weak password %q accepted", pw)
+			t.Fatalf("invalid %s=%q accepted", key, value)
 		}
 	}
-	env := testEnv(t)
-	env["ADMIN_INIT_PASSWORD"] = strings.Repeat("a", 73)
-	if _, err := config.LoadFrom(func(k string) string { return env[k] }); err == nil {
-		t.Fatal("password above bcrypt 72-byte limit accepted")
-	}
-}
-
-func TestConfigInvalidRateLimits(t *testing.T) {
-	for k, v := range map[string]string{
-		"RATE_LIMIT_RPS":         "0",
-		"RATE_LIMIT_BURST":       "-1",
-		"LOGIN_RATE_LIMIT_RPS":   "NaN",
-		"LOGIN_RATE_LIMIT_BURST": "0",
-		"MAX_BODY_BYTES":         "0",
-	} {
-		env := testEnv(t)
-		env[k] = v
-		if _, err := config.LoadFrom(func(key string) string { return env[key] }); err == nil {
-			t.Fatalf("invalid %s=%q accepted", k, v)
-		}
-	}
-}
-
-func TestConfigInvalidTrustedOrigins(t *testing.T) {
-	env := testEnv(t)
-	env["TRUSTED_ORIGINS"] = "not a url"
-	if _, err := config.LoadFrom(func(k string) string { return env[k] }); err == nil {
-		t.Fatal("invalid TRUSTED_ORIGINS accepted")
-	}
-	env = testEnv(t)
-	env["TRUSTED_ORIGINS"] = "https://example.invalid"
-	if _, err := config.LoadFrom(func(k string) string { return env[k] }); err != nil {
-		t.Fatalf("valid origin rejected: %v", err)
-	}
-}
-
-func TestConfigInvalidProxyCIDRs(t *testing.T) {
-	env := testEnv(t)
-	env["TRUSTED_PROXY_CIDRS"] = "10.0.0.1"
-	if _, err := config.LoadFrom(func(k string) string { return env[k] }); err == nil {
-		t.Fatal("invalid CIDR accepted")
-	}
-}
-
-func TestConfigRequiresExplicitAppEnv(t *testing.T) {
-	env := testEnv(t)
-	delete(env, "APP_ENV")
-	if _, err := config.LoadFrom(func(k string) string { return env[k] }); err == nil ||
-		!strings.Contains(err.Error(), "APP_ENV") {
-		t.Fatalf("missing APP_ENV accepted, err=%v", err)
-	}
-	env["APP_ENV"] = "  dev  "
-	if _, err := config.LoadFrom(func(k string) string { return env[k] }); err != nil {
-		t.Fatalf("padded APP_ENV rejected: %v", err)
-	}
-}
-
-// ADDR 必须是 host:port，端口在 1-65535；旧的 strings.Contains(":") 会把
-// "127.0.0.1:"、"127.0.0.1:99999" 这类值放过。
-func TestConfigValidatesListenAddress(t *testing.T) {
-	for _, addr := range []string{"127.0.0.1", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:70000", ":abc"} {
+	for _, addr := range []string{"127.0.0.1", "127.0.0.1:", "127.0.0.1:0", "example.com:24443"} {
 		env := testEnv(t)
 		env["ADDR"] = addr
 		if _, err := config.LoadFrom(func(k string) string { return env[k] }); err == nil {
 			t.Fatalf("invalid ADDR %q accepted", addr)
 		}
 	}
+}
+
+func TestConfigTrimsAppEnv(t *testing.T) {
 	env := testEnv(t)
-	env["ADDR"] = "[::1]:18080"
+	env["APP_ENV"] = "  dev  "
 	if _, err := config.LoadFrom(func(k string) string { return env[k] }); err != nil {
-		t.Fatalf("valid IPv6 ADDR rejected: %v", err)
+		t.Fatalf("padded APP_ENV rejected: %v", err)
 	}
 }
 
-// 数值参数同时有下界与上界：过大同样启动失败，避免溢出与长时间占资源。
-func TestConfigNumericBounds(t *testing.T) {
-	for k, v := range map[string]string{
-		"SESSION_TTL_HOURS":        "0",
-		"CONN_TIMEOUT_SECONDS":     "0",
-		"REQUEST_TIMEOUT_SECONDS":  "601",
-		"SHUTDOWN_TIMEOUT_SECONDS": "301",
-		"RATE_LIMIT_BURST":         "100001",
-		"LOGIN_RATE_LIMIT_BURST":   "10001",
-		"MAX_BODY_BYTES":           "67108865",
-		"RATE_LIMIT_RPS":           "10001",
-		"LOGIN_RATE_LIMIT_RPS":     "1001",
-	} {
-		env := testEnv(t)
-		env[k] = v
-		if _, err := config.LoadFrom(func(key string) string { return env[key] }); err == nil {
-			t.Fatalf("out-of-range %s=%q accepted", k, v)
-		}
+func TestConfigSetAppDirAnchorsStorage(t *testing.T) {
+	dir := t.TempDir()
+	var cfg config.Config
+	cfg.SetAppDir(dir)
+	if cfg.DBPath != filepath.Join(dir, "data", "goweb.db") {
+		t.Fatalf("DBPath = %q", cfg.DBPath)
+	}
+	if cfg.CertFile != filepath.Join(dir, "data", "certs", "server.crt") {
+		t.Fatalf("CertFile = %q", cfg.CertFile)
+	}
+	if cfg.KeyFile != filepath.Join(dir, "data", "certs", "server.key") {
+		t.Fatalf("KeyFile = %q", cfg.KeyFile)
 	}
 }
 
 func TestConfigDBPathEscapedInURI(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "we#ird")
+	var cfg config.Config
+	cfg.SetAppDir(dir)
+	pathPart := strings.Split(cfg.DBDSN, "?_pragma")[0]
+	if !strings.Contains(pathPart, "%23") {
+		t.Fatalf("expected escaped # in DSN, got %s", cfg.DBDSN)
+	}
+}
+
+func TestConfigIgnoresLegacyEnvironment(t *testing.T) {
 	env := testEnv(t)
-	env["DB_PATH"] = filepath.Join(t.TempDir(), "we?ird#name.db")
+	env["DB_PATH"] = `C:\should\not\be\used.db`
+	env["COOKIE_SECURE"] = "false"
+	env["ADMIN_INIT_PASSWORD"] = "legacy-password"
+	env["SESSION_TTL_HOURS"] = "1"
 	cfg, err := config.LoadFrom(func(k string) string { return env[k] })
 	if err != nil {
-		t.Fatalf("load config: %v", err)
+		t.Fatal(err)
 	}
-	pathPart := strings.Split(cfg.DBDSN, "?_pragma")[0]
-	if strings.Contains(pathPart, "?") && !strings.Contains(pathPart, "%3F") {
-		t.Fatalf("path was not escaped: %s", cfg.DBDSN)
-	}
-	if !strings.Contains(cfg.DBDSN, "%3F") || !strings.Contains(cfg.DBDSN, "%23") {
-		t.Fatalf("expected escaped ? and # in DSN, got %s", cfg.DBDSN)
+	if cfg.DBPath != "" || cfg.DBDSN != "" || cfg.SessionTTL != config.DefaultSessionTTL {
+		t.Fatalf("legacy settings leaked: %+v", cfg)
 	}
 }
