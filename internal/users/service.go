@@ -42,6 +42,10 @@ var (
 	ErrGrantScope = errors.New("不能授予超出自己权限范围的角色或权限点")
 	// ErrSystemRoleAssignment 表示非超级管理员试图分配内置 admin 角色。
 	ErrSystemRoleAssignment = errors.New("只有超级管理员可以分配超级管理员角色")
+
+	// ErrDeleteAdmin 表示试图删除内置超级管理员账号。删除是不可逆的，
+	// 账号被删掉后连审计里的 actor 也只剩名字快照，所以直接禁止，改用停用。
+	ErrDeleteAdmin = errors.New("内置超级管理员账号不可删除；如需收回权限，请改用「停用」")
 )
 
 // Actor 描述执行操作的账号：身份、来源信息，以及当前的角色与权限。
@@ -343,6 +347,58 @@ func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Lo
 		Detail: map[string]any{"previous_status": user.Status, "new_status": status},
 	}); err != nil {
 		return fmt.Errorf("audit status change: %w", err)
+	}
+	return tx.Commit()
+}
+
+// DeleteUserTx 硬删除一个账号。users 上的 sessions / user_roles 都是
+// ON DELETE CASCADE，所以会话和角色绑定会一起消失；audit_logs 没有外键，
+// 只存 actor_name / target_name 快照，删号不会影响历史审计。
+// 内置超级管理员账号、当前登录账号一律不允许删除。
+func DeleteUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
+	userID int64, actor Actor) error {
+	if err := requireUserWrite(actor); err != nil {
+		return err
+	}
+	if userID == actor.ID {
+		return fmt.Errorf("%w：不能删除当前登录的账号", ErrInvalidInput)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete user: %w", err)
+	}
+	defer tx.Rollback()
+	qt := q.WithTx(tx)
+	user, err := qt.GetUserByID(ctx, userID)
+	if err != nil {
+		if dberr.IsNotFound(err) {
+			return ErrUserNotFound
+		}
+		return fmt.Errorf("lookup user: %w", err)
+	}
+	// 普通管理员不能动超级管理员账号；超级管理员也不能删内置 admin。
+	role, err := guardTarget(ctx, qt, actor, userID)
+	if err != nil {
+		return err
+	}
+	if role == rbac.SystemAdminCode {
+		return ErrDeleteAdmin
+	}
+	affected, err := qt.DeleteUser(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	if affected == 0 {
+		return ErrUserNotFound
+	}
+	if err := audit.New(qt, log).Record(ctx, audit.Event{
+		EventType: "data_change", Module: "users", Action: "delete", Outcome: "success",
+		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
+		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
+		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
+		Detail: map[string]any{"role_code": role, "previous_status": user.Status},
+	}); err != nil {
+		return fmt.Errorf("audit delete user: %w", err)
 	}
 	return tx.Commit()
 }

@@ -21,6 +21,22 @@ func statusConfirm(status string) string {
 	return "确认启用该账号？启用后该账号可以立即登录。"
 }
 
+// deleteConfirm 给删除加不可逆的二次确认，顺便把「只想封禁」的替代方案说清楚。
+func deleteConfirm(username string) string {
+	return "确认永久删除账号「" + username + "」？删除后无法恢复，该账号的登录会话立即失效。只想封禁请改用「停用」。"
+}
+
+// holdsAdminRole 判断某行是否持有内置超级管理员角色。这类账号不允许删除，
+// 界面上直接不给按钮，避免点了必然失败。
+func holdsAdminRole(roleCodes string) bool {
+	for _, code := range strings.Split(roleCodes, ",") {
+		if strings.TrimSpace(code) == rbac.SystemAdminCode {
+			return true
+		}
+	}
+	return false
+}
+
 // statusConfirmTone 让「停用」的确认按钮走危险色，「启用」保持普通色。
 func statusConfirmTone(status string) string {
 	if status == "active" {
@@ -53,7 +69,7 @@ func lockHint(until int64) string {
 
 // List 是用户列表。只有两种权限：users:read 看列表，users:write 才出现
 // 建号与行内操作。所有写操作共用同一个权限点，不再按按钮拆分。
-templ List(rows []store.ListUsersFilteredRow, csrf string, q string, status string, page int, totalPages int, total int64, canWrite bool) {
+templ List(rows []store.ListUsersFilteredRow, csrf string, q string, status string, page int, totalPages int, total int64, canWrite bool, selfID int64) {
 	<h1>用户管理</h1>
 	<div class="card">
 		<form method="get" action="/admin/users" class="row">
@@ -118,6 +134,15 @@ templ List(rows []store.ListUsersFilteredRow, csrf string, q string, status stri
 									}
 									<button type="button" class="btn secondary" hx-get={ templpkg.URL(userPath(row.ID, "password") + "/dialog") } hx-target="#dialog-slot" hx-swap="innerHTML">重置密码</button>
 									<button type="button" class="btn secondary" hx-get={ templpkg.URL(userPath(row.ID, "roles") + "/dialog") } hx-target="#dialog-slot" hx-swap="innerHTML">角色</button>
+									if row.ID != selfID && !holdsAdminRole(row.RoleCodes) {
+										<form method="post" action={ templpkg.URL(userPath(row.ID, "delete")) } hx-post={ templpkg.URL(userPath(row.ID, "delete")) } hx-target="#toast-stack" hx-swap="beforeend" data-confirm={ deleteConfirm(row.Username) } data-confirm-tone="danger">
+											<input type="hidden" name="_csrf" value={ csrf }/>
+											<input type="hidden" name="q" value={ q }/>
+											<input type="hidden" name="status" value={ status }/>
+											<input type="hidden" name="page" value={ strconv.Itoa(page) }/>
+											<button type="submit" class="btn danger">删除</button>
+										</form>
+									}
 								} else {
 									<span class="muted">—</span>
 								}

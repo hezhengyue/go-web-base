@@ -58,6 +58,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /admin/users/{id}/password/dialog", h.resetDialog)
 	mux.HandleFunc("POST /admin/users/{id}/password", h.resetPassword)
 	mux.HandleFunc("POST /admin/users/{id}/status", h.setStatus)
+	mux.HandleFunc("POST /admin/users/{id}/delete", h.deleteUser)
 	mux.HandleFunc("POST /admin/users/{id}/unlock", h.unlock)
 	mux.HandleFunc("GET /admin/users/{id}/roles", h.rolesForm)
 	mux.HandleFunc("GET /admin/users/{id}/roles/dialog", h.rolesDialog)
@@ -146,7 +147,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	a := h.actor(r)
 	s := ctxutil.Session(r.Context())
 	h.page(w, r, "用户管理", List(rows, s.CSRF, keyword, status, page, totalPages, count,
-		a.Can(rbac.PermUsersWrite)))
+		a.Can(rbac.PermUsersWrite), a.ID))
 }
 
 func (h *Handler) newForm(w http.ResponseWriter, r *http.Request) {
@@ -232,6 +233,29 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	v.Set("status", r.PostFormValue("status"))
 	v.Set("page", r.PostFormValue("page"))
 	h.flash(w, r, "status_saved")
+	h.redirectAfterWrite(w, r, "/admin/users?"+v.Encode())
+}
+
+// deleteUser 删除账号。不可恢复，所以模板侧走 data-confirm 二次确认；
+// 失败直接弹红色 Toast，成功后回原列表并保留筛选条件与页码。
+func (h *Handler) deleteUser(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := DeleteUserTx(r.Context(), h.db, h.q, h.log, id, h.actor(r)); err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	v := url.Values{}
+	v.Set("q", r.PostFormValue("q"))
+	v.Set("status", r.PostFormValue("status"))
+	v.Set("page", r.PostFormValue("page"))
+	h.flash(w, r, "user_deleted")
 	h.redirectAfterWrite(w, r, "/admin/users?"+v.Encode())
 }
 
@@ -666,7 +690,8 @@ func describeError(err error) (int, string, bool) {
 	case errors.Is(err, ErrGrantScope), errors.Is(err, ErrSystemRoleAssignment):
 		return http.StatusForbidden, err.Error(), true
 	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrLastAdmin), errors.Is(err, ErrPasswordMismatch),
-		errors.Is(err, ErrSystemRole), errors.Is(err, ErrRoleInUse), errors.Is(err, ErrRoleNameImmutable):
+		errors.Is(err, ErrSystemRole), errors.Is(err, ErrRoleInUse), errors.Is(err, ErrRoleNameImmutable),
+		errors.Is(err, ErrDeleteAdmin):
 		return http.StatusBadRequest, err.Error(), true
 	case errors.Is(err, ErrUserNotFound), errors.Is(err, ErrRoleNotFound), dberr.IsNotFound(err):
 		return http.StatusNotFound, "", false

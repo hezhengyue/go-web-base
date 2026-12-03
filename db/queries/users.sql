@@ -52,6 +52,9 @@ RETURNING id, username, display_name, password_hash, status, must_change_passwor
 -- name: UpdateUserStatus :exec
 UPDATE users SET status = ?, updated_at = ? WHERE id = ?;
 
+-- name: DeleteUser :execrows
+DELETE FROM users WHERE id = ?;
+
 -- name: UpdateUserPassword :exec
 UPDATE users
 SET password_hash = ?, password_changed_at = ?,
