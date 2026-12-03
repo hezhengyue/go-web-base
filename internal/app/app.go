@@ -172,14 +172,19 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	cleanupDone := make(chan struct{})
+	var cleanupWG sync.WaitGroup
+	cleanupWG.Add(2)
 	go func() {
-		defer close(cleanupDone)
+		defer cleanupWG.Done()
 		purgeExpiredSessions(runCtx, r.db, r.log)
+	}()
+	go func() {
+		defer cleanupWG.Done()
+		purgeAuditLogs(runCtx, r.db, r.log)
 	}()
 	defer func() {
 		cancel()
-		<-cleanupDone
+		cleanupWG.Wait()
 	}()
 
 	ln, err := net.Listen("tcp", r.cfg.Addr)
@@ -255,6 +260,57 @@ func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 	}
 }
 
+// purgeAuditLogs 按「审计日志保留天数」清理过期记录：启动时先跑一次，
+// 之后每 24 小时一次。保留天数为 0（默认）时什么都不做，保持永久保留语义。
+// 清理动作本身写一条审计，方便回答「什么时候清过、删了多少」。
+func purgeAuditLogs(ctx context.Context, db *sql.DB, log *slog.Logger) {
+	q := store.New(db)
+	st := settings.New(q)
+	runOnce := func() {
+		if err := st.Load(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Error("audit purge: load settings", "error", err)
+			}
+			return
+		}
+		days := st.AuditRetentionDays()
+		if days <= 0 {
+			return
+		}
+		cutoff := time.Now().AddDate(0, 0, -days).Unix()
+		deleted, err := q.DeleteAuditLogsBefore(ctx, cutoff)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Error("audit purge: delete", "error", err)
+			}
+			return
+		}
+		if deleted == 0 {
+			return
+		}
+		if err := audit.New(q, log).Record(ctx, audit.Event{
+			EventType: "system", Module: "audit", Action: "purge", Outcome: "success",
+			ActorName:  "system",
+			TargetType: "audit_log",
+			Detail:     map[string]any{"deleted": deleted, "retention_days": days},
+		}); err != nil {
+			log.Error("audit purge: record event", "error", err)
+		}
+		log.Info("audit logs purged", "deleted", deleted, "retention_days", days)
+	}
+	runOnce()
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runOnce()
+		}
+	}
+}
+
 // NewHandler builds the full HTTP handler tree. It is exported so tests can
 // exercise the exact production routing and middleware chain with httptest.
 func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, error) {
@@ -290,6 +346,14 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 			}
 			return 0
 		})
+		sm.SetTTLProvider(func() time.Duration {
+			if hours := st.SessionTotalHours(); hours > 0 {
+				return time.Duration(hours) * time.Hour
+			}
+			return 0
+		})
+		sm.SetMaxSessionsProvider(st.MaxSessionsPerUser)
+		users.SetForceFirstLoginChange(st.ForceFirstLoginChange())
 	})
 	// 先把登记表里缺失的键写进库（只补缺、不覆盖），再读缓存：这样首次启动
 	// 就有完整的一行一配置，备份数据库时设置跟着走。

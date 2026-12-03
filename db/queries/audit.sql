@@ -27,6 +27,9 @@ WHERE (CAST(sqlc.arg(q) AS TEXT) = '' OR instr(lower(actor_name), lower(CAST(sql
   AND (CAST(sqlc.arg(created_from) AS INTEGER) = 0 OR created_at >= CAST(sqlc.arg(created_from) AS INTEGER))
   AND (CAST(sqlc.arg(created_to) AS INTEGER) = 0 OR created_at < CAST(sqlc.arg(created_to) AS INTEGER));
 
+-- name: DeleteAuditLogsBefore :execrows
+DELETE FROM audit_logs WHERE created_at < ?;
+
 -- name: ListRecentLoginsByActor :many
 SELECT created_at, ip, user_agent, outcome
 FROM audit_logs

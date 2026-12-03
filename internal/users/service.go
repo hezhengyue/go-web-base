@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"goweb/internal/platform/audit"
@@ -17,6 +18,19 @@ import (
 	"goweb/internal/platform/session"
 	"goweb/internal/store"
 )
+
+// forceFirstChange 表示「管理员新建的账号首次登录必须改密」。
+// 由系统设置注入：默认开启，设置页关掉后建号直接写 must_change_password=0。
+// 用原子变量而不是把 *settings.Store 塞进服务层，保持 users 不依赖设置模块。
+var forceFirstChange atomic.Bool
+
+func init() { forceFirstChange.Store(true) }
+
+// SetForceFirstLoginChange 更新「新建账号强制首次改密」开关，设置保存后立即生效。
+func SetForceFirstLoginChange(on bool) { forceFirstChange.Store(on) }
+
+// ForceFirstLoginChange 返回当前开关值。
+func ForceFirstLoginChange() bool { return forceFirstChange.Load() }
 
 // Sentinel errors map cleanly onto 4xx responses.
 var (
@@ -217,11 +231,15 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		}
 	}
 	now := time.Now().Unix()
+	mustChange := int64(0)
+	if ForceFirstLoginChange() {
+		mustChange = 1
+	}
 	user, err := qt.CreateUser(ctx, store.CreateUserParams{
 		Username: in.Username, DisplayName: in.DisplayName,
-		// 管理员设置的是临时密码：首次登录必须改密，和初始化管理员、
-		// 管理员重置密码保持同一套规则。
-		PasswordHash: hash, Status: "active", MustChangePassword: 1,
+		// 应对「管理员设置的是临时密码」：默认首次登录必须改密，和初始化
+		// 管理员、管理员重置密码保持同一套规则；设置页可关掉这个强制。
+		PasswordHash: hash, Status: "active", MustChangePassword: mustChange,
 		CreatedAt: now, UpdatedAt: now, PasswordChangedAt: now,
 	})
 	if err != nil {

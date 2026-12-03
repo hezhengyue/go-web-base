@@ -16,4 +16,7 @@ DELETE FROM sessions WHERE token_hash = ?;
 DELETE FROM sessions WHERE user_id = ?;
 
 -- name: DeleteExpiredSessions :exec
-DELETE FROM sessions WHERE expires_at <= ?;
+DELETE FROM sessions WHERE expires_at > 0 AND expires_at <= ?;
+
+-- name: ListSessionTokenHashesForUser :many
+SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, token_hash DESC;

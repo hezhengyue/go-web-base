@@ -99,6 +99,11 @@ type Manager struct {
 	// idle 返回「无操作多少时间就注销」；返回 0 表示不启用空闲超时。
 	// 用函数而不是固定值，是为了设置页保存后立即生效，不必重启进程。
 	idle func() time.Duration
+	// ttlFn 返回会话总时限；返回 0 表示不设绝对时限（只受空闲超时约束）。
+	// 同样是函数，设置页改完立即作用于新建会话。
+	ttlFn func() time.Duration
+	// maxSessions 返回单账号允许的同时在线会话数；返回 0 表示不限制。
+	maxSessions func() int
 	// 记录上次活动时间的写库间隔：每个请求都写一次会产生大量无意义的写，
 	// 一分钟一次足够精确表达「最近活动」。
 	touchEvery time.Duration
@@ -124,6 +129,35 @@ func New(q store.Querier, ttl time.Duration, secure bool, addr string) *Manager 
 // 会话总时限约束）。
 func (m *Manager) SetIdleProvider(fn func() time.Duration) { m.idle = fn }
 
+// SetTTLProvider 注入会话总时限来源。返回 0 表示不设绝对时限：会话只会在
+// 空闲超时、主动退出或被踢下线时结束。
+func (m *Manager) SetTTLProvider(fn func() time.Duration) { m.ttlFn = fn }
+
+// SetMaxSessionsProvider 注入单账号同时在线会话数上限。返回 0 表示不限制；
+// 超出时只保留最新的 N 个会话，较早的会话行会被删除（对应浏览器回登录页）。
+func (m *Manager) SetMaxSessionsProvider(fn func() int) { m.maxSessions = fn }
+
+// ttlLimit 返回当前生效的会话总时限；0 表示不限制。
+func (m *Manager) ttlLimit() time.Duration {
+	if m.ttlFn != nil {
+		if d := m.ttlFn(); d > 0 {
+			return d
+		}
+		return 0
+	}
+	return m.ttl
+}
+
+func (m *Manager) maxSessionCount() int {
+	if m.maxSessions == nil {
+		return 0
+	}
+	if n := m.maxSessions(); n > 0 {
+		return n
+	}
+	return 0
+}
+
 func (m *Manager) idleLimit() time.Duration {
 	if m.idle == nil {
 		return 0
@@ -148,6 +182,10 @@ func (m *Manager) Create(ctx context.Context, userID int64, ip, ua string) (stri
 		return "", "", err
 	}
 	now := time.Now()
+	expiresAt := int64(0) // 0 表示不设绝对时限
+	if ttl := m.ttlLimit(); ttl > 0 {
+		expiresAt = now.Add(ttl).Unix()
+	}
 	params := store.CreateSessionParams{
 		TokenHash: security.SHA256Hex(token),
 		UserID:    userID,
@@ -155,9 +193,19 @@ func (m *Manager) Create(ctx context.Context, userID int64, ip, ua string) (stri
 		// UA 与 IP 都来自请求头，落库前限长，避免单行被超大请求撑爆。
 		Ip:         security.TruncateRunes(ip, 64),
 		UserAgent:  security.TruncateRunes(ua, 256),
-		ExpiresAt:  now.Add(m.ttl).Unix(),
+		ExpiresAt:  expiresAt,
 		CreatedAt:  now.Unix(),
 		LastSeenAt: now.Unix(),
+	}
+	// 单账号会话数上限：先裁掉多余的旧会话（保留 N-1 个），再插入本次会话，
+	// 保证新登录不会被自己挤掉。裁剪失败不影响本次登录，下次登录还会再裁。
+	if max := m.maxSessionCount(); max > 0 {
+		keep := max - 1
+		if hashes, err := m.q.ListSessionTokenHashesForUser(ctx, userID); err == nil {
+			for _, hash := range hashes[min(keep, len(hashes)):] {
+				_ = m.q.DeleteSessionByTokenHash(ctx, hash)
+			}
+		}
 	}
 	if err := m.q.CreateSession(ctx, params); err != nil {
 		return "", "", fmt.Errorf("create session: %w", err)
@@ -179,7 +227,7 @@ func (m *Manager) GetSession(ctx context.Context, token string) (SessionInfo, er
 		}
 		return SessionInfo{}, fmt.Errorf("lookup session: %w", err)
 	}
-	if row.ExpiresAt <= time.Now().Unix() {
+	if row.ExpiresAt > 0 && row.ExpiresAt <= time.Now().Unix() {
 		// Expiry is a normal outcome; a best-effort cleanup is enough.
 		_ = m.q.DeleteSessionByTokenHash(ctx, row.TokenHash)
 		return SessionInfo{}, ErrSessionNotFound
@@ -253,7 +301,12 @@ func (m *Manager) Revoke(ctx context.Context, token string) error {
 
 // SetCookie writes the session cookie. __Host- cookies are only emitted when
 // Secure is true: Path=/, HttpOnly, SameSite=Lax and no Domain are mandatory.
+// 会话不设绝对时限（ttl=0）时写成浏览器会话 Cookie（关浏览器即失效）。
 func (m *Manager) SetCookie(w http.ResponseWriter, token string) {
+	maxAge := 0
+	if ttl := m.ttlLimit(); ttl > 0 {
+		maxAge = int(ttl.Seconds())
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     m.cookieName,
 		Value:    token,
@@ -261,7 +314,7 @@ func (m *Manager) SetCookie(w http.ResponseWriter, token string) {
 		HttpOnly: true,
 		Secure:   m.secure,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(m.ttl.Seconds()),
+		MaxAge:   maxAge,
 	})
 }
 

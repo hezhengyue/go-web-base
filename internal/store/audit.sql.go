@@ -83,6 +83,18 @@ func (q *Queries) CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) 
 	return err
 }
 
+const deleteAuditLogsBefore = `-- name: DeleteAuditLogsBefore :execrows
+DELETE FROM audit_logs WHERE created_at < ?
+`
+
+func (q *Queries) DeleteAuditLogsBefore(ctx context.Context, createdAt int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAuditLogsBefore, createdAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const listAuditLogsFiltered = `-- name: ListAuditLogsFiltered :many
 SELECT id, event_type, module, action, outcome, actor_id, actor_name, target_type, target_id,
        ip, user_agent, request_id, detail, created_at

@@ -22,6 +22,7 @@ type Querier interface {
 	CreateRole(ctx context.Context, arg CreateRoleParams) (int64, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteAuditLogsBefore(ctx context.Context, createdAt int64) (int64, error)
 	DeleteExpiredSessions(ctx context.Context, expiresAt int64) error
 	DeleteRole(ctx context.Context, id int64) error
 	DeleteRolePermissions(ctx context.Context, roleID int64) error
@@ -43,6 +44,7 @@ type Querier interface {
 	ListRolePermissions(ctx context.Context, roleID int64) ([]RolePermission, error)
 	ListRoles(ctx context.Context) ([]Role, error)
 	ListRolesForUser(ctx context.Context, userID int64) ([]ListRolesForUserRow, error)
+	ListSessionTokenHashesForUser(ctx context.Context, userID int64) ([]string, error)
 	ListSettings(ctx context.Context) ([]AppSetting, error)
 	// A user may hold multiple roles; aggregate them so each user yields exactly one row.
 	ListUsersFiltered(ctx context.Context, arg ListUsersFilteredParams) ([]ListUsersFilteredRow, error)

@@ -58,15 +58,25 @@ templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 // 属性顺序保持 name/type/value 相邻，便于阅读生成的 HTML。
 templ textSetting(it settings.Item, canWrite bool) {
 	<div class="setting">
-		<label for={ "setting-" + it.Key }>{ it.Label }</label>
-		if it.Multiline {
-			<textarea id={ "setting-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) } placeholder="每行一个 IP 或 CIDR，留空表示不限制" disabled?={ !canWrite } form="settings-form">{ it.Value }</textarea>
-		} else if it.Kind == settings.KindInt {
-			<input id={ "setting-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value } disabled?={ !canWrite } form="settings-form"/>
-		} else if it.Kind == settings.KindSecret {
-			<input id={ "setting-" + it.Key } name={ it.Key } type="password" value="" maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="new-password" placeholder={ it.Placeholder() } disabled?={ !canWrite } form="settings-form"/>
+		if it.Kind == settings.KindBool {
+			<!-- 复选框不勾选时不会提交，用隐藏字段兜底成「关」；
+			     勾选时两个值按顺序提交，保存端取最后一个。 -->
+			<input type="hidden" name={ it.Key } value="0" form="settings-form"/>
+			<label class="check">
+				<input id={ "setting-" + it.Key } name={ it.Key } type="checkbox" value="1" checked?={ it.Value == "1" } disabled?={ !canWrite } form="settings-form"/>
+				{ it.Label }
+			</label>
 		} else {
-			<input id={ "setting-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite } form="settings-form"/>
+			<label for={ "setting-" + it.Key }>{ it.Label }</label>
+			if it.Multiline {
+				<textarea id={ "setting-" + it.Key } name={ it.Key } rows="4" maxlength={ strconv.Itoa(it.MaxRunes) } placeholder="每行一个 IP 或 CIDR，留空表示不限制" disabled?={ !canWrite } form="settings-form">{ it.Value }</textarea>
+			} else if it.Kind == settings.KindInt {
+				<input id={ "setting-" + it.Key } name={ it.Key } type="number" min={ strconv.FormatInt(it.Min, 10) } max={ strconv.FormatInt(it.Max, 10) } step="1" value={ it.Value } disabled?={ !canWrite } form="settings-form"/>
+			} else if it.Kind == settings.KindSecret {
+				<input id={ "setting-" + it.Key } name={ it.Key } type="password" value="" maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="new-password" placeholder={ it.Placeholder() } disabled?={ !canWrite } form="settings-form"/>
+			} else {
+				<input id={ "setting-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite } form="settings-form"/>
+			}
 		}
 		<p class="muted">
 			{ it.Help }
@@ -125,8 +135,8 @@ type itemGroup struct {
 // groupItems 按登记顺序把配置聚成组：分组顺序取第一次出现的顺序，组内保持
 // 登记顺序。新增配置只要登记时写上 Group 就会自动归位。
 func groupItems(items []settings.Item) []itemGroup {
-	groups := make([]itemGroup, 0, 4)
-	index := make(map[string]int, 4)
+	groups := make([]itemGroup, 0, 6)
+	index := make(map[string]int, 6)
 	for _, it := range items {
 		name := it.Group
 		if name == "" {
@@ -153,7 +163,9 @@ func groupIntro(name string) string {
 	case settings.GroupPassword:
 		return "新建账号、重置密码、自助改密都按这里的长度与类别校验；有效期到点后登录会被强制改密。"
 	case settings.GroupSession:
-		return "太久没有操作就自动注销；会话总时限固定 12 小时，不受这里的设置影响。"
+		return "太久没有操作就自动注销；会话总时限与单账号会话数也在这一组，0 都表示不限制。"
+	case settings.GroupAudit:
+		return "审计日志默认永久保留；设置保留天数后每天自动清理过期记录，清理动作本身也会留下审计。"
 	default:
 		return ""
 	}

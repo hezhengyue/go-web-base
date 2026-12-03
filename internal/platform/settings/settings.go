@@ -41,6 +41,10 @@ const (
 	// KindImage 是上传类配置：值只存 data/branding 下的文件名，由设置页
 	// 的独立上传接口写入；普通表单保存不会提交这类键。
 	KindImage = "image"
+	// KindBool 是开关类配置：值为 "1"（开）或 "0"（关），界面用复选框。
+	// 复选框不勾选时浏览器不会提交该字段，所以保存逻辑要把「未提交」按
+	// 关闭处理，不能沿用文本框「留空=恢复默认」的规则。
+	KindBool = "bool"
 )
 
 // Definition 登记一个配置项：键、中文名、帮助文案、类型、长度上限、默认值。
@@ -68,6 +72,7 @@ const (
 	GroupLogin    = "登录防护"
 	GroupPassword = "口令策略"
 	GroupSession  = "会话安全"
+	GroupAudit    = "审计日志"
 )
 
 var definitions = []Definition{
@@ -124,6 +129,13 @@ var definitions = []Definition{
 		Group:   GroupLogin,
 	},
 	{
+		Key: "force_first_login_change", Label: "新建账号强制首次改密",
+		Help:    "开启时，管理员新建的账号首次登录必须先修改密码；关闭则新建账号的密码可直接长期使用。",
+		Kind:    KindBool,
+		Default: "1",
+		Group:   GroupPassword,
+	},
+	{
 		Key: "password_min_length", Label: "口令最短长度",
 		Help:    "新建账号、重置密码、自助改密都按此校验；建议不少于 12 位。",
 		Kind:    KindInt,
@@ -158,6 +170,33 @@ var definitions = []Definition{
 		Max:     1440,
 		Default: "30",
 		Group:   GroupSession,
+	},
+	{
+		Key: "session_total_hours", Label: "会话总时限（小时）",
+		Help:    "登录后最长可保持的时长，到时必须重新登录；0 表示不设上限（仅靠空闲超时退出）。修改只影响之后新建的会话。",
+		Kind:    KindInt,
+		Min:     0,
+		Max:     24,
+		Default: "12",
+		Group:   GroupSession,
+	},
+	{
+		Key: "max_sessions_per_user", Label: "单账号同时在线会话数",
+		Help:    "同一账号最多保留多少个登录会话，超出时较早的会话会被踢下线；0 表示不限制。",
+		Kind:    KindInt,
+		Min:     0,
+		Max:     20,
+		Default: "0",
+		Group:   GroupSession,
+	},
+	{
+		Key: "audit_retention_days", Label: "审计日志保留天数",
+		Help:    "超过该天数的审计日志每天自动清理；0 表示永久保留（默认）。清理动作本身会记一条审计。",
+		Kind:    KindInt,
+		Min:     0,
+		Max:     3650,
+		Default: "0",
+		Group:   GroupAudit,
 	},
 }
 
@@ -365,6 +404,26 @@ func (s *Store) SessionIdleMinutes() int {
 	return s.getIntRange("session_idle_minutes", 30, 0, 1440)
 }
 
+// SessionTotalHours 返回会话总时限小时数；0 表示不设绝对时限。
+func (s *Store) SessionTotalHours() int {
+	return s.getIntRange("session_total_hours", 12, 0, 24)
+}
+
+// MaxSessionsPerUser 返回单账号同时在线会话数上限；0 表示不限制。
+func (s *Store) MaxSessionsPerUser() int {
+	return s.getIntRange("max_sessions_per_user", 0, 0, 20)
+}
+
+// AuditRetentionDays 返回审计日志保留天数；0 表示永久保留。
+func (s *Store) AuditRetentionDays() int {
+	return s.getIntRange("audit_retention_days", 0, 0, 3650)
+}
+
+// ForceFirstLoginChange 返回新建账号是否强制首次改密；默认开启。
+func (s *Store) ForceFirstLoginChange() bool {
+	return s.Get("force_first_login_change") != "0"
+}
+
 func (s *Store) getInt(key string, fallback int) int {
 	n, err := strconv.Atoi(s.Get(key))
 	if err != nil || n < 0 {
@@ -442,6 +501,19 @@ func Update(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 				return nil, fmt.Errorf("%w：%s不能超过 %d 个字符", ErrInvalidSetting, d.Label, d.MaxRunes)
 			}
 			normalised[key] = v
+			continue
+		}
+		// 开关：复选框不勾选时字段不会提交，因此「空值」必须解释成关闭，
+		// 不能沿用文本框那套「留空恢复默认」。
+		if d.Kind == KindBool {
+			switch v {
+			case "1", "true", "on":
+				normalised[key] = "1"
+			case "", "0", "false":
+				normalised[key] = "0"
+			default:
+				return nil, fmt.Errorf("%w：%s只能是开或关", ErrInvalidSetting, d.Label)
+			}
 			continue
 		}
 		// 留空表示"恢复默认值"：与帮助文案「留空会回退为 GoWeb」保持一致，

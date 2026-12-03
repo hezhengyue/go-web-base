@@ -287,7 +287,7 @@ func TestSettingsPageGroups(t *testing.T) {
 		t.Fatalf("settings page = %d", page.Code)
 	}
 	body := page.Body.String()
-	groups := []string{"站点与品牌", "登录防护", "口令策略", "会话安全"}
+	groups := []string{"站点与品牌", "登录防护", "口令策略", "会话安全", "审计日志"}
 	pos := -1
 	for _, g := range groups {
 		at := strings.Index(body, "<h2>"+g+"</h2>")
@@ -298,6 +298,10 @@ func TestSettingsPageGroups(t *testing.T) {
 			t.Fatalf("group %q rendered out of order", g)
 		}
 		pos = at
+	}
+	// 开关项渲染成复选框，并带隐藏字段兜底「关」。
+	if !strings.Contains(body, `name="force_first_login_change" type="checkbox"`) {
+		t.Fatal("settings page missing force_first_login_change checkbox")
 	}
 	// 普通输入项挂在页面顶部的表单上，图片上传表单独立存在。
 	for _, want := range []string{

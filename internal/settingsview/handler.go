@@ -80,7 +80,12 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		// 只处理表单里真实提交的键：settings.Update 把“留空”解释为恢复默认值，
 		// 如果把未提交项按空串塞进去，将来分页面保存时会误清其他页的配置。
 		// 图片项由独立上传接口写入，不在这张表单里，因此自然不会出现。
-		if r.PostForm.Has(d.Key) {
+		// 开关项：模板里隐藏字段先提交 0、勾选的复选框随后提交 1，取最后一个值。
+		if d.Kind == settings.KindBool {
+			if vs := r.PostForm[d.Key]; len(vs) > 0 {
+				values[d.Key] = vs[len(vs)-1]
+			}
+		} else if r.PostForm.Has(d.Key) {
 			values[d.Key] = r.PostFormValue(d.Key)
 		}
 	}
