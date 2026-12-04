@@ -47,6 +47,11 @@ func NewWithWriters(appEnv, appDir string, extra ...io.Writer) *slog.Logger {
 		} else if err := os.MkdirAll(dir, 0o700); err != nil {
 			slog.New(slog.NewTextHandler(os.Stderr, nil)).
 				Warn("log directory unavailable; logging to other sinks only", "dir", dir, "error", err)
+		} else if err := os.Chmod(dir, 0o700); err != nil {
+			// MkdirAll 不会改动已存在目录的权限：旧版留下的 0755 日志目录
+			// 必须显式收紧，否则其他本地用户可以预先放入同名日志文件。
+			slog.New(slog.NewTextHandler(os.Stderr, nil)).
+				Warn("log directory unavailable; logging to other sinks only", "dir", dir, "error", err)
 		} else {
 			dw, err := newDailyWriter(dir, logKeepDays)
 			if err != nil {

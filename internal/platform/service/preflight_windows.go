@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"goweb/internal/platform/database"
+	"goweb/internal/platform/safepath"
 )
 
 // PreflightInstallPath runs before app.Open. It rejects symlinks and directory
@@ -160,24 +161,15 @@ func checkWindowsDataTree(appDir string) error {
 	})
 }
 
+// rejectHardlink 复用 safepath.Links：普通前台启动走的是同一个实现，
+// 装上服务和手动运行 server.exe 的安全判断不能有两套。
 func rejectHardlink(path string) error {
-	p, err := windows.UTF16PtrFromString(path)
+	n, err := safepath.Links(path)
 	if err != nil {
-		return fmt.Errorf("打开 %s: %w", path, err)
-	}
-	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		return fmt.Errorf("打开 %s 读取链接数: %w", path, err)
-	}
-	defer windows.CloseHandle(h)
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return fmt.Errorf("读取 %s 链接数: %w", path, err)
 	}
-	if info.NumberOfLinks > 1 {
-		return fmt.Errorf("%s 存在多个硬链接（%d）；拒绝修改可能指向外部数据的文件", path, info.NumberOfLinks)
+	if n > 1 {
+		return fmt.Errorf("%s 存在多个硬链接（%d）；拒绝修改可能指向外部数据的文件", path, n)
 	}
 	return nil
 }

@@ -10,13 +10,13 @@ import (
 
 // rejectLinkedFile 拒绝多硬链接的文件：同一个 inode 还挂在别的路径上时，
 // chmod 会连带改掉那个文件，写入也会被对方看见。
-func rejectLinkedFile(fi os.FileInfo, path, what string) error {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fmt.Errorf("无法读取 %s %s 的链接数", what, path)
+func rejectLinkedFile(_ os.FileInfo, path, what string) error {
+	n, err := Links(path)
+	if err != nil {
+		return fmt.Errorf("读取 %s %s 的链接数: %w", what, path, err)
 	}
-	if st.Nlink > 1 {
-		return fmt.Errorf("%s %s 存在多个硬链接（%d）：拒绝启动，chmod 会改到同一 inode 的其他路径", what, path, st.Nlink)
+	if n > 1 {
+		return fmt.Errorf("%s %s 存在多个硬链接（%d）：拒绝启动，chmod 会改到同一 inode 的其他路径", what, path, n)
 	}
 	return nil
 }
@@ -26,4 +26,18 @@ func rejectLinkedFile(fi os.FileInfo, path, what string) error {
 // 由普通用户创建；符号链接已经在 Dir 里用 ModeSymlink 拦住。
 func rejectLinkedDir(os.FileInfo, string) error {
 	return nil
+}
+
+// Links 返回文件的硬链接数。Lstat 不跟随符号链接，读到的是链接自身的
+// 链接数（通常为 1）。
+func Links(path string) (uint64, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, fmt.Errorf("无法读取 %s 的链接数", path)
+	}
+	return uint64(st.Nlink), nil
 }

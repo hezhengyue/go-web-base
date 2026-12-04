@@ -138,16 +138,22 @@ var legacyDBSuffixes = []string{"", "-wal", "-shm", "-journal"}
 // LegacyDatabaseFiles 返回旧版布局下仍然存在的数据库文件（含伴生文件）。
 // CLI 在调用 Open 之前也要给出同样的提示，因此把清单抽出来共用，避免
 // reset-admin 与启动流程对"哪些算旧库"各说一套。
-func LegacyDatabaseFiles(dataRoot string) []string {
+//
+// Lstat 的错误要区分开：只有"不存在"才算没有旧文件，权限不足、路径过长
+// 这类错误必须往上抛，否则会把"检查不了"当成"没有旧库"，接着在新位置
+// 建一个空库。
+func LegacyDatabaseFiles(dataRoot string) ([]string, error) {
 	var found []string
 	legacyDB := filepath.Join(dataRoot, "goweb.db")
 	for _, suffix := range legacyDBSuffixes {
 		path := legacyDB + suffix
 		if _, err := os.Lstat(path); err == nil {
 			found = append(found, path)
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("stat %s: %w", path, err)
 		}
 	}
-	return found
+	return found, nil
 }
 
 // checkLegacyLayout 检测旧版布局（data/goweb.db、data/branding）并拒绝启动。
@@ -159,7 +165,10 @@ func LegacyDatabaseFiles(dataRoot string) []string {
 //
 // 用 Lstat 而不是 Stat：旧库是符号链接时也要命中并拒绝，绝不跟随链接。
 func checkLegacyLayout(dataRoot string) error {
-	stale := LegacyDatabaseFiles(dataRoot)
+	stale, err := LegacyDatabaseFiles(dataRoot)
+	if err != nil {
+		return err
+	}
 	legacyBranding := filepath.Join(dataRoot, "branding")
 	if _, err := os.Lstat(legacyBranding); err == nil {
 		stale = append(stale, legacyBranding)

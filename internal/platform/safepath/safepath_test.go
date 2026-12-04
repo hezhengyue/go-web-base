@@ -62,3 +62,37 @@ func TestFileAcceptsRegularFile(t *testing.T) {
 		t.Fatalf("regular file rejected: %v", err)
 	}
 }
+
+// 与外部文件共享 inode 时拒绝：改权限会连带改到对方，写入也会被对方看见。
+// Windows 上 os.Link 不需要特权，这条用例同时验证 Links 的句柄实现。
+func TestFileRejectsHardlink(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	target := filepath.Join(outside, "shared.db")
+	if err := os.WriteFile(target, []byte("shared"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "goweb.db")
+	if err := os.Link(target, link); err != nil {
+		t.Skipf("hardlink not supported here: %v", err)
+	}
+	if err := File(link, "数据库"); err == nil || !strings.Contains(err.Error(), "硬链接") {
+		t.Fatalf("want hardlink rejection, got %v", err)
+	}
+}
+
+// 单链接的文件必须照常通过，避免把正常数据库误判。
+func TestFileAcceptsSingleLink(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "goweb.db")
+	if err := os.WriteFile(path, []byte("sqlite"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := Links(path)
+	if err != nil {
+		t.Fatalf("Links: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("links = %d, want 1", n)
+	}
+}

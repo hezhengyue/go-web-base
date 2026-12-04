@@ -368,7 +368,9 @@ func runResetAdmin(args []string) error {
 		// 旧布局的库不会被自动搬迁，这里单独说明；否则"请先运行一次 server"
 		// 会把人引到一个同样会拒绝启动的路径上。用 Lstat 并覆盖全部伴生
 		// 文件：失效的符号链接、只剩 -wal 的残留也要能命中。
-		if legacy := database.LegacyDatabaseFiles(cfg.DataDir); len(legacy) > 0 {
+		if legacy, legacyErr := database.LegacyDatabaseFiles(cfg.DataDir); legacyErr != nil {
+			return fmt.Errorf("检查旧版数据库失败: %w", legacyErr)
+		} else if len(legacy) > 0 {
 			return fmt.Errorf("检测到旧版数据库 %s；本版本使用 %s，请先删除旧文件（测试数据可直接删除）或按 README 手工整体迁移后重试",
 				strings.Join(legacy, "、"), cfg.DBPath)
 		}

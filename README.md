@@ -86,30 +86,36 @@ data/
 
 从旧布局（`data/goweb.db`、`data/branding/`）升级**不再自动搬迁**：主库和 WAL 必须作为一个整体移动，中途失败会留下"新库 + 旧 WAL"的半迁移状态。启动时若检测到旧文件会直接报错并列出路径，删除旧文件（测试数据可直接删）或手工整体移动后即可正常启动。
 
-手工迁移前先停服务、备份整个 `data/`。三个坑必须先避开：`mv` 会静默覆盖同名文件；`mv data/branding data/media/branding` 在目标已存在时会把源目录塞进目标**里面**，变成 `data/media/branding/branding/`，程序就再也读不到原来的 Logo；`data/goweb.db*` 会连 `data/goweb.db.bak` 之类的备份一起搬走。
+手工迁移前先停服务、备份整个 `data/`。三个坑必须先避开：`mv` 会静默覆盖同名文件（四个 SQLite 文件里任何一个在目标已存在都不行，不只是主库）；`mv data/branding data/media/branding` 在目标已存在时会把源目录塞进目标**里面**，变成 `data/media/branding/branding/`，程序就再也读不到原来的 Logo；`data/goweb.db*` 会连 `data/goweb.db.bak` 之类的备份一起搬走。
 
 Linux / macOS：
 
 ```bash
 cp -a data "data.bak-$(date +%Y%m%d%H%M)"          # 1. 先备份
-test ! -e data/db/goweb.db && test ! -e data/media/branding || {
-  echo "目标已存在，先人工比对合并，不要直接搬"; exit 1; }
-mkdir -p data/db data/media
-for f in goweb.db goweb.db-wal goweb.db-shm goweb.db-journal; do
-  [ -e "data/$f" ] && mv "data/$f" data/db/        # 2. 只搬这四个文件
+for f in goweb.db goweb.db-wal goweb.db-shm goweb.db-journal; do   # 2. 四个目标都要空
+  if [ -e "data/db/$f" ] || [ -L "data/db/$f" ]; then
+    echo "目标文件已存在：data/db/$f，请先人工确认，禁止自动覆盖"; exit 1; fi
 done
-[ -d data/branding ] && mv data/branding data/media/branding   # 3. 目标不存在才改名
+if [ -e data/media/branding ] || [ -L data/media/branding ]; then
+  echo "目标目录已存在：data/media/branding，请先人工比对合并"; exit 1; fi
+mkdir -p data/db data/media
+for f in goweb.db goweb.db-wal goweb.db-shm goweb.db-journal; do   # 3. 只搬这四个文件
+  [ -e "data/$f" ] && mv "data/$f" data/db/
+done
+[ -d data/branding ] && mv data/branding data/media/branding      # 4. 目标不存在才改名
 ```
 
 Windows PowerShell：
 
 ```powershell
 Copy-Item data "data.bak-$(Get-Date -f yyyyMMddHHmm)" -Recurse
-if ((Test-Path data\db\goweb.db) -or (Test-Path data\media\branding)) {
-  throw '目标已存在，先人工比对合并，不要直接搬' }
+$files = 'goweb.db','goweb.db-wal','goweb.db-shm','goweb.db-journal'
+foreach ($f in $files) {                    # 四个目标文件都要空
+  if (Test-Path "data\db\$f") { throw "目标文件已存在：data\db\$f，请先人工确认，禁止自动覆盖" } }
+if (Test-Path data\media\branding) { throw '目标目录已存在：data\media\branding，请先人工比对合并' }
 New-Item -ItemType Directory -Force data\db,data\media | Out-Null
-'goweb.db','goweb.db-wal','goweb.db-shm','goweb.db-journal' | ForEach-Object {
-  if (Test-Path "data\$_") { Move-Item "data\$_" data\db\ } }
+foreach ($f in $files) {
+  if (Test-Path "data\$f") { Move-Item "data\$f" data\db\ } }
 if (Test-Path data\branding) { Move-Item data\branding data\media\branding }
 ```
 

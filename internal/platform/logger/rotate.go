@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"goweb/internal/platform/safepath"
 )
 
 // logKeepDays 保留最近 180 天的按天日志。日志不压缩：文件名本身就是日期，
@@ -64,7 +66,13 @@ func (w *dailyWriter) Write(p []byte) (int, error) {
 func (w *dailyWriter) openDay(now time.Time) error {
 	w.day = now.Format("20060102")
 	w.name = filepath.Join(w.dir, "app-"+w.day+".log")
-	f, err := os.OpenFile(w.name, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// 目录已经是 0700，但同账号或历史遗留的文件仍可能是符号链接：
+	// 打开前必须确认它是普通文件，Linux 下再用 O_NOFOLLOW 关掉检查之后
+	// 被替换的窗口。
+	if err := safepath.File(w.name, "日志文件"); err != nil {
+		return err
+	}
+	f, err := openLogFile(w.name)
 	if err != nil {
 		return err
 	}
