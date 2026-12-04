@@ -110,9 +110,6 @@ templ textSetting(it settings.Item, canWrite bool) {
 		}
 		<p class="setting-help">
 			{ it.Help }
-			if it.Updated != "" {
-				<span class="setting-updated">最后更新：{ it.Updated }</span>
-			}
 		</p>
 	</div>
 }
@@ -153,9 +150,6 @@ templ imageSetting(csrf string, it settings.Item, canWrite bool) {
 		</div>
 		<p class="setting-help">
 			{ it.Help }
-			if it.Updated != "" {
-				<span class="setting-updated">最后更新：{ it.Updated }</span>
-			}
 		</p>
 	</div>
 }

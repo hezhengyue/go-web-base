@@ -369,7 +369,6 @@ form.inline { display: inline; }
 .setting input[type=number], .setting select { max-width: none; }
 .setting textarea { min-height: 96px; }
 .setting-help { margin: 6px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--muted); }
-.setting-updated { display: inline-block; margin-left: 8px; }
 /* 口令类别：四个可勾选的胶囊 */
 .class-grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .class-option {
