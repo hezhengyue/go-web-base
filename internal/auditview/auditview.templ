@@ -67,10 +67,14 @@ templ List(rows []store.AuditLog, names map[string]string, q string, eventType s
 							} else {
 								{ labels.TargetType(row.TargetType) }
 								// 能查到名称就只显示名称；ID 是内部标识，不往外露。
-								if name := names[row.TargetType+":"+row.TargetID]; name != "" {
-									{ " " + name }
-								} else {
-									<span class="muted">（已删除）</span>
+								// 系统维护事件本来就没有具体目标（TargetID 为空），
+								// 不能把它误标成「已删除」。
+								if row.TargetID != "" {
+									if name := names[row.TargetType+":"+row.TargetID]; name != "" {
+										{ " " + name }
+									} else {
+										<span class="muted">（已删除）</span>
+									}
 								}
 							}
 						</td>

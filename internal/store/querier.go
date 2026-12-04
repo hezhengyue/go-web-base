@@ -29,6 +29,7 @@ type Querier interface {
 	DeleteSessionByTokenHash(ctx context.Context, tokenHash string) error
 	DeleteSessionsForUser(ctx context.Context, userID int64) error
 	DeleteSetting(ctx context.Context, key string) error
+	DeleteStaleSessions(ctx context.Context, arg DeleteStaleSessionsParams) error
 	DeleteUser(ctx context.Context, id int64) (int64, error)
 	DeleteUserRoles(ctx context.Context, userID int64) error
 	GetRoleByCode(ctx context.Context, code string) (Role, error)

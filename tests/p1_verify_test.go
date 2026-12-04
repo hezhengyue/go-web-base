@@ -101,7 +101,7 @@ func TestP1UnlistedUsersRouteIs404(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 没有显式挂载的子路由必须 404，不能意外继承 /admin/users 的宽权限。
-	for _, path := range []string{"/admin/users/1/delete", "/admin/users/1/unknown"} {
+	for _, path := range []string{"/admin/users/1/delete-forever", "/admin/users/1/unknown"} {
 		if rec := request(h, http.MethodGet, path, nil, cookie, "", false); rec.Code != http.StatusNotFound {
 			t.Fatalf("unlisted GET %s = %d, want 404", path, rec.Code)
 		}

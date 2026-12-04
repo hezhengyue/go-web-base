@@ -159,7 +159,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		}); err != nil {
 			h.log.Error("audit login failure", "error", err, "username", username, "reason", reason)
 		}
-		message := "invalid username or password"
+		message := "用户名或密码错误"
 		h.rejectLogin(w, r, message)
 	}
 	if err != nil {
@@ -197,7 +197,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		if err := h.rec.Record(r.Context(), audit.Event{
 			EventType: "authentication", Module: "auth", Action: "login", Outcome: "failure",
 			ActorID: user.ID, ActorName: user.Username, IP: ip, UserAgent: r.UserAgent(),
-			TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10),
+			TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10), TargetName: user.Username,
 			Detail: map[string]any{"error": "account locked"},
 		}); err != nil {
 			h.log.Error("audit locked login", "error", err, "user_id", user.ID)
@@ -237,7 +237,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 			if err := h.rec.Record(r.Context(), audit.Event{
 				EventType: "security", Module: "auth", Action: "password_expired", Outcome: "success",
 				ActorID: user.ID, ActorName: user.Username, IP: ip, UserAgent: r.UserAgent(),
-				TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10),
+				TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10), TargetName: user.Username,
 				Detail: map[string]any{
 					"valid_days": days,
 					"changed_at": user.PasswordChangedAt,
@@ -264,7 +264,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if err := h.rec.Record(r.Context(), audit.Event{
 		EventType: "authentication", Module: "auth", Action: "login", Outcome: "success",
 		ActorID: user.ID, ActorName: user.Username, IP: ip, UserAgent: r.UserAgent(),
-		TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10),
+		TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10), TargetName: user.Username,
 	}); err != nil {
 		// 同上：只记日志，不让审计库故障把已成功的登录挡回去。
 		h.log.Error("audit login success", "error", err, "user_id", user.ID)
@@ -315,7 +315,7 @@ func (h *Handler) registerLoginFailure(r *http.Request, user store.User, now int
 	if err := h.rec.Record(r.Context(), audit.Event{
 		EventType: "security", Module: "auth", Action: "lock", Outcome: "success",
 		ActorID: user.ID, ActorName: user.Username, IP: ctxutil.ClientIP(r.Context()),
-		UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10),
+		UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10), TargetName: user.Username,
 		Detail: map[string]any{
 			"failed_attempts": result.FailedLoginAttempts,
 			"locked_until":    result.LockedUntil,
@@ -341,7 +341,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 			_ = h.rec.Record(r.Context(), audit.Event{
 				EventType: "authentication", Module: "auth", Action: "logout", Outcome: "failure",
 				ActorID: s.UserID, ActorName: s.Username, IP: ip,
-				UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(s.UserID, 10),
+				UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(s.UserID, 10), TargetName: s.Username,
 				Detail: map[string]any{"error": "revoke failed"},
 			})
 			httpx.Error(w, r, http.StatusServiceUnavailable, "退出失败，请稍后重试")
@@ -378,7 +378,7 @@ func (h *Handler) revokeAndAudit(ctx context.Context, r *http.Request, s session
 	if err := audit.New(qt, h.log).Record(ctx, audit.Event{
 		EventType: "authentication", Module: "auth", Action: "logout", Outcome: "success",
 		ActorID: s.UserID, ActorName: s.Username, IP: ip,
-		UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(s.UserID, 10),
+		UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(s.UserID, 10), TargetName: s.Username,
 	}); err != nil {
 		return err
 	}

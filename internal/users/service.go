@@ -623,7 +623,7 @@ func roleNameByCode(ctx context.Context, qt *store.Queries, code string) (string
 // 校验用事务外的旧哈希，更新时再带 `password_hash = 旧哈希` 条件：如果期间
 // 管理员重置了密码，受影响行数为 0，本次改密失败而不是覆盖管理员的新密码。
 func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
-	userID int64, current, next, ip, ua string, ttl time.Duration, secure bool) (string, string, error) {
+	userID int64, current, next, ip, ua string, sm *session.Manager) (string, string, error) {
 	user, err := q.GetUserByID(ctx, userID)
 	if err != nil {
 		if dberr.IsNotFound(err) {
@@ -664,10 +664,10 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 	if err := qt.DeleteSessionsForUser(ctx, userID); err != nil {
 		return "", "", fmt.Errorf("revoke sessions: %w", err)
 	}
-	// 这里只为签发 token，Cookie 名与端口无关（写 Cookie 由 handler 的
-	// 会话管理器负责），所以端口参数传空串。
-	sm := session.New(qt, ttl, secure, "")
-	token, csrf, err := sm.Create(ctx, userID, ip, ua)
+	// 复用请求里已经配置好动态 TTL / 单账号会话数上限的管理器，只把它绑到
+	// 当前事务的 querier 上；否则会退回写死的 12 小时，和 Cookie 对不上。
+	smTx := sm.WithQuerier(qt)
+	token, csrf, err := smTx.Create(ctx, userID, ip, ua)
 	if err != nil {
 		return "", "", err
 	}

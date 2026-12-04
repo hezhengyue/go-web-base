@@ -125,6 +125,16 @@ func New(q store.Querier, ttl time.Duration, secure bool, addr string) *Manager 
 	return &Manager{q: q, ttl: ttl, secure: secure, cookieName: name, touchEvery: time.Minute}
 }
 
+// WithQuerier returns a copy of the manager bound to another querier (usually
+// a transaction). Cookie name, secure flag and all dynamic providers are kept,
+// so a session created inside a transaction still honours the current
+// session_total_hours / max_sessions settings.
+func (m *Manager) WithQuerier(q store.Querier) *Manager {
+	clone := *m
+	clone.q = q
+	return &clone
+}
+
 // SetIdleProvider 注入空闲超时来源。返回 0 表示关闭空闲超时（仍受 ttl 的
 // 会话总时限约束）。
 func (m *Manager) SetIdleProvider(fn func() time.Duration) { m.idle = fn }

@@ -64,7 +64,19 @@ func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int,
 // submittedItems 覆盖表单里真实提交的值，未提交项保持当前值。
 func submittedItems(items []settings.Item, form url.Values) []settings.Item {
 	for i := range items {
-		if form.Has(items[i].Key) {
+		if !form.Has(items[i].Key) {
+			continue
+		}
+		switch items[i].Kind {
+		case settings.KindBool:
+			// 隐藏字段 0 + 勾选的 1：取最后一个才是用户的真实选择。
+			if vs := form[items[i].Key]; len(vs) > 0 {
+				items[i].Value = vs[len(vs)-1]
+			}
+		case settings.KindClassList:
+			// 空隐藏字段 + 多个勾选值：拼成逗号串，重渲染时四个复选框才不会全丢。
+			items[i].Value = strings.Join(form[items[i].Key], ",")
+		default:
 			items[i].Value = form.Get(items[i].Key)
 		}
 	}

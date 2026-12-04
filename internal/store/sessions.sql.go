@@ -66,6 +66,22 @@ func (q *Queries) DeleteSessionsForUser(ctx context.Context, userID int64) error
 	return err
 }
 
+const deleteStaleSessions = `-- name: DeleteStaleSessions :exec
+DELETE FROM sessions
+WHERE (expires_at > 0 AND expires_at <= ?1)
+   OR (?2 > 0 AND last_seen_at <= ?2)
+`
+
+type DeleteStaleSessionsParams struct {
+	Now        int64
+	IdleCutoff interface{}
+}
+
+func (q *Queries) DeleteStaleSessions(ctx context.Context, arg DeleteStaleSessionsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteStaleSessions, arg.Now, arg.IdleCutoff)
+	return err
+}
+
 const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
 SELECT token_hash, user_id, csrf_token, ip, user_agent, expires_at, created_at, last_seen_at
 FROM sessions WHERE token_hash = ?

@@ -9,6 +9,21 @@ import (
 	"goweb/internal/platform/security"
 )
 
+// 审计明细白名单要覆盖系统维护与口令生命周期字段，否则 BuildDetail 会
+// 把它们静默丢弃，前端只能看到 "{}"。
+func TestAuditDetailKeepsMaintenanceFields(t *testing.T) {
+	detail := security.BuildDetail(map[string]any{
+		"deleted": 3, "retention_days": 180,
+		"valid_days": 90, "changed_at": int64(1), "expired_at": int64(2),
+		"role_code": "operator",
+	})
+	for _, want := range []string{"deleted", "retention_days", "valid_days", "changed_at", "expired_at", "role_code"} {
+		if !strings.Contains(detail, `"`+want+`"`) {
+			t.Fatalf("audit detail dropped %q: %s", want, detail)
+		}
+	}
+}
+
 func TestPasswordHashAndVerify(t *testing.T) {
 	hash, err := security.HashPassword(testPassword)
 	if err != nil {

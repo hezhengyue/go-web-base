@@ -250,12 +250,12 @@ templ ResetPassword(csrf string, userID int64, username string, message string) 
 
 // ResetPasswordDialog 是列表里的重置密码弹框。成功由服务端 HX-Redirect
 // 回列表并带 Toast；失败落在 #dialog-errors 上，输入内容不清空。
-templ ResetPasswordDialog(csrf string, userID int64, username string, message string) {
+templ ResetPasswordDialog(csrf string, userID int64, username string) {
 	<dialog class="modal" data-auto-open>
 		<div class="modal-card">
 			<div class="modal-head"><strong>重置密码</strong></div>
 			<p class="muted">账号：{ username }。重置后该账号的所有登录会话立即失效。</p>
-			<div id="dialog-errors" class="errors" role="alert">{ message }</div>
+			<div id="dialog-errors"></div>
 			<form method="post" action={ templpkg.URL(userPath(userID, "password")) } hx-post={ templpkg.URL(userPath(userID, "password")) } hx-target="#dialog-errors" hx-swap="innerHTML">
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				<label for="dialog-password">新密码</label>
@@ -273,12 +273,12 @@ templ ResetPasswordDialog(csrf string, userID int64, username string, message st
 }
 
 // RoleDialog 是列表里的修改角色弹框。
-templ RoleDialog(csrf string, userID int64, username string, roles []store.Role, current int64, message string) {
+templ RoleDialog(csrf string, userID int64, username string, roles []store.Role, current int64) {
 	<dialog class="modal" data-auto-open>
 		<div class="modal-card">
 			<div class="modal-head"><strong>修改角色</strong></div>
 			<p class="muted">账号：{ username }。一个账号只对应一个角色，权限来自该角色。</p>
-			<div id="dialog-errors" class="errors" role="alert">{ message }</div>
+			<div id="dialog-errors"></div>
 			<form method="post" action={ templpkg.URL(userPath(userID, "roles")) } hx-post={ templpkg.URL(userPath(userID, "roles")) } hx-target="#dialog-errors" hx-swap="innerHTML">
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				<label for="dialog-role">角色</label>

@@ -68,6 +68,80 @@ func TestPasswordPolicyFromSettings(t *testing.T) {
 	}
 }
 
+// TestPasswordPolicyLoosenedAllowsShortPassword 验证放宽策略后 HashPassword
+// 也跟随当前策略，而不是继续用代码里写死的 12 位三类规则（否则会 503）。
+func TestPasswordPolicyLoosenedAllowsShortPassword(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { security.SetPasswordPolicy(security.DefaultPasswordPolicy()) })
+
+	form := url.Values{"password_min_length": {"6"}, "password_classes": {"lower"}}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("loosen policy = %d %s", rec.Code, rec.Body.String())
+	}
+
+	short := url.Values{
+		"username": {"policy-short"}, "display_name": {"短口令"},
+		"password": {"abcdef"}, "role_id": {""},
+	}
+	if rec := request(h, http.MethodPost, "/admin/users", strings.NewReader(short.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("short password under loosened policy = %d, want 303: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestChangePasswordUsesDynamicSessionTTL 验证自助改密签发的新会话沿用
+// 设置页的「会话总时限」，而不是代码里写死的 12 小时。
+func TestChangePasswordUsesDynamicSessionTTL(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	form := url.Values{"session_total_hours": {"1"}}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("set session ttl = %d %s", rec.Code, rec.Body.String())
+	}
+
+	const newPassword = "Changed-Password-456!"
+	body := url.Values{
+		"current_password":     {testPassword},
+		"new_password":         {newPassword},
+		"new_password_confirm": {newPassword},
+	}
+	rec := request(h, http.MethodPost, "/account/password", strings.NewReader(body.Encode()), cookie, csrf, false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("change password = %d %s", rec.Code, rec.Body.String())
+	}
+
+	var issued *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == cookie.Name {
+			issued = c
+			break
+		}
+	}
+	if issued == nil {
+		t.Fatal("change password did not issue a new session cookie")
+	}
+	var expiresAt int64
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT expires_at FROM sessions WHERE token_hash = ?`, security.SHA256Hex(issued.Value)).Scan(&expiresAt); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Now().Add(time.Hour).Unix()
+	if diff := expiresAt - want; diff < -300 || diff > 300 {
+		t.Fatalf("session expires_at = %d, want about now+1h (%d)", expiresAt, want)
+	}
+}
+
 // TestPasswordClassesRequireAtLeastOne 验证四个复选框全部取消时保存被拒：
 // 页面用空隐藏字段提交，handler 拼成空串，Update 必须报「至少勾选一类」。
 func TestPasswordClassesRequireAtLeastOne(t *testing.T) {

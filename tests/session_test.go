@@ -59,6 +59,45 @@ func TestSessionCreateResolveAndStorage(t *testing.T) {
 	}
 }
 
+// 总时限为 0（永不过期）的会话也必须按空闲时间回收，否则行会永久堆积。
+func TestDeleteStaleSessionsReclaimsIdleUnbounded(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
+	user, err := q.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldToken, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newToken, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().Unix()
+	mustExec(t, db, `UPDATE sessions SET expires_at = 0, last_seen_at = ? WHERE token_hash = ?`,
+		now-7200, security.SHA256Hex(oldToken))
+	if err := q.DeleteStaleSessions(ctx, store.DeleteStaleSessionsParams{
+		Now: now, IdleCutoff: now - 3600,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var oldCount, newCount int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ?`, security.SHA256Hex(oldToken)).Scan(&oldCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ?`, security.SHA256Hex(newToken)).Scan(&newCount); err != nil {
+		t.Fatal(err)
+	}
+	if oldCount != 0 || newCount != 1 {
+		t.Fatalf("stale purge: old=%d new=%d, want 0/1", oldCount, newCount)
+	}
+}
+
 func TestSessionNotFoundAndExpiry(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()

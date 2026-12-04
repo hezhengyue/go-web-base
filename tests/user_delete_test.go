@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strconv"
 	"testing"
 
 	"goweb/internal/platform/rbac"
@@ -56,6 +58,35 @@ func TestDeleteUserCascadesSessionsAndAudits(t *testing.T) {
 	}
 	if auditRows != 1 {
 		t.Fatalf("audit delete rows = %d, want 1", auditRows)
+	}
+}
+
+// 删除按钮必须真的走到路由：users.Handler 注册了 delete，app.go 的路由表
+// 也要挂上，否则列表页点击就是 404。这条测试专门守 HTTP 层。
+func TestDeleteUserHTTPRoute(t *testing.T) {
+	db, cfg := newDB(t)
+	q := store.New(db)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := login(t, h, db, "admin", testPassword)
+
+	victim, err := users.CreateUserTx(context.Background(), db, q, nil, users.CreateUserInput{
+		Username: "http-delete", DisplayName: "HTTP 删除", Password: testPassword, Actor: adminActor(),
+	})
+	if err != nil {
+		t.Fatalf("create victim: %v", err)
+	}
+
+	path := "/admin/users/" + strconv.FormatInt(victim, 10) + "/delete"
+	rec := request(h, http.MethodPost, path, nil, cookie, csrf, false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST %s = %d, want 303: %s", path, rec.Code, rec.Body.String())
+	}
+	if _, err := q.GetUserByID(context.Background(), victim); err == nil {
+		t.Fatal("victim still exists after HTTP delete")
 	}
 }
 

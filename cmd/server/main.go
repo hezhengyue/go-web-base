@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,6 +21,7 @@ import (
 
 	"goweb/internal/app"
 	"goweb/internal/config"
+	"goweb/internal/platform/database"
 	"goweb/internal/platform/logger"
 	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
@@ -342,16 +344,26 @@ func runResetAdmin(args []string) error {
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
-	log := logger.NewWithDir(cfg.AppEnv, cfg.AppDir)
-	rt, err := app.Open(cfg, log, false)
+	// reset-admin 只碰数据库：不要调用 app.Open，否则会顺带执行 TLS 证书
+	// 检查和 HTTP Handler 构建。运维用 sudo 跑一次重置，不应该以 root 身份
+	// 重签 server.key，也不应该在 data/logs 下留下 root 所有的日志文件。
+	if _, err := os.Stat(cfg.DBPath); err != nil {
+		return fmt.Errorf("数据库不存在，请先运行一次 server 完成初始化: %w", err)
+	}
+	db, err := database.Open(cfg)
 	if err != nil {
 		return fmt.Errorf("打开数据库失败（服务尚未初始化时请先运行一次 server）: %w", err)
 	}
-	defer rt.Close()
+	defer db.Close()
+	if err := database.Migrate(db); err != nil {
+		return fmt.Errorf("升级数据库结构失败: %w", err)
+	}
+	// CLI 的日志只打 stderr，不落 data/logs。
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	q := store.New(rt.DB())
+	q := store.New(db)
 	user, err := q.GetUserByUsername(ctx, username)
 	if err != nil {
 		return fmt.Errorf("账号 %q 不存在: %w", username, err)
@@ -374,7 +386,7 @@ func runResetAdmin(args []string) error {
 	if err != nil {
 		return fmt.Errorf("生成临时密码: %w", err)
 	}
-	if err := users.ResetPasswordUncheckedTx(ctx, rt.DB(), q, log, user.ID,
+	if err := users.ResetPasswordUncheckedTx(ctx, db, q, log, user.ID,
 		password, true, users.Actor{
 			ID: user.ID, Name: "server-cli", Role: rbac.SystemAdminCode, Permissions: rbac.Codes(),
 		}); err != nil {

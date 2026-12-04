@@ -12,3 +12,6 @@ func PreflightInstallPath(appDir string) error { return nil }
 
 // AfterInstall is a no-op on platforms without an implemented service backend.
 func AfterInstall() error { return nil }
+
+// DisableAutoStart is a no-op on platforms without a service backend.
+func DisableAutoStart() error { return nil }

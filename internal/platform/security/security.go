@@ -339,9 +339,10 @@ func NormaliseRoleCodes(codes []string) []string {
 }
 
 // HashPassword produces a bcrypt hash with the default cost after enforcing
-// the user-facing password policy.
+// the currently configured password policy (not the hard-coded default: an
+// administrator may have loosened length or class requirements).
 func HashPassword(password string) (string, error) {
-	if err := ValidatePasswordStrength(password); err != nil {
+	if err := ValidatePassword(password, CurrentPasswordPolicy()); err != nil {
 		return "", err
 	}
 	return HashPasswordRaw(password)
@@ -473,6 +474,10 @@ var detailKeys = map[string]bool{
 	"previous_role": true, "new_role": true,
 	"role_name": true, "user_count": true,
 	"changed": true,
+	// 系统维护与口令生命周期：清理审计、口令过期、删号快照都需要这些字段。
+	"deleted": true, "retention_days": true,
+	"valid_days": true, "changed_at": true, "expired_at": true,
+	"role_code": true,
 	// 写入时快照的目标名：目标被删后审计仍能显示当时是谁。
 	"target_name": true,
 }

@@ -327,3 +327,36 @@ func TestSettingsPageGroups(t *testing.T) {
 		}
 	}
 }
+
+// 校验失败重渲染时，复选框必须保留用户刚才的勾选，而不是被兜底隐藏字段的
+// 空值覆盖。
+func TestSettingsValidationKeepsClassCheckboxes(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	form := url.Values{
+		"password_min_length": {"999"}, // 越界，触发 400 重渲染
+		"password_classes":    {"upper", "lower"},
+	}
+	rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid settings = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`name="password_classes" value="upper" checked`,
+		`name="password_classes" value="lower" checked`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("re-rendered form lost checked class %q", want)
+		}
+	}
+	if strings.Contains(body, `name="password_classes" value="symbol" checked`) {
+		t.Fatal("re-rendered form invented a symbol check")
+	}
+}

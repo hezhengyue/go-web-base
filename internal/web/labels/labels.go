@@ -36,6 +36,8 @@ func Module(v string) string {
 		return "角色"
 	case "settings":
 		return "设置"
+	case "audit":
+		return "审计"
 	case "security":
 		return "安全"
 	default:
@@ -68,6 +70,10 @@ func Action(v string) string {
 		return "重置密码"
 	case "change_password":
 		return "修改密码"
+	case "password_expired":
+		return "口令过期"
+	case "purge":
+		return "清理"
 	case "assign_role", "set_role":
 		// set_role 是早期版本写入的历史动作名，老记录仍要能正常显示。
 		return "分配角色"
@@ -107,6 +113,8 @@ func TargetType(v string) string {
 		return "会话"
 	case "route":
 		return "路由"
+	case "audit_log":
+		return "审计记录"
 	default:
 		return v
 	}

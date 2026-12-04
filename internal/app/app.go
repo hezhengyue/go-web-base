@@ -197,10 +197,12 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 		Addr:              r.cfg.Addr,
 		Handler:           r.handler,
 		ReadHeaderTimeout: r.cfg.ConnTimeout,
-		ReadTimeout:       r.cfg.ConnTimeout,
-		WriteTimeout:      r.cfg.RequestTimeout + r.cfg.ConnTimeout,
-		IdleTimeout:       60 * time.Second,
-		BaseContext:       func(net.Listener) context.Context { return runCtx },
+		// 5 秒只够读请求头，不够传 32 MiB 的图标/文件；正文读取单独给
+		// 60 秒，避免慢速网络下的合法上传被提前掐断。
+		ReadTimeout:  60 * time.Second,
+		WriteTimeout: r.cfg.RequestTimeout + r.cfg.ConnTimeout,
+		IdleTimeout:  60 * time.Second,
+		BaseContext:  func(net.Listener) context.Context { return runCtx },
 	}
 
 	errCh := make(chan error, 1)
@@ -246,11 +248,28 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 // purgeExpiredSessions removes expired session rows until ctx is cancelled.
 func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 	q := store.New(db)
+	st := settings.New(q)
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
-		if err := q.DeleteExpiredSessions(ctx, time.Now().Unix()); err != nil && ctx.Err() == nil {
-			log.Error("purge expired sessions", "error", err)
+		if err := st.Load(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Error("purge sessions: load settings", "error", err)
+			}
+		} else {
+			now := time.Now().Unix()
+			idle := int64(st.SessionIdleMinutes()) * 60
+			var idleCutoff int64
+			if idle > 0 {
+				idleCutoff = now - idle
+			}
+			// 总时限为 0 的会话也要按无操作时间回收，否则 expires_at=0 会
+			// 让会话行永久留在库里（登录时虽会被判定失效，但数据一直堆积）。
+			if err := q.DeleteStaleSessions(ctx, store.DeleteStaleSessionsParams{
+				Now: now, IdleCutoff: idleCutoff,
+			}); err != nil && ctx.Err() == nil {
+				log.Error("purge stale sessions", "error", err)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -410,6 +429,7 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users/{id}/status", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("POST /admin/users/{id}/delete", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users/{id}/unlock", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("GET /admin/users/{id}/password", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("GET /admin/users/{id}/password/dialog", need(rbac.PermUsersWrite, usersRoutes))

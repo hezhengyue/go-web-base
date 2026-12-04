@@ -345,7 +345,7 @@ func (h *Handler) rolesDialog(w http.ResponseWriter, r *http.Request) {
 	if len(assigned) > 0 {
 		current = assigned[0].ID
 	}
-	view := RoleDialog(ctxutil.Session(r.Context()).CSRF, id, user.Username, roles, current, "")
+	view := RoleDialog(ctxutil.Session(r.Context()).CSRF, id, user.Username, roles, current)
 	if err := httpx.RenderOr500(w, r, http.StatusOK, view); err != nil {
 		h.log.Error("render roles dialog", "error", err)
 	}
@@ -402,7 +402,7 @@ func (h *Handler) resetDialog(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	view := ResetPasswordDialog(ctxutil.Session(r.Context()).CSRF, id, user.Username, "")
+	view := ResetPasswordDialog(ctxutil.Session(r.Context()).CSRF, id, user.Username)
 	if err := httpx.RenderOr500(w, r, http.StatusOK, view); err != nil {
 		h.log.Error("render reset dialog", "error", err)
 	}
@@ -624,7 +624,7 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	token, _, err := ChangePasswordTx(r.Context(), h.db, h.q, h.log, s.UserID,
 		r.PostFormValue("current_password"), r.PostFormValue("new_password"),
-		ctxutil.ClientIP(r.Context()), r.UserAgent(), h.cfg.SessionTTL, h.cfg.CookieSecure)
+		ctxutil.ClientIP(r.Context()), r.UserAgent(), h.sm)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
