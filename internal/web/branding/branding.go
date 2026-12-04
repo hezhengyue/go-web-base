@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"goweb/internal/platform/safepath"
 )
 
 // 单文件上限：Logo 2 MiB、图标 512 KiB。再大的图片对导航栏没有意义，
@@ -78,12 +80,24 @@ func Save(dir, prefix, ext string, data []byte) (string, error) {
 	if _, ok := contentTypes[ext]; !ok {
 		return "", fmt.Errorf("unsupported image type %q", ext)
 	}
+	// 目录被换成符号链接或目录联接时，上传的文件会落到预期之外的位置。
+	if err := safepath.Dir(dir, "品牌目录"); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("create branding dir: %w", err)
 	}
 	name := fmt.Sprintf("%s-%s%s", prefix, randomHex(8), ext)
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	f, err := safepath.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644, "品牌图片")
+	if err != nil {
+		return "", fmt.Errorf("write branding file: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return "", fmt.Errorf("write branding file: %w", err)
+	}
+	if err := f.Close(); err != nil {
 		return "", fmt.Errorf("write branding file: %w", err)
 	}
 	return name, nil
@@ -92,6 +106,9 @@ func Save(dir, prefix, ext string, data []byte) (string, error) {
 // Remove 删除一个品牌文件；名字不合法或文件不存在都当作已完成。
 func Remove(dir, name string) {
 	if !ValidName(name) {
+		return
+	}
+	if err := safepath.Dir(dir, "品牌目录"); err != nil {
 		return
 	}
 	_ = os.Remove(filepath.Join(dir, name))
@@ -116,7 +133,9 @@ func Handler(dir string) http.Handler {
 			return
 		}
 		path := filepath.Join(dir, name)
-		f, err := os.Open(path)
+		// 只读也不能跟随链接：文件名来自 URL，链接会把 data/ 之外的文件
+		// 通过 /branding/ 暴露出去。
+		f, err := safepath.OpenFile(path, os.O_RDONLY, 0, "品牌文件")
 		if err != nil {
 			http.NotFound(w, r)
 			return

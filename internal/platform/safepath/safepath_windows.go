@@ -51,6 +51,14 @@ func rejectLinkedDir(fi os.FileInfo, path string) error {
 	return nil
 }
 
+// openFile 在 Windows 上没有 O_NOFOLLOW：Reparse Point 与多硬链接已由
+// OpenFile 里的 File 检查拒绝，这里保持普通打开。（CreateFile 的
+// FILE_FLAG_OPEN_REPARSE_POINT 只会打开链接自身、永远写不到目标，拿来
+// 写日志或图片反而会把数据丢掉。）
+func openFile(path string, flag int, perm os.FileMode) (*os.File, error) {
+	return os.OpenFile(path, flag, perm)
+}
+
 // Links 返回文件的硬链接数。Windows 上 os.Link 不需要特权，普通用户就能
 // 建硬链接，所以前台启动也必须查；服务安装预检查直接复用这个实现，
 // 避免两套逻辑各自演化。

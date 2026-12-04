@@ -20,7 +20,9 @@ import (
 
 	"goweb/internal/app"
 	"goweb/internal/config"
+	"goweb/internal/platform/database"
 	"goweb/internal/platform/logger"
+	"goweb/internal/platform/safepath"
 )
 
 const (
@@ -149,6 +151,13 @@ func (p *Program) Start(s kservice.Service) error {
 	if p.done != nil {
 		return errors.New("service is already running")
 	}
+	// 服务管理器可能直接调用 Start（不经过 main 的前置检查）：在打开数据库、
+	// 证书和品牌目录之前再确认一次 data/ 可用。
+	if err := database.CheckDataRoot(p.cfg.DataDir); err != nil {
+		p.log.Error("service start failed", "app_dir", p.cfg.AppDir, "error", err)
+		writeServiceError(p.cfg, "CheckDataRoot", err)
+		return err
+	}
 	rt, err := app.Open(p.cfg, p.log, false)
 	if err != nil {
 		p.log.Error("service start failed", "app_dir", p.cfg.AppDir, "error", err)
@@ -210,12 +219,18 @@ func (p *Program) Stop(s kservice.Service) error {
 func (p *Program) Shutdown(s kservice.Service) error { return p.Stop(s) }
 
 // writeServiceError leaves a small breadcrumb for failures that happen before
-// the service logger or the HTTP server is available.
+// the service logger or the HTTP server is available. 它跑在启动最早阶段，
+// 所以自己也走 safepath：data/ 或日志文件被换成链接时宁可不写。
 func writeServiceError(cfg config.Config, stage string, err error) {
 	dir := filepath.Join(cfg.AppDir, "data")
-	_ = os.MkdirAll(dir, 0700)
+	if err := safepath.Dir(dir, "数据目录"); err != nil {
+		return
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return
+	}
 	path := filepath.Join(dir, "service-error.log")
-	f, openErr := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	f, openErr := safepath.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600, "服务错误日志")
 	if openErr != nil {
 		return
 	}
@@ -226,7 +241,11 @@ func writeServiceError(cfg config.Config, stage string, err error) {
 
 // LastError returns the last breadcrumb written by writeServiceError.
 func LastError(cfg config.Config) string {
-	b, err := os.ReadFile(filepath.Join(cfg.AppDir, "data", "service-error.log"))
+	path := filepath.Join(cfg.AppDir, "data", "service-error.log")
+	if err := safepath.File(path, "服务错误日志"); err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return ""
 	}

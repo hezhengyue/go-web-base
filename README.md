@@ -124,9 +124,11 @@ if (Test-Path data\branding) { Move-Item data\branding data\media\branding }
 - 编译后的程序：`AppDir` 是 `os.Executable()` 解析软链接后的所在目录。
 - `go run`：如果可执行文件位于临时 `go-build` 目录且当前目录有 `go.mod`，`AppDir` 使用项目根目录，避免把数据写进临时目录。
 
-备份时停掉服务，复制整个 `data/` 即可；恢复时放回同一位置。SQLite 只适用于**单机单实例、本地磁盘**，不要把 `data/` 放到 NFS/SMB 或多实例共享。程序启动时会在创建或修改数据目录前检查 `data/` 本身及嵌套挂载点，并检查数据目录所在文件系统，拒绝 bind mount 和 NFS/SMB/CIFS/SSHFS 等网络或 FUSE 文件系统。
+备份时停掉服务，复制整个 `data/` 即可；恢复时放回同一位置。SQLite 只适用于**单机单实例、本地磁盘**，不要把 `data/` 放到 NFS/SMB 或多实例共享。
 
-`data/`、`data/db/`、`data/logs/` 和数据库文件本身不允许是符号链接、目录联接（Windows junction）或 Reparse Point，数据库也不允许有多个硬链接：`MkdirAll`、`OpenFile`、`Chmod` 都会跟随链接，一旦被指到外部路径，0700 权限和数据库写入就会落到别人的目录里。这项检查在 `database.Open` 和日志目录创建处执行，前台启动和 `reset-admin` 同样生效，不依赖服务安装预检查。
+启动顺序是固定的：加载配置 → 检查 `data/`（真实目录、非挂载点、本地文件系统）→ 打开日志文件 → 初始化数据库 → 生成 TLS 证书 → 启动 HTTP。文件日志是启动过程中第一个落盘的东西，所以 `data/` 的挂载点与文件系统检查必须在它之前完成，否则放在 NFS/SMB 上的目录里已经多出一份日志了。
+
+`data/`、`data/db/`、`data/logs/`、`data/media/`、`data/media/branding/`、`data/certs/` 都必须是真实目录；数据库、日志、品牌图片、证书、私钥、`service-error.log` 都必须是普通文件且只有一个硬链接。符号链接、Windows 目录联接（junction）、Reparse Point 一律拒绝：`MkdirAll`、`OpenFile`、`Chmod` 都会跟随链接，一旦被指到外部路径，0700 权限和写入就会落到别人的目录里。这层检查由 `internal/platform/safepath` 统一提供，前台启动、`reset-admin`、服务模式和运行期上传都走同一套，不依赖服务安装预检查。Unix 上打开文件还带 `O_NOFOLLOW`，关掉"检查完之后被换成链接"的窗口。
 
 ## 系统服务
 

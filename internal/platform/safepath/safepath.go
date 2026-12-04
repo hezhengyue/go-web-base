@@ -53,3 +53,15 @@ func File(path, what string) error {
 	}
 	return rejectLinkedFile(fi, path, what)
 }
+
+// OpenFile 是 os.OpenFile 的安全版本：先用 Lstat 确认目标不是链接、不是
+// 特殊文件、没有多余硬链接，再打开；Unix 上带 O_NOFOLLOW，关掉"检查之后
+// 被替换成符号链接"的窗口。
+//
+// 多一次 Lstat 的开销可以忽略，换来的是所有落盘入口同一套判断。
+func OpenFile(path string, flag int, perm os.FileMode, what string) (*os.File, error) {
+	if err := File(path, what); err != nil {
+		return nil, err
+	}
+	return openFile(path, flag, perm)
+}

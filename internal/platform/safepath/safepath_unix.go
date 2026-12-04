@@ -28,6 +28,12 @@ func rejectLinkedDir(os.FileInfo, string) error {
 	return nil
 }
 
+// openFile 带 O_NOFOLLOW：即使文件在 Lstat 与 open 之间被换成符号链接，
+// 打开也会直接失败，而不是写到链接目标。
+func openFile(path string, flag int, perm os.FileMode) (*os.File, error) {
+	return os.OpenFile(path, flag|syscall.O_NOFOLLOW, perm)
+}
+
 // Links 返回文件的硬链接数。Lstat 不跟随符号链接，读到的是链接自身的
 // 链接数（通常为 1）。
 func Links(path string) (uint64, error) {

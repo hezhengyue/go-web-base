@@ -83,6 +83,13 @@ func runConsole() {
 		pauseIfInteractive()
 		os.Exit(2)
 	}
+	// 数据目录的挂载点与文件系统检查必须早于日志初始化：日志文件是启动
+	// 过程中第一个落盘的东西，先建日志再检查 data/ 会留下痕迹。
+	if err := database.CheckDataRoot(cfg.DataDir); err != nil {
+		fmt.Fprintln(os.Stderr, "数据目录不可用:", err)
+		pauseIfInteractive()
+		os.Exit(1)
+	}
 	log := logger.NewWithDir(cfg.AppEnv, cfg.AppDir)
 	log.Info("application directory", "path", cfg.AppDir, "addr", cfg.Addr, "tls", cfg.TLSMode)
 	if cfg.DotEnvPath != "" {
@@ -127,6 +134,12 @@ func runServiceLoop() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "invalid configuration:", err)
 		os.Exit(2)
+	}
+	// 与前台启动同一个顺序：先确认 data/ 可用，再让 SystemLogger 创建日志
+	// 目录和文件。服务账号跑在 NFS/SMB 或挂载目录上时必须立刻失败。
+	if err := database.CheckDataRoot(cfg.DataDir); err != nil {
+		fmt.Fprintln(os.Stderr, "数据目录不可用:", err)
+		os.Exit(1)
 	}
 	prg := service.NewProgram(cfg, nil)
 	s, err := kservice.New(prg, service.OSConfig(cfg))

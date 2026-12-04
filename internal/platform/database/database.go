@@ -28,6 +28,22 @@ import (
 
 var strictOnce sync.Once
 
+// CheckDataRoot 在创建任何文件之前确认 data/ 可用：真实目录（不是链接）、
+// 不是挂载点、位于允许的本地文件系统。
+//
+// 启动流程必须在打开日志文件之前调用它。日志目录比数据库更早创建，如果只
+// 在 Open 里检查，放在 NFS/SMB 上的 data/ 已经被写入一份日志了，做不到
+// "不允许的数据目录里不产生任何文件"。
+func CheckDataRoot(dataRoot string) error {
+	if err := safepath.Dir(dataRoot, "数据目录"); err != nil {
+		return err
+	}
+	if err := CheckDataMounts(dataRoot); err != nil {
+		return err
+	}
+	return CheckLocalFilesystem(dataRoot)
+}
+
 // Open creates the data directory (0700), tightens the database file to 0600,
 // enables StrictPragmas and returns a connection pool sized for a single
 // local SQLite writer. A single connection reduces write lock contention; WAL
@@ -44,17 +60,9 @@ func Open(cfg config.Config) (*sql.DB, error) {
 	if dataRoot == "" {
 		dataRoot = filepath.Dir(cfg.DBPath)
 	}
-	// 先确认 data/ 本身是真实目录：MkdirAll 和 chmodPrivateDir 都会跟随
-	// 符号链接，普通前台启动没有服务安装预检查兜底，必须在这里拦下来。
-	if err := safepath.Dir(dataRoot, "数据目录"); err != nil {
-		return nil, err
-	}
-	// 必须按 data/ 而不是 data/db 检查：data 被 bind mount 时，只检查子目录
-	// 会漏掉挂载点，随后递归 chown/chmod 就会改到外部目录。
-	if err := CheckDataMounts(dataRoot); err != nil {
-		return nil, err
-	}
-	if err := CheckLocalFilesystem(dataRoot); err != nil {
+	// 启动入口通常已经检查过；这里再检查一次，保证直接调用 Open 的路径
+	// （测试、reset-admin）也有相同的保护。
+	if err := CheckDataRoot(dataRoot); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(dataRoot, 0700); err != nil {

@@ -67,12 +67,9 @@ func (w *dailyWriter) openDay(now time.Time) error {
 	w.day = now.Format("20060102")
 	w.name = filepath.Join(w.dir, "app-"+w.day+".log")
 	// 目录已经是 0700，但同账号或历史遗留的文件仍可能是符号链接：
-	// 打开前必须确认它是普通文件，Linux 下再用 O_NOFOLLOW 关掉检查之后
-	// 被替换的窗口。
-	if err := safepath.File(w.name, "日志文件"); err != nil {
-		return err
-	}
-	f, err := openLogFile(w.name)
+	// safepath.OpenFile 先确认是普通文件、无多余硬链接，Unix 下再带
+	// O_NOFOLLOW 关掉检查之后被替换的窗口。
+	f, err := safepath.OpenFile(w.name, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600, "日志文件")
 	if err != nil {
 		return err
 	}

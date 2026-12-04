@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"goweb/internal/platform/safepath"
 )
 
 // EnsureCertificate makes certFile/keyFile a valid ECDSA P-256 self-signed
@@ -26,6 +28,17 @@ import (
 // an existing certificate when the key pair, algorithm, validity and SAN set
 // still match; otherwise it regenerates both files.
 func EnsureCertificate(certFile, keyFile string) error {
+	// 证书里是私钥：目录或文件被换成符号链接/目录联接时，写下去就等于
+	// 把密钥放到别人的目录里。检查必须在读旧证书和任何写入之前。
+	if err := safepath.Dir(filepath.Dir(certFile), "证书目录"); err != nil {
+		return err
+	}
+	if err := safepath.File(certFile, "证书文件"); err != nil {
+		return err
+	}
+	if err := safepath.File(keyFile, "私钥文件"); err != nil {
+		return err
+	}
 	dns, ips, err := localSANs()
 	if err != nil {
 		return err
