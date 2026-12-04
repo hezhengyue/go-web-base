@@ -213,4 +213,5 @@ sudo -u goweb /opt/goweb/server reset-admin
 | Linux 服务读不到私钥 | 旧安装或手工拷贝导致属主不对 | 重新 `service install`，或把 `data/` 全部 chown 给 `goweb` |
 | Windows 服务读不到数据库 | `data/` ACL 没有 LocalService 修改权限 | 重新 `service install`，或检查 `icacls data` |
 | 修改 `.env` 不生效 | 没重启服务 | `service restart` |
+| `.env` 丢失或损坏，服务无法启动 | 启动/重启要读取 `ADDR`/`TLS_MODE` | `service status`、`service stop`、`service uninstall` 仍可执行；恢复 `.env` 后再 `service start` |
 | 卸载后数据不见了 | 正常卸载不会删数据；检查是否手工删了目录 | 从备份恢复 `data/` |

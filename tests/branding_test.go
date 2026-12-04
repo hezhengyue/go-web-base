@@ -141,6 +141,23 @@ func TestBrandingUploadFlow(t *testing.T) {
 	if got := settingsValue(t, db, "site_logo"); got != name {
 		t.Fatalf("site_logo changed after rejected upload: %q", got)
 	}
+
+	// 「清除图片」是普通 urlencoded 表单，不能要求 multipart。这条用例守的是
+	// 页面上按钮的真实请求格式，避免处理器入口把清除请求一律判成 400。
+	clearForm := url.Values{
+		"kind": {"site_logo"}, "action": {"clear"}, "_csrf": {csrf},
+	}
+	req = httptest.NewRequest(http.MethodPost, "/admin/settings/branding", strings.NewReader(clearForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("clear status = %d loc=%q body=%s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	if got := settingsValue(t, db, "site_logo"); got != "" {
+		t.Fatalf("site_logo after clear = %q, want empty", got)
+	}
 }
 
 // 图片配置项只接受程序生成的文件名，清空表示回到默认样式。

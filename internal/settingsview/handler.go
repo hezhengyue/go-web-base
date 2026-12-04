@@ -158,10 +158,19 @@ func (h *Handler) applySettings(ctx context.Context) {
 
 // branding 处理 Logo / 浏览器图标的上传与清除。
 func (h *Handler) branding(w http.ResponseWriter, r *http.Request) {
-	// 8 MiB 只是 multipart 的内存阈值；请求体本身由路由层限制在 3 MiB，
-	// 单文件再按 2 MiB / 512 KiB 的上限校验。
-	if !httpx.ParseMultipartForm(w, r, 8<<20) {
-		return
+	// 上传是 multipart，但「清除图片」是普通 urlencoded 表单，不能对两者
+	// 都调用 ParseMultipartForm：普通表单会直接返回 ErrNotMultipart，用户
+	// 点清除永远 400。
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		// 8 MiB 只是 multipart 的内存阈值；请求体本身由路由层限制在 3 MiB，
+		// 单文件再按 2 MiB / 512 KiB 的上限校验。
+		if !httpx.ParseMultipartForm(w, r, 8<<20) {
+			return
+		}
+	} else {
+		if !httpx.ParseForm(w, r) {
+			return
+		}
 	}
 	s := ctxutil.Session(r.Context())
 	// 路由层已经要求 settings:write，这里再挡一次，避免将来路由挂载改动后失控。

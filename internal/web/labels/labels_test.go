@@ -45,6 +45,13 @@ func TestDetailFormatsSecuritySnapshotFields(t *testing.T) {
 	}
 }
 
+func TestDetailDistinguishesPermanentLock(t *testing.T) {
+	got := Detail(`{"username":"alice","locked_until":-1}`)
+	if want := "用户名：alice；锁定至：永久锁定"; got != want {
+		t.Fatalf("Detail() = %q, want %q", got, want)
+	}
+}
+
 func TestDetailEmptyAndBroken(t *testing.T) {
 	for _, raw := range []string{"", "  ", "{}", "null"} {
 		if got := Detail(raw); got != "" {

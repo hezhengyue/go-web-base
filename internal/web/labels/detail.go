@@ -154,12 +154,18 @@ func formatDetailValue(key string, v any) string {
 }
 
 // formatUnixTime 把 Unix 秒格式化成界面可读的本地时间。locked_until=0
-// 表示未锁定（不是 1970 年），其余 <=0 的占位值显示为短横线。
+// 表示未锁定，-1 表示管理员把锁定时长设为 0（永久锁定）；其余 <=0 的
+// 占位值显示为短横线，不能把永久锁定误读成「未锁定」。
 func formatUnixTime(key string, n int64) string {
-	if n <= 0 {
-		if key == "locked_until" {
+	if key == "locked_until" {
+		if n < 0 {
+			return "永久锁定"
+		}
+		if n == 0 {
 			return "未锁定"
 		}
+	}
+	if n <= 0 {
 		return "—"
 	}
 	return time.Unix(n, 0).Format("2006-01-02 15:04:05")

@@ -134,6 +134,21 @@ func LoadExisting() (Config, error) {
 	return c, err
 }
 
+// LoadDefaults resolves only the application directory and uses built-in
+// defaults, without reading or creating .env. status/stop/uninstall only need
+// the service name and executable path; they must still work after .env was
+// deleted or corrupted so an old service can always be inspected or removed.
+func LoadDefaults() (Config, error) {
+	appDir, _, err := ResolveAppDir()
+	if err != nil {
+		return Config{}, err
+	}
+	c, err := LoadFrom(func(string) string { return "" })
+	c.AppDir = appDir
+	c.SetAppDir(appDir)
+	return c, err
+}
+
 // LoadFrom validates settings from an injectable getter. It is used by tests
 // and by Load. It does not touch the filesystem and leaves AppDir/DBPath empty;
 // the caller must call SetAppDir when it needs storage paths.

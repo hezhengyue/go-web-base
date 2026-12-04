@@ -78,7 +78,9 @@ func RequestTimeoutWithUpload(normal, upload time.Duration, uploadPaths ...strin
 			if isUploadRequest(r, paths) {
 				d = upload
 			}
-			timeoutFor(d)(next).ServeHTTP(w, r)
+			ctx, cancel := context.WithTimeout(r.Context(), d)
+			defer cancel()
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }

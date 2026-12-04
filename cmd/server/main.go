@@ -170,12 +170,17 @@ func runServiceCommand(args []string) error {
 
 	var cfg config.Config
 	var err error
-	if action == "install" {
-		// 只有安装需要创建 .env 和初始化数据库；status/stop/restart 等
-		// 控制命令只读取已有配置，不能以 root 在 data/logs 下留文件。
+	switch action {
+	case "install":
+		// 只有安装需要创建 .env 和初始化数据库。
 		cfg, err = config.Load()
-	} else {
+	case "start", "restart":
+		// 启动/重启要用真实 ADDR/TLS_MODE 等待服务就绪，必须读到 .env。
 		cfg, err = config.LoadExisting()
+	default:
+		// status/stop/uninstall 只依赖服务名和可执行文件路径。.env 缺失或
+		// 损坏时也必须能查询或卸载旧服务，因此使用纯默认配置，不创建文件。
+		cfg, err = config.LoadDefaults()
 	}
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
