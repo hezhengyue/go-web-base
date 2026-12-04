@@ -9,7 +9,7 @@ import (
 // 进程内缓存一份，启动时装载、设置页保存/上传后刷新，避免把品牌信息
 // 串成每个 Handler 的参数。
 type brand struct {
-	logo    string // data/branding 下的文件名
+	logo    string // data/media/branding 下的文件名
 	favicon string
 }
 

@@ -62,6 +62,16 @@ type Config struct {
 	Addr    string
 	TLSMode bool
 
+	// DataDir 是全部运行时状态的唯一根目录，也是权限收紧与挂载检查的
+	// 边界。目录约定（新增媒体一律放 media/ 下）：
+	//
+	//	data/db/goweb.db        数据库（含 WAL/SHM）
+	//	data/media/branding/    站点 Logo 与浏览器图标
+	//	data/media/faces/       人员照片等媒体文件（以后按用途新建子目录）
+	//	data/logs/              应用日志
+	//	data/certs/             TLS 证书
+	DataDir string
+
 	DBPath string
 	DBDSN  string
 
@@ -239,17 +249,19 @@ func LoadFrom(get func(string) string) (Config, error) {
 }
 
 // SetAppDir anchors every storage path at the application directory.
+// 备份时只需打包 data/；升级时只替换可执行文件，.env 与 data/ 原地不动。
 func (c *Config) SetAppDir(dir string) {
 	c.AppDir = dir
-	c.DBPath = filepath.Join(dir, "data", "goweb.db")
+	c.DataDir = filepath.Join(dir, "data")
+	c.DBPath = filepath.Join(c.DataDir, "db", "goweb.db")
 	c.DBDSN = SQLiteDSN(c.DBPath)
-	c.CertFile = filepath.Join(dir, "data", "certs", "server.crt")
-	c.KeyFile = filepath.Join(dir, "data", "certs", "server.key")
+	c.CertFile = filepath.Join(c.DataDir, "certs", "server.crt")
+	c.KeyFile = filepath.Join(c.DataDir, "certs", "server.key")
 }
 
 // SQLiteDSN builds a file: URI with escaped path characters and the pragmas
 // used by every installation. WAL is safe only on local storage; never place
-// data/goweb.db on NFS/SMB or share it between instances.
+// data/db/goweb.db on NFS/SMB or share it between instances.
 func SQLiteDSN(path string) string {
 	abs, err := filepath.Abs(filepath.Clean(path))
 	if err != nil {

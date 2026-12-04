@@ -31,6 +31,8 @@ func Prepare(cfg config.Config) error {
 	for _, path := range []string{
 		filepath.Join(cfg.AppDir, "data"),
 		filepath.Join(cfg.AppDir, "data", "certs"),
+		filepath.Join(cfg.AppDir, "data", "db"),
+		filepath.Join(cfg.AppDir, "data", "media"),
 		filepath.Join(cfg.AppDir, ".env"),
 	} {
 		if err := rejectReparse(path); err != nil {
@@ -50,6 +52,8 @@ func Prepare(cfg config.Config) error {
 	for _, dir := range []string{
 		filepath.Join(cfg.AppDir, "data"),
 		filepath.Join(cfg.AppDir, "data", "certs"),
+		filepath.Join(cfg.AppDir, "data", "db"),
+		filepath.Join(cfg.AppDir, "data", "media"),
 	} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)

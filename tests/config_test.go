@@ -98,7 +98,10 @@ func TestConfigSetAppDirAnchorsStorage(t *testing.T) {
 	dir := t.TempDir()
 	var cfg config.Config
 	cfg.SetAppDir(dir)
-	if cfg.DBPath != filepath.Join(dir, "data", "goweb.db") {
+	if cfg.DataDir != filepath.Join(dir, "data") {
+		t.Fatalf("DataDir = %q", cfg.DataDir)
+	}
+	if cfg.DBPath != filepath.Join(dir, "data", "db", "goweb.db") {
 		t.Fatalf("DBPath = %q", cfg.DBPath)
 	}
 	if cfg.CertFile != filepath.Join(dir, "data", "certs", "server.crt") {

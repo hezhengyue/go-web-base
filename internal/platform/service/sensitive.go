@@ -12,12 +12,13 @@ type sensitiveInstallFile struct {
 
 func sensitiveInstallFiles(appDir string) []sensitiveInstallFile {
 	data := filepath.Join(appDir, "data")
+	dbDir := filepath.Join(data, "db")
 	certs := filepath.Join(data, "certs")
 	return []sensitiveInstallFile{
-		{path: filepath.Join(data, "goweb.db"), rejectHardlink: true},
-		{path: filepath.Join(data, "goweb.db-wal"), rejectHardlink: true},
-		{path: filepath.Join(data, "goweb.db-shm"), rejectHardlink: true},
-		{path: filepath.Join(data, "goweb.db-journal"), rejectHardlink: true},
+		{path: filepath.Join(dbDir, "goweb.db"), rejectHardlink: true},
+		{path: filepath.Join(dbDir, "goweb.db-wal"), rejectHardlink: true},
+		{path: filepath.Join(dbDir, "goweb.db-shm"), rejectHardlink: true},
+		{path: filepath.Join(dbDir, "goweb.db-journal"), rejectHardlink: true},
 		{path: filepath.Join(certs, "server.crt")},
 		{path: filepath.Join(certs, "server.key"), rejectHardlink: true},
 		{path: filepath.Join(appDir, ".env"), rejectHardlink: true},

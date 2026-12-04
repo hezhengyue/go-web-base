@@ -30,7 +30,7 @@ type Handler struct {
 	brandDir string
 }
 
-// New 构建设置页处理器。brandDir 是 <应用目录>/data/branding。
+// New 构建设置页处理器。brandDir 是 <应用目录>/data/media/branding。
 func New(db *sql.DB, q *store.Queries, st *settings.Store, log *slog.Logger, brandDir string) *Handler {
 	return &Handler{db: db, q: q, st: st, log: log, brandDir: brandDir}
 }
@@ -263,7 +263,7 @@ func (h *Handler) applySettings(ctx context.Context) {
 }
 
 // validateImageData 按后缀做最基本的「文件内容对不对版」检查，挡住把改后缀
-// 的任意文件塞进 data/branding 的情况。SVG 是文本，单独判断开头。
+// 的任意文件塞进 data/media/branding 的情况。SVG 是文本，单独判断开头。
 func validateImageData(ext string, data []byte) error {
 	if len(data) == 0 {
 		return errors.New("上传的文件是空的")

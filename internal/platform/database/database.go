@@ -31,35 +31,43 @@ var strictOnce sync.Once
 // enables StrictPragmas and returns a connection pool sized for a single
 // local SQLite writer. A single connection reduces write lock contention; WAL
 // is only safe on a local filesystem and must never be shared over NFS/SMB.
+//
+// 存储布局（data/ 是唯一需要备份的目录，也是权限与挂载检查的边界）：
+//
+//	data/db/goweb.db     数据库（含 WAL/SHM）
+//	data/media/…         全部媒体文件，按用途分子目录
+//	data/logs/           应用日志
+//	data/certs/          TLS 证书
 func Open(cfg config.Config) (*sql.DB, error) {
-	dir := filepath.Dir(cfg.DBPath)
-	if err := CheckDataMounts(dir); err != nil {
+	dataRoot := cfg.DataDir
+	if dataRoot == "" {
+		dataRoot = filepath.Dir(cfg.DBPath)
+	}
+	// 必须按 data/ 而不是 data/db 检查：data 被 bind mount 时，只检查子目录
+	// 会漏掉挂载点，随后递归 chown/chmod 就会改到外部目录。
+	if err := CheckDataMounts(dataRoot); err != nil {
 		return nil, err
 	}
-	if err := CheckLocalFilesystem(dir); err != nil {
+	if err := CheckLocalFilesystem(dataRoot); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dataRoot, 0700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
-	// MkdirAll leaves an already-existing directory unchanged; tighten it
-	// explicitly so an old 0755 data directory cannot keep leaking metadata.
-	// Only a dedicated data directory is ours to chmod: "." and filesystem
-	// roots are shared, and so is os.TempDir() (e.g. DB_PATH=/tmp/foo.db).
-	// A non-root process gets EPERM there; root would break /tmp's 1777 mode.
-	// On macOS os.TempDir() lives under /var/folders/... while /tmp is a
-	// symlink to /private/tmp, so the conventional /tmp needs its own check.
-	cleanDir := filepath.Clean(dir)
-	vol := filepath.VolumeName(cleanDir)
-	isRoot := cleanDir == string(filepath.Separator) ||
-		(vol != "" && cleanDir == vol+string(filepath.Separator))
-	isShared := cleanDir == "." || isRoot ||
-		cleanDir == filepath.Clean(os.TempDir()) ||
-		cleanDir == filepath.Join(string(filepath.Separator), "tmp")
-	if !isShared {
-		if err := os.Chmod(cleanDir, 0700); err != nil {
-			return nil, fmt.Errorf("chmod data directory: %w", err)
-		}
+	if err := chmodPrivateDir(dataRoot); err != nil {
+		return nil, fmt.Errorf("chmod data directory: %w", err)
+	}
+	// 旧布局把库和品牌文件直接放在 data/ 下。先搬到新位置再打开库，否则
+	// 新路径会建一个空库，用户看到的就是"数据没了"。
+	if err := migrateLegacyLayout(dataRoot); err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(cfg.DBPath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, fmt.Errorf("create database directory: %w", err)
+	}
+	if err := chmodPrivateDir(dir); err != nil {
+		return nil, fmt.Errorf("chmod database directory: %w", err)
 	}
 	f, err := os.OpenFile(cfg.DBPath, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
@@ -87,6 +95,119 @@ func Open(cfg config.Config) (*sql.DB, error) {
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 	return db, nil
+}
+
+// chmodPrivateDir 把专用目录收紧到 0700。MkdirAll 不会改动已存在目录的
+// 权限，所以旧版 0755 的 data/ 必须显式收紧一次。
+// "."、文件系统根、os.TempDir()、/tmp 是共享目录，不属于我们：非 root
+// chmod 会 EPERM，root 会把 /tmp 的 1777 改坏。macOS 的 os.TempDir() 在
+// /var/folders/... 下，而 /tmp 是指向 /private/tmp 的链接，所以单独判断。
+func chmodPrivateDir(dir string) error {
+	cleanDir := filepath.Clean(dir)
+	vol := filepath.VolumeName(cleanDir)
+	isRoot := cleanDir == string(filepath.Separator) ||
+		(vol != "" && cleanDir == vol+string(filepath.Separator))
+	isShared := cleanDir == "." || isRoot ||
+		cleanDir == filepath.Clean(os.TempDir()) ||
+		cleanDir == filepath.Join(string(filepath.Separator), "tmp")
+	if isShared {
+		return nil
+	}
+	return os.Chmod(cleanDir, 0700)
+}
+
+// legacyDBSuffixes 是 SQLite 主库之外的伴生文件。搬迁必须连 -wal 一起搬，
+// 否则旧库 WAL 里已提交但未 checkpoint 的事务会丢。
+var legacyDBSuffixes = []string{"", "-wal", "-shm", "-journal"}
+
+// migrateLegacyLayout 把旧版布局搬到 data/db 与 data/media/branding。
+// 只在目标不存在时搬迁，幂等；两边同时存在时宁可启动失败也不覆盖数据。
+func migrateLegacyLayout(dataRoot string) error {
+	if err := migrateLegacyDatabase(dataRoot); err != nil {
+		return err
+	}
+	return migrateLegacyBranding(dataRoot)
+}
+
+func migrateLegacyDatabase(dataRoot string) error {
+	legacy := filepath.Join(dataRoot, "goweb.db")
+	newDir := filepath.Join(dataRoot, "db")
+	newPath := filepath.Join(newDir, "goweb.db")
+	if _, err := os.Lstat(legacy); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat 旧数据库 %s: %w", legacy, err)
+	}
+	if _, err := os.Lstat(newPath); err == nil {
+		return fmt.Errorf("同时存在旧布局 %s 和新布局 %s：请确认保留哪一份（改名的那个不会被读取），再重新启动", legacy, newPath)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("stat %s: %w", newPath, err)
+	}
+	if err := os.MkdirAll(newDir, 0700); err != nil {
+		return fmt.Errorf("create database directory: %w", err)
+	}
+	for _, suffix := range legacyDBSuffixes {
+		src := legacy + suffix
+		if _, err := os.Lstat(src); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("stat %s: %w", src, err)
+		}
+		dst := newPath + suffix
+		if err := os.Rename(src, dst); err != nil {
+			return fmt.Errorf("搬迁 %s -> %s: %w", src, dst, err)
+		}
+	}
+	return nil
+}
+
+func migrateLegacyBranding(dataRoot string) error {
+	legacy := filepath.Join(dataRoot, "branding")
+	fi, err := os.Lstat(legacy)
+	if os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat 旧品牌目录 %s: %w", legacy, err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("旧品牌目录 %s 不是目录：请人工确认后再启动", legacy)
+	}
+	target := filepath.Join(dataRoot, "media", "branding")
+	if _, err := os.Lstat(target); os.IsNotExist(err) {
+		// 同一个 data 树内 rename 是原子的，不会出现搬一半的目录。
+		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			return fmt.Errorf("create media directory: %w", err)
+		}
+		if err := os.Rename(legacy, target); err != nil {
+			return fmt.Errorf("搬迁品牌目录 %s -> %s: %w", legacy, target, err)
+		}
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat %s: %w", target, err)
+	}
+	// 两边都在（例如目标目录已被手工创建）：逐个搬文件，不覆盖同名文件。
+	entries, err := os.ReadDir(legacy)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", legacy, err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		src := filepath.Join(legacy, e.Name())
+		dst := filepath.Join(target, e.Name())
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("stat %s: %w", dst, err)
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return fmt.Errorf("搬迁 %s -> %s: %w", src, dst, err)
+		}
+	}
+	// 只删空目录；还有内容就留着，不冒险删用户文件。
+	_ = os.Remove(legacy)
+	return nil
 }
 
 // Migrate applies all embedded Goose migrations.

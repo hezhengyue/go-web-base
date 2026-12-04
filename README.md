@@ -21,7 +21,7 @@ chmod +x server
 
 ```text
 .env
-data/goweb.db
+data/db/goweb.db
 data/certs/server.crt
 data/certs/server.key
 ```
@@ -64,9 +64,27 @@ data/certs/server.key
 | 路径 | 内容 |
 | --- | --- |
 | `<AppDir>/.env` | 三项运行配置 |
-| `<AppDir>/data/goweb.db` | SQLite 数据库（含 WAL/SHM） |
+| `<AppDir>/data/db/goweb.db` | SQLite 数据库（含 WAL/SHM） |
+| `<AppDir>/data/media/branding/` | 站点 Logo 与浏览器图标 |
+| `<AppDir>/data/media/` | **全部媒体文件的根**：图片、照片等一律按用途建子目录（例如人员照片放 `data/media/faces/`），不再散落到 `data/` 根 |
+| `<AppDir>/data/logs/` | 应用日志（按天分割） |
 | `<AppDir>/data/certs/server.crt` | 自签证书 |
 | `<AppDir>/data/certs/server.key` | 私钥，Linux 0600；Windows 仅 SYSTEM / Administrators / LocalService 可读写，生成者可读 |
+
+运行时目录树（升级只替换 `server`/`server.exe`，`.env` 与 `data/` 原地不动）：
+
+```text
+server.exe
+.env
+data/
+  db/goweb.db
+  media/branding/
+  media/faces/        以后放人员照片，需要时新建
+  logs/
+  certs/
+```
+
+从旧布局（`data/goweb.db`、`data/branding/`）升级时，程序启动会自动把库（含 `-wal`/`-shm`/`-journal`）和品牌文件搬到新位置；两边同时存在时拒绝启动并提示，不会覆盖任何一份数据。
 
 - 编译后的程序：`AppDir` 是 `os.Executable()` 解析软链接后的所在目录。
 - `go run`：如果可执行文件位于临时 `go-build` 目录且当前目录有 `go.mod`，`AppDir` 使用项目根目录，避免把数据写进临时目录。
@@ -175,7 +193,7 @@ go build -o .\dist\goweb-linux-arm64 .\cmd\server
 - 应用日志写入 `data/logs/app-YYYYMMDD.log`：按天自动切新文件，旧日志保留 180 天；不再按大小切段或压缩。
 - 系统设置页按功能分为「站点与品牌 / 登录防护 / 口令策略 / 会话安全 / 审计日志」五组：左侧固定分组导航，右侧分组卡片，每项按“左侧标签、右侧控件、说明在控件下方”排版，底部是保存条；可改站点名称、站点 Logo、浏览器图标（favicon）、登录白名单、失败锁定次数与时长、口令长度与必含类别、口令有效期、无操作自动退出时长、会话总时限、单账号会话数、审计日志保留天数（180–3650）；文字和图片统一点「保存设置」后生效。新建账号是否强制首次改密不在这里，而是建号表单里的逐账号选项。
 - RBAC 仍是「用户 → 一个角色 → 模块权限（无/只读/管理）」；角色配置只对超级管理员开放。角色名称创建后不可修改；重名判断使用独立的 `name_key` + 唯一索引，键按 Unicode 简单折叠（与 `strings.EqualFold` 同一套规则）计算，`Å`/`å`、`Σ`/`ς` 这类变体在并发创建时也只会成功一个。升级旧库时先整体检测新的重名冲突；若旧数据里同时存在 `Σ` 和 `ς`，启动会指出冲突角色 ID/名称，Go 回填不改任何角色行，按提示直接改数据库中的角色名称再重启即可。
-- Logo 与浏览器图标在设置页选择文件或勾选清除后，随整张设置表单一起提交；文件存 `<AppDir>/data/branding/`，数据库只记文件名；保存成功后旧文件自动删除，备份时把 `data/` 一起打包即可。
+- Logo 与浏览器图标在设置页选择文件或勾选清除后，随整张设置表单一起提交；文件存 `<AppDir>/data/media/branding/`，数据库只记文件名；保存成功后旧文件自动删除，备份时把 `data/` 一起打包即可。媒体文件统一放在 `data/media/` 下，以后新增图片类型按用途建子目录。
 - `/healthz`、`/readyz`、`/static/` 不进入业务限流；`/readyz` 会 Ping 数据库。
 
 ## 文档

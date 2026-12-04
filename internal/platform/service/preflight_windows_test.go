@@ -194,9 +194,10 @@ func TestHardenExistingWindowsStateBeforeRead(t *testing.T) {
 
 func TestCheckWindowsDataTreeRejectsHardlink(t *testing.T) {
 	appDir := t.TempDir()
-	dir := filepath.Join(appDir, "data")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatalf("mkdir data: %v", err)
+	// 数据库现在位于 data/db，检查必须递归覆盖到这一层。
+	dir := filepath.Join(appDir, "data", "db")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatalf("mkdir data/db: %v", err)
 	}
 	target := filepath.Join(dir, "target.db")
 	if err := os.WriteFile(target, []byte("db"), 0600); err != nil {

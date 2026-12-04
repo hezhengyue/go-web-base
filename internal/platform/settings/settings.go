@@ -38,7 +38,7 @@ const (
 	// KindSecret 是密钥类配置：界面不回填真实值，留空表示「保持现值」，
 	// 只有输入了新内容才覆盖。避免有人在设置页把密钥看走，也避免误清空。
 	KindSecret = "secret"
-	// KindImage 是上传类配置：值只存 data/branding 下的文件名，由设置页
+	// KindImage 是上传类配置：值只存 data/media/branding 下的文件名，由设置页
 	// 的独立上传接口写入；普通表单保存不会提交这类键。
 	KindImage = "image"
 	// KindBool 是开关类配置：值为 "1"（开）或 "0"（关），界面用复选框。

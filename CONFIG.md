@@ -76,13 +76,17 @@ TLS_MODE=true
 `SetAppDir(dir)` 会设置：
 
 ```text
-DBPath   = <dir>/data/goweb.db
+DataDir  = <dir>/data                          # 备份与权限检查的唯一边界
+DBPath   = <dir>/data/db/goweb.db
 DBDSN    = file:...?..._pragma=busy_timeout(5000)&foreign_keys(1)&journal_mode(WAL)
 CertFile = <dir>/data/certs/server.crt
 KeyFile  = <dir>/data/certs/server.key
-Branding = <dir>/data/branding/    # 管理员上传的站点 Logo 与浏览器图标
+Media    = <dir>/data/media/                   # 全部媒体文件；新增类型建子目录
+Branding = <dir>/data/media/branding/          # 管理员上传的站点 Logo 与浏览器图标
 Logs     = <dir>/data/logs/app-YYYYMMDD.log（按天分割，保留 180 天）
 ```
+
+`.env` 留在应用目录根部，不放进 `data/`：它是部署配置且含密钥，与可备份的数据分开更安全。
 
 SQLite DSN 对 Windows 路径和特殊字符做 URL 转义，并使用 `file:` URI。数据库只支持本地磁盘；WAL 不能放在 NFS/SMB，也不能多实例共享。启动时会检查数据目录所在文件系统：Linux 拒绝 NFS、CIFS/SMB、AFS、Ceph、9P、FUSE（含 SSHFS/rclone）等，并拒绝 `data/` 本身或嵌套挂载点；Windows 拒绝 UNC 路径和网络映射驱动器。
 

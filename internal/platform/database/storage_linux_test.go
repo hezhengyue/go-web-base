@@ -140,9 +140,10 @@ func TestOpenRejectsDataBindMountWithoutChangingSource(t *testing.T) {
 		t.Fatalf("stat source before Open: %v", err)
 	}
 	cfg := config.Config{
-		AppDir: appDir,
-		DBPath: filepath.Join(data, "goweb.db"),
-		DBDSN:  config.SQLiteDSN(filepath.Join(data, "goweb.db")),
+		AppDir:  appDir,
+		DataDir: data,
+		DBPath:  filepath.Join(data, "db", "goweb.db"),
+		DBDSN:   config.SQLiteDSN(filepath.Join(data, "db", "goweb.db")),
 	}
 	if _, err := Open(cfg); err == nil {
 		t.Fatal("Open accepted data/ as a bind mount")

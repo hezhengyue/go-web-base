@@ -1,8 +1,9 @@
 // Package branding 保存管理员上传的站点 Logo 与浏览器图标（favicon）。
 //
-// 文件落在 <应用目录>/data/branding，数据库里只存文件名，通过 /branding/
-// 只读路径对外提供。这样备份数据库之外，把 data 目录一起打包即可带走品牌
-// 资源；也避免把二进制塞进 app_settings 表里拖慢每次设置读取。
+// 文件落在 <应用目录>/data/media/branding，数据库里只存文件名，通过
+// /branding/ 只读路径对外提供。这样备份数据库之外，把 data 目录一起打包
+// 即可带走品牌资源；也避免把二进制塞进 app_settings 表里拖慢每次设置读取。
+// data/media 是全部媒体文件的根，新增类型按用途建子目录。
 package branding
 
 import (
@@ -39,8 +40,9 @@ var contentTypes = map[string]string{
 // 路径穿越写法。
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,80}$`)
 
-// Dir 返回品牌资源目录。
-func Dir(appDir string) string { return filepath.Join(appDir, "data", "branding") }
+// Dir 返回品牌资源目录。媒体文件统一放在 data/media/ 下，以后新增的图片
+// 类型（例如人员照片）按用途建子目录，不要再散落到 data/ 根。
+func Dir(appDir string) string { return filepath.Join(appDir, "data", "media", "branding") }
 
 // ValidName 判断文件名是否可以安全地拼接进目录、并对外提供下载。
 func ValidName(name string) bool {

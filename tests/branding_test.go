@@ -48,7 +48,7 @@ func uploadForm(t *testing.T, fields map[string]string, fileField, fileName stri
 	return &buf, w.FormDataContentType()
 }
 
-// 管理员上传 Logo：文件落到 data/branding、设置里只存文件名、登录页直接
+// 管理员上传 Logo：文件落到 data/media/branding、设置里只存文件名、登录页直接
 // 渲染图片地址，浏览器图标会接管 /favicon.ico。
 func TestBrandingUploadFlow(t *testing.T) {
 	db, cfg := newDB(t)
