@@ -185,23 +185,19 @@ Linux 同理。**不要**在服务运行时直接覆盖二进制；Windows 会�
 
 ## 6. 重置管理员
 
-先停止服务，避免 SQLite 写锁竞争：
+不需要停止服务；`reset-admin` 只写数据库，不启动 TLS/HTTP。Windows 直接在管理员终端执行：
 
 ```powershell
-.\server.exe service stop
 .\server.exe reset-admin
-.\server.exe service start
 ```
 
-Linux：
+Linux 建议用服务账号执行，避免 root 改动 WAL/SHM 文件属主：
 
 ```bash
-sudo /opt/goweb/server service stop
-sudo /opt/goweb/server reset-admin
-sudo /opt/goweb/server service start
+sudo -u goweb /opt/goweb/server reset-admin
 ```
 
-重置后为指定的**超级管理员**生成随机临时密码（只在命令输出中显示一次），旧会话全部失效，下次登录强制改密。非超级管理员账号会被拒绝。请立即登录修改密码。
+默认生成随机临时密码（只在命令输出中显示一次），旧会话全部失效，下次登录强制改密。需要自定义密码时加 `--password-stdin` 从标准输入读一行，密码不进命令行参数。非超级管理员账号会被拒绝。
 
 ## 7. 故障排查
 

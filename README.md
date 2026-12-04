@@ -36,7 +36,7 @@ data/certs/server.key
 
 浏览器会自动打开 `https://127.0.0.1:24443`。自签证书会触发一次浏览器警告，确认继续即可；这是本地加密，不代表受信任的公共证书。
 
-> 首次初始化不再使用固定密码。临时密码只在初始化终端输出一次；如果错过了，停止服务后用 `reset-admin` 重新生成，不要尝试猜测或使用旧默认值。
+> 首次初始化不再使用固定密码。临时密码只在初始化终端输出一次；如果错过了，不用停服务，直接执行 `reset-admin` 重新生成即可。
 
 ## 三个配置项
 
@@ -112,14 +112,28 @@ sudo ./server service uninstall
 
 ## 忘记密码 / 重置管理员
 
-先停止服务，再执行：
+**不需要停服务**：`reset-admin` 只打开数据库写用户与会话表，不启动 TLS/HTTP；服务下一次请求就会读到新密码哈希。Linux 建议用服务账号执行，避免 root 改动 WAL/SHM 属主：
 
 ```powershell
 .\server.exe reset-admin
 .\server.exe reset-admin 用户名
 ```
 
-效果：为指定的**超级管理员**生成一个随机临时密码，撤销该账号全部旧会话，下次登录强制改密。临时密码只在命令输出中显示一次，请立即登录修改。非超级管理员账号会被拒绝。
+Linux：
+
+```bash
+sudo -u goweb /opt/goweb/server reset-admin admin
+```
+
+默认生成随机临时密码，撤销该账号全部旧会话，下次登录强制改密。临时密码只在命令输出中显示一次。
+
+需要直接指定密码时，用 `--password-stdin` 从标准输入读一行，密码不会出现在命令行参数、进程列表或 shell history：
+
+```powershell
+.\server.exe reset-admin admin --password-stdin
+```
+
+自定义密码会按当前系统设置里的长度/类别策略校验，校验通过后不再强制下次改密。非超级管理员账号会被拒绝。
 
 ## 构建与测试
 

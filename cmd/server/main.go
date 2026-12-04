@@ -25,6 +25,7 @@ import (
 	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/service"
+	"goweb/internal/platform/settings"
 	"goweb/internal/platform/tlsutil"
 	"goweb/internal/store"
 	"goweb/internal/users"
@@ -72,7 +73,9 @@ func printUsage() {
   server service install         安装并启动系统服务
   server service uninstall       停止并卸载系统服务（保留数据）
   server service start|stop|restart|status
-  server reset-admin [用户名]    为超级管理员生成随机临时密码，并强制下次改密`)
+  server reset-admin [用户名] [--password-stdin]
+                                 为超级管理员重置密码；默认生成随机临时密码并强制改密，
+                                 加 --password-stdin 可设置自定义密码（从标准输入读，不进命令行）`)
 }
 
 func runConsole() {
@@ -335,9 +338,9 @@ func waitWebReady(cfg config.Config) error {
 }
 
 func runResetAdmin(args []string) error {
-	username := security.DefaultAdminUsername
-	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
-		username = strings.TrimSpace(args[0])
+	username, passwordFromStdin, err := parseResetAdminArgs(args)
+	if err != nil {
+		return err
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -381,19 +384,92 @@ func runResetAdmin(args []string) error {
 	if !isAdmin {
 		return fmt.Errorf("账号 %q 不是超级管理员；reset-admin 只允许重置超级管理员账号", username)
 	}
-	password, err := security.GenerateTemporaryPassword()
-	if err != nil {
-		return fmt.Errorf("生成临时密码: %w", err)
+	password := ""
+	mustChange := true
+	if passwordFromStdin {
+		password, err = readPasswordFromStdin()
+		if err != nil {
+			return err
+		}
+		st := settings.New(q)
+		if err := st.Load(ctx); err != nil {
+			return fmt.Errorf("读取口令策略失败: %w", err)
+		}
+		policy := security.PasswordPolicy{MinLength: st.PasswordMinLength(), Classes: st.PasswordClasses()}
+		if err := security.ValidatePassword(password, policy); err != nil {
+			return fmt.Errorf("自定义密码不符合当前口令策略: %w", err)
+		}
+		if strings.EqualFold(strings.TrimSpace(password), security.NormaliseUsername(username)) {
+			return errors.New("自定义密码不能与用户名相同")
+		}
+		// 自定义密码已由操作者按当前策略校验，不再强制下次登录改密。
+		mustChange = false
+	} else {
+		password, err = security.GenerateTemporaryPassword()
+		if err != nil {
+			return fmt.Errorf("生成临时密码: %w", err)
+		}
 	}
 	if err := users.ResetPasswordUncheckedTx(ctx, db, q, log, user.ID,
-		password, true, users.Actor{
+		password, mustChange, users.Actor{
 			ID: user.ID, Name: "server-cli", Role: rbac.SystemAdminCode, Permissions: rbac.Codes(),
 		}); err != nil {
 		return fmt.Errorf("重置管理员密码: %w", err)
 	}
-	fmt.Fprintf(os.Stderr, "已重置账号 %q：临时密码为 %s，旧会话已全部失效，下次登录必须修改密码。\n",
-		username, password)
+	if passwordFromStdin {
+		fmt.Fprintf(os.Stderr, "已重置账号 %q：自定义密码已从标准输入读取并生效，旧会话已全部失效。\n", username)
+	} else {
+		fmt.Fprintf(os.Stderr, "已重置账号 %q：临时密码为 %s，旧会话已全部失效，下次登录必须修改密码。\n",
+			username, password)
+	}
 	return nil
+}
+
+// parseResetAdminArgs 解析 reset-admin 参数：位置参数只有用户名，密码永远
+// 不从命令行读，避免进 shell history / 进程列表；需要固定密码时用
+// --password-stdin 从标准输入读一行。
+func parseResetAdminArgs(args []string) (username string, passwordFromStdin bool, err error) {
+	username = security.DefaultAdminUsername
+	usernameSet := false
+	for _, arg := range args {
+		switch arg {
+		case "--password-stdin":
+			passwordFromStdin = true
+		case "-h", "--help":
+			return "", false, errors.New("用法：server reset-admin [用户名] [--password-stdin]")
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return "", false, fmt.Errorf("未知参数 %q；用法：server reset-admin [用户名] [--password-stdin]", arg)
+			}
+			if usernameSet {
+				return "", false, errors.New("reset-admin 只接受一个用户名")
+			}
+			username = strings.TrimSpace(arg)
+			usernameSet = true
+		}
+	}
+	if username == "" {
+		username = security.DefaultAdminUsername
+	}
+	return username, passwordFromStdin, nil
+}
+
+// readPasswordFromStdin 只读取第一行；空行、含空格或超长密码交给
+// ValidatePassword 给出具体错误。
+func readPasswordFromStdin() (string, error) {
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 256), 4096)
+	if !scanner.Scan() {
+		if err := scanner.Err(); err != nil {
+			return "", fmt.Errorf("读取标准输入失败: %w", err)
+		}
+		return "", errors.New("标准输入没有提供密码；示例：echo '新密码' | server reset-admin admin --password-stdin")
+	}
+	password := strings.TrimRight(scanner.Text(), "\r\n")
+	if password == "" {
+		return "", errors.New("从标准输入读到的密码为空")
+	}
+	return password, nil
 }
 
 func printInitialCredentials(password string) {
