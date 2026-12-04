@@ -19,21 +19,22 @@ type Notice struct {
 }
 
 var messages = map[string]string{
-	"user_created":     "用户创建成功。新账号首次登录需要先修改密码。",
-	"profile_saved":    "用户资料已保存。",
-	"status_saved":     "账号状态已更新。",
-	"user_deleted":     "用户已删除，该账号的登录会话已全部失效。",
-	"user_unlocked":    "账号已解锁，可以立即登录。",
-	"password_reset":   "密码已重置，该账号的旧会话已全部失效。",
-	"role_assigned":    "角色已保存，对该账号立即生效。",
-	"role_created":     "角色创建成功。",
-	"role_saved":       "角色权限已保存，对该角色下的账号立即生效。",
-	"role_deleted":     "角色已删除。",
-	"settings_saved":   "系统设置已保存。",
-	"settings_reset":   "系统设置已恢复默认值。",
-	"branding_saved":   "图片已更新，刷新页面即可看到新样式。",
-	"branding_cleared": "图片已清除，界面已恢复默认样式。",
-	"password_changed": "密码修改成功。",
+	"user_created":           "用户创建成功。新账号首次登录需要先修改密码。",
+	"user_created_no_change": "用户创建成功。该账号可直接使用当前密码登录。",
+	"profile_saved":          "用户资料已保存。",
+	"status_saved":           "账号状态已更新。",
+	"user_deleted":           "用户已删除，该账号的登录会话已全部失效。",
+	"user_unlocked":          "账号已解锁，可以立即登录。",
+	"password_reset":         "密码已重置，该账号的旧会话已全部失效。",
+	"role_assigned":          "角色已保存，对该账号立即生效。",
+	"role_created":           "角色创建成功。",
+	"role_saved":             "角色权限已保存，对该角色下的账号立即生效。",
+	"role_deleted":           "角色已删除。",
+	"settings_saved":         "系统设置已保存。",
+	"settings_reset":         "系统设置已恢复默认值。",
+	"branding_saved":         "图片已更新，刷新页面即可看到新样式。",
+	"branding_cleared":       "图片已清除，界面已恢复默认样式。",
+	"password_changed":       "密码修改成功。",
 }
 
 // Lookup 返回提示的完整信息。成功提示统一 3 秒自动消失。

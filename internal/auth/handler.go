@@ -371,7 +371,7 @@ func (h *Handler) revokeAndAudit(ctx context.Context, r *http.Request, s session
 	defer tx.Rollback()
 	qt := h.q.WithTx(tx)
 	if token != "" {
-		if err := session.New(qt, h.cfg.SessionTTL, h.cfg.CookieSecure, h.cfg.Addr).Revoke(ctx, token); err != nil {
+		if err := h.sm.WithQuerier(qt).Revoke(ctx, token); err != nil {
 			return err
 		}
 	}

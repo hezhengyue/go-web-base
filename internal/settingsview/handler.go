@@ -148,19 +148,18 @@ func (h *Handler) reset(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)
 }
 
-// applySettings 刷新缓存，并把站点名称与品牌资源推给布局。
-// 保存文字、恢复默认、上传图片三条路径都走这里，避免漏刷某个值。
+// applySettings 刷新设置缓存。布局等订阅方由 settings.Store 的 notify 统一
+// 更新，处理程序不再重复推送站点名称或品牌资源。
 func (h *Handler) applySettings(ctx context.Context) {
 	if err := h.st.Load(ctx); err != nil {
 		h.log.Error("refresh settings cache", "error", err)
 	}
-	layouts.SetSiteName(h.st.Get("site_name"))
-	layouts.SetBranding(h.st.Get("site_logo"), h.st.Get("site_favicon"))
 }
 
 // branding 处理 Logo / 浏览器图标的上传与清除。
 func (h *Handler) branding(w http.ResponseWriter, r *http.Request) {
-	// 8 MiB 的解析内存足够承载 2 MiB 的图片；超限由下面的单文件上限拦住。
+	// 8 MiB 只是 multipart 的内存阈值；请求体本身由路由层限制在 3 MiB，
+	// 单文件再按 2 MiB / 512 KiB 的上限校验。
 	if !httpx.ParseMultipartForm(w, r, 8<<20) {
 		return
 	}

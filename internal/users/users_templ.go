@@ -731,7 +731,7 @@ func NewUser(csrf string, roles []store.Role, message string) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "\"> <label for=\"username\">用户名</label> <input id=\"username\" name=\"username\" type=\"text\" autocomplete=\"off\" required> <label for=\"display_name\">显示名</label> <input id=\"display_name\" name=\"display_name\" type=\"text\" autocomplete=\"off\" required> <label for=\"password\">初始密码</label> <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"new-password\" required><p class=\"muted\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "\"> <label for=\"username\">用户名</label> <input id=\"username\" name=\"username\" type=\"text\" autocomplete=\"off\" required> <label for=\"display_name\">显示名</label> <input id=\"display_name\" name=\"display_name\" type=\"text\" autocomplete=\"off\" required> <label for=\"password\">初始密码</label> <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"new-password\" maxlength=\"32\" required><p class=\"muted\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1120,7 +1120,7 @@ func ResetPassword(csrf string, userID int64, username string, message string) t
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "\"> <label for=\"password\">新密码</label> <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"new-password\" required><p class=\"muted\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "\"> <label for=\"password\">新密码</label> <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"new-password\" maxlength=\"32\" required><p class=\"muted\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1220,7 +1220,7 @@ func ResetPasswordDialog(csrf string, userID int64, username string) templ.Compo
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 102, "\"> <label for=\"dialog-password\">新密码</label> <input id=\"dialog-password\" name=\"password\" type=\"password\" autocomplete=\"new-password\" required><p class=\"muted\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 102, "\"> <label for=\"dialog-password\">新密码</label> <input id=\"dialog-password\" name=\"password\" type=\"password\" autocomplete=\"new-password\" maxlength=\"32\" required><p class=\"muted\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1525,7 +1525,7 @@ func Account(csrf string, username string, displayName string, status string, ro
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 130, "\"> <label for=\"current_password\">当前密码</label> <input id=\"current_password\" name=\"current_password\" type=\"password\" autocomplete=\"current-password\" required> <label for=\"new_password\">新密码</label> <input id=\"new_password\" name=\"new_password\" type=\"password\" autocomplete=\"new-password\" required><p class=\"muted\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 130, "\"> <label for=\"current_password\">当前密码</label> <input id=\"current_password\" name=\"current_password\" type=\"password\" autocomplete=\"current-password\" required> <label for=\"new_password\">新密码</label> <input id=\"new_password\" name=\"new_password\" type=\"password\" autocomplete=\"new-password\" maxlength=\"32\" required><p class=\"muted\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

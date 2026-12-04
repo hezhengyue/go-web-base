@@ -19,29 +19,57 @@ func New(appEnv string) *slog.Logger {
 }
 
 // NewWithDir builds the process logger and also mirrors every line into
-// <appDir>/data/logs/app-YYYYMMDD.log. Files rotate at 10 MiB and are kept for
-// 30 days (old segments are gzip-compressed). A service started from a
-// shortcut, or a console window someone closed, would otherwise leave no trace
-// at all. Failing to open the file only loses the file copy; stdout keeps
-// working.
+// <appDir>/data/logs/app-YYYYMMDD.log. A new file starts each day and old logs
+// are kept for 180 days. Failing to open the file only loses the file copy;
+// stdout or the extra writers keep working.
 func NewWithDir(appEnv, appDir string) *slog.Logger {
-	w := io.Writer(os.Stdout)
+	return NewWithWriters(appEnv, appDir, os.Stdout)
+}
+
+// NewWithWriters is the shared builder for console and service mode: it opens
+// the same daily file and writes to any extra sinks (stdout, system service
+// log). The handler format is chosen exactly like New, so production service
+// logs stay JSON instead of silently falling back to text.
+func NewWithWriters(appEnv, appDir string, extra ...io.Writer) *slog.Logger {
+	writers := make([]io.Writer, 0, len(extra)+1)
+	writers = append(writers, extra...)
 	if appDir != "" {
 		dir := filepath.Join(appDir, "data", "logs")
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			slog.New(slog.NewTextHandler(os.Stderr, nil)).
-				Warn("log directory unavailable; logging to stdout only", "dir", dir, "error", err)
-			return build(appEnv, w)
+				Warn("log directory unavailable; logging to other sinks only", "dir", dir, "error", err)
+		} else {
+			dw, err := newDailyWriter(dir, logKeepDays)
+			if err != nil {
+				slog.New(slog.NewTextHandler(os.Stderr, nil)).
+					Warn("log file unavailable; logging to other sinks only", "dir", dir, "error", err)
+			} else {
+				writers = append(writers, dw)
+			}
 		}
-		rw, err := newRotatingWriter(dir, logMaxBytes, logKeepDays)
-		if err != nil {
-			slog.New(slog.NewTextHandler(os.Stderr, nil)).
-				Warn("log file unavailable; logging to stdout only", "dir", dir, "error", err)
-			return build(appEnv, w)
-		}
-		w = io.MultiWriter(os.Stdout, rw)
 	}
-	return build(appEnv, w)
+	if len(writers) == 0 {
+		return build(appEnv, os.Stderr)
+	}
+	return build(appEnv, fanout(writers))
+}
+
+// fanout 像 io.MultiWriter 一样广播，但单个 sink 失败不会阻止后面的 sink。
+// 服务模式下系统日志适配器可能返回错误；文件副本仍必须写进去。
+type fanoutWriter []io.Writer
+
+func fanout(writers []io.Writer) io.Writer {
+	return fanoutWriter(writers)
+}
+
+func (w fanoutWriter) Write(p []byte) (int, error) {
+	var firstErr error
+	for _, dst := range w {
+		if _, err := dst.Write(p); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return len(p), firstErr
 }
 
 // build assembles the slog handler for the given writer.

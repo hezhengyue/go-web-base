@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // detailOrder 是审计明细里常见字段的展示顺序与中文名。
@@ -23,6 +24,7 @@ var detailOrder = []struct {
 	{"previous_roles", "原角色"},
 	{"new_roles", "新角色"},
 	{"role_name", "角色名称"},
+	{"role_code", "角色代码"},
 	{"permissions", "权限"},
 	{"previous_permissions", "原权限"},
 	{"status", "状态"},
@@ -38,7 +40,20 @@ var detailOrder = []struct {
 	{"page_size", "每页"},
 	{"q", "搜索词"},
 	{"must_change_password", "需改密"},
+	{"failed_attempts", "失败次数"},
+	{"locked_until", "锁定至"},
+	{"deleted", "删除"},
+	{"retention_days", "保留天数"},
+	{"valid_days", "有效天数"},
+	{"changed_at", "修改时间"},
+	{"expired_at", "过期时间"},
 	{"error", "错误"},
+}
+
+// detailTimeKeys 是审计里以 Unix 秒存储的时间字段，展示时要格式化，
+// 不能把裸时间戳直接丢给界面或 CSV。
+var detailTimeKeys = map[string]bool{
+	"changed_at": true, "expired_at": true, "locked_until": true,
 }
 
 // detailValues 把库里存的内部代码翻成界面文案。
@@ -77,7 +92,7 @@ func Detail(raw string) string {
 		if hiddenDetailKeys[item.Key] {
 			continue
 		}
-		if text := formatDetailValue(value); text != "" {
+		if text := formatDetailValue(item.Key, value); text != "" {
 			parts = append(parts, item.Label+"："+text)
 		}
 	}
@@ -90,7 +105,7 @@ func Detail(raw string) string {
 	}
 	sort.Strings(rest)
 	for _, key := range rest {
-		if text := formatDetailValue(fields[key]); text != "" {
+		if text := formatDetailValue(key, fields[key]); text != "" {
 			parts = append(parts, key+"："+text)
 		}
 	}
@@ -99,7 +114,7 @@ func Detail(raw string) string {
 
 // formatDetailValue 把 JSON 值压成单行文本。空字符串与 null 直接省略，
 // 避免出现「原因：」这种只有标签没有内容的碎片。
-func formatDetailValue(v any) string {
+func formatDetailValue(key string, v any) string {
 	switch value := v.(type) {
 	case nil:
 		return ""
@@ -119,13 +134,16 @@ func formatDetailValue(v any) string {
 		return "否"
 	case float64:
 		if value == float64(int64(value)) {
+			if detailTimeKeys[key] {
+				return formatUnixTime(key, int64(value))
+			}
 			return strconv.FormatInt(int64(value), 10)
 		}
 		return strconv.FormatFloat(value, 'f', -1, 64)
 	case []any:
 		items := make([]string, 0, len(value))
 		for _, item := range value {
-			if text := formatDetailValue(item); text != "" {
+			if text := formatDetailValue("", item); text != "" {
 				items = append(items, text)
 			}
 		}
@@ -133,4 +151,16 @@ func formatDetailValue(v any) string {
 	default:
 		return fmt.Sprint(value)
 	}
+}
+
+// formatUnixTime 把 Unix 秒格式化成界面可读的本地时间。locked_until=0
+// 表示未锁定（不是 1970 年），其余 <=0 的占位值显示为短横线。
+func formatUnixTime(key string, n int64) string {
+	if n <= 0 {
+		if key == "locked_until" {
+			return "未锁定"
+		}
+		return "—"
+	}
+	return time.Unix(n, 0).Format("2006-01-02 15:04:05")
 }

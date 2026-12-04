@@ -68,13 +68,14 @@ func (q *Queries) DeleteSessionsForUser(ctx context.Context, userID int64) error
 
 const deleteStaleSessions = `-- name: DeleteStaleSessions :exec
 DELETE FROM sessions
-WHERE (expires_at > 0 AND expires_at <= ?1)
-   OR (?2 > 0 AND last_seen_at <= ?2)
+WHERE (expires_at > 0 AND expires_at <= CAST(?1 AS INTEGER))
+   OR (CAST(?2 AS INTEGER) > 0
+       AND COALESCE(NULLIF(last_seen_at, 0), created_at) <= CAST(?2 AS INTEGER))
 `
 
 type DeleteStaleSessionsParams struct {
 	Now        int64
-	IdleCutoff interface{}
+	IdleCutoff int64
 }
 
 func (q *Queries) DeleteStaleSessions(ctx context.Context, arg DeleteStaleSessionsParams) error {

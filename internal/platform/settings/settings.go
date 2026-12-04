@@ -133,10 +133,10 @@ var definitions = []Definition{
 	},
 	{
 		Key: "password_min_length", Label: "口令最短长度",
-		Help:    "新建账号、重置密码、自助改密都按此校验；建议不少于 12 位。",
+		Help:    "新建账号、重置密码、自助改密都按此校验；最短 6 位、最长 32 位。",
 		Kind:    KindInt,
 		Min:     6,
-		Max:     128,
+		Max:     32,
 		Default: "12",
 		Group:   GroupPassword,
 	},
@@ -399,7 +399,9 @@ func (s *Store) LoginLockMinutes() int {
 }
 
 // PasswordMinLength 返回口令长度下限；非法值回落到 12。
-func (s *Store) PasswordMinLength() int { return s.getIntRange("password_min_length", 12, 6, 128) }
+func (s *Store) PasswordMinLength() int {
+	return s.getIntRange("password_min_length", 12, 6, security.MaxPasswordLength)
+}
 
 // PasswordClasses 返回必须包含的字符类别；解析失败回落到内置默认。
 func (s *Store) PasswordClasses() []string {

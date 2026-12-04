@@ -173,7 +173,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	h.flash(w, r, "user_created")
+	if r.PostFormValue("must_change") == "1" {
+		h.flash(w, r, "user_created")
+	} else {
+		h.flash(w, r, "user_created_no_change")
+	}
 	h.redirectAfterWrite(w, r, "/admin/users")
 }
 

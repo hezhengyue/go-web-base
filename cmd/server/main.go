@@ -123,7 +123,9 @@ func runConsole() {
 }
 
 func runServiceLoop() {
-	cfg, err := config.Load()
+	// 服务已经安装过，.env 必须存在。不要用 config.Load 在这里补建文件：
+	// 服务账号只需要读配置。
+	cfg, err := config.LoadExisting()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "invalid configuration:", err)
 		os.Exit(2)
@@ -168,11 +170,21 @@ func runServiceCommand(args []string) error {
 		}
 	}
 
-	cfg, err := config.Load()
+	var cfg config.Config
+	var err error
+	if action == "install" {
+		// 只有安装需要创建 .env 和初始化数据库；status/stop/restart 等
+		// 控制命令只读取已有配置，不能以 root 在 data/logs 下留文件。
+		cfg, err = config.Load()
+	} else {
+		cfg, err = config.LoadExisting()
+	}
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
-	log := logger.NewWithDir(cfg.AppEnv, cfg.AppDir)
+	// 控制命令只写终端/平台日志；真正运行服务时由 SystemLogger 打开
+	// app-YYYYMMDD.log，确保文件属于服务账号。
+	log := logger.New(cfg.AppEnv)
 	prg := service.NewProgram(cfg, log)
 	s, err := kservice.New(prg, service.OSConfig(cfg))
 	if err != nil {
@@ -342,7 +354,7 @@ func runResetAdmin(args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load()
+	cfg, err := config.LoadExisting()
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}

@@ -98,6 +98,38 @@ func TestDeleteStaleSessionsReclaimsIdleUnbounded(t *testing.T) {
 	}
 }
 
+// 历史会话可能 last_seen_at=0（旧版本没有回写），空闲判断必须回退到
+// created_at，否则这些行永远不会被清理。
+func TestDeleteStaleSessionsFallsBackToCreatedAt(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
+	user, err := q.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	mustExec(t, db, `UPDATE sessions SET expires_at = 0, last_seen_at = 0, created_at = ? WHERE token_hash = ?`,
+		now-7200, security.SHA256Hex(token))
+	if err := q.DeleteStaleSessions(ctx, store.DeleteStaleSessionsParams{
+		Now: now, IdleCutoff: now - 3600,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ?`, security.SHA256Hex(token)).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("legacy session count = %d, want 0", count)
+	}
+}
+
 func TestSessionNotFoundAndExpiry(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()

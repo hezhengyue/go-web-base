@@ -393,6 +393,10 @@ func DeleteUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if role == rbac.SystemAdminCode {
 		return ErrDeleteAdmin
 	}
+	roleName, err := roleNameByCode(ctx, qt, role)
+	if err != nil {
+		return err
+	}
 	affected, err := qt.DeleteUser(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("delete user: %w", err)
@@ -405,7 +409,7 @@ func DeleteUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
-		Detail: map[string]any{"role_code": role, "previous_status": user.Status},
+		Detail: map[string]any{"role_name": roleName, "previous_status": user.Status},
 	}); err != nil {
 		return fmt.Errorf("audit delete user: %w", err)
 	}

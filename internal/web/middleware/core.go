@@ -62,6 +62,28 @@ func Recover(log *slog.Logger) func(http.Handler) http.Handler {
 // RequestTimeout bounds route-level context execution. It is distinct from
 // the http.Server connection timeouts (read/write/idle) configured in app.Run.
 func RequestTimeout(d time.Duration) func(http.Handler) http.Handler {
+	return timeoutFor(d)
+}
+
+// RequestTimeoutWithUpload gives the declared upload routes a longer deadline
+// than ordinary forms. A 2 MiB logo plus multipart framing on a slow link can
+// legitimately exceed the 10-second form budget, while other requests should
+// still be cut off early. Paths are supplied by the route assembly and must
+// match MaxBody's list.
+func RequestTimeoutWithUpload(normal, upload time.Duration, uploadPaths ...string) func(http.Handler) http.Handler {
+	paths := uploadPathSet(uploadPaths)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			d := normal
+			if isUploadRequest(r, paths) {
+				d = upload
+			}
+			timeoutFor(d)(next).ServeHTTP(w, r)
+		})
+	}
+}
+
+func timeoutFor(d time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), d)
@@ -72,24 +94,34 @@ func RequestTimeout(d time.Duration) func(http.Handler) http.Handler {
 }
 
 // UploadBodyLimit bounds requests that carry a file. The general limit (1 MiB)
-// is sized for ordinary forms; an 8 MiB CSV or a base64-encoded image (base64
-// inflates the payload by ~35%) would be rejected before the handler runs.
+// is sized for ordinary forms; a 2 MiB logo plus multipart framing needs a bit
+// more. Keeping it well below the old 32 MiB avoids a slow upload being cut by
+// the request/response timeout before the last byte arrives.
 // Handlers still enforce their own smaller, per-file limits.
-const UploadBodyLimit = 32 << 20
+const UploadBodyLimit = 3 << 20
 
-// uploadPath 是当前唯一接受大文件的路由。不要把「所有 multipart 请求」
-// 都放宽到 32 MiB：CSRF 中间件会在 RBAC 之前解析 multipart，任意已登录
-// 账号都能用不存在的路径触发大请求体解析。
-const uploadPath = "/admin/settings/branding"
+// uploadPathSet 把路由层传入的上传路径做成精确匹配集合。不要把「所有
+// multipart 请求」都放宽：CSRF 中间件会在 RBAC 之前解析 multipart，任意已
+// 登录账号都能用不存在的路径触发大请求体解析。
+func uploadPathSet(paths []string) map[string]bool {
+	set := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		if path != "" {
+			set[path] = true
+		}
+	}
+	return set
+}
 
-// MaxBody wraps the request body with a hard size limit. Requests to the known
-// upload route get UploadBodyLimit; handlers still enforce their own smaller,
-// per-file limits.
-func MaxBody(limit int64) func(http.Handler) http.Handler {
+// MaxBody wraps the request body with a hard size limit. Requests to the
+// declared upload routes get UploadBodyLimit; handlers still enforce their own
+// smaller, per-file limits.
+func MaxBody(limit int64, uploadPaths ...string) func(http.Handler) http.Handler {
+	paths := uploadPathSet(uploadPaths)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			n := limit
-			if isUploadRequest(r) {
+			if isUploadRequest(r, paths) {
 				n = UploadBodyLimit
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, n)
@@ -98,11 +130,11 @@ func MaxBody(limit int64) func(http.Handler) http.Handler {
 	}
 }
 
-// isUploadRequest decides whether the general limit is too small for this
-// request. Only the known upload route is widened; a future upload endpoint
-// must be added here explicitly.
-func isUploadRequest(r *http.Request) bool {
-	if r.Method != http.MethodPost || r.URL.Path != uploadPath {
+// isUploadRequest decides whether this request targets a declared upload
+// route. Only an exact POST with multipart body is widened; a future upload
+// endpoint must be added to the route assembly explicitly.
+func isUploadRequest(r *http.Request, paths map[string]bool) bool {
+	if r.Method != http.MethodPost || !paths[r.URL.Path] {
 		return false
 	}
 	return strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")

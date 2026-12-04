@@ -20,8 +20,9 @@ DELETE FROM sessions WHERE expires_at > 0 AND expires_at <= ?;
 
 -- name: DeleteStaleSessions :exec
 DELETE FROM sessions
-WHERE (expires_at > 0 AND expires_at <= sqlc.arg(now))
-   OR (sqlc.arg(idle_cutoff) > 0 AND last_seen_at <= sqlc.arg(idle_cutoff));
+WHERE (expires_at > 0 AND expires_at <= CAST(sqlc.arg(now) AS INTEGER))
+   OR (CAST(sqlc.arg(idle_cutoff) AS INTEGER) > 0
+       AND COALESCE(NULLIF(last_seen_at, 0), created_at) <= CAST(sqlc.arg(idle_cutoff) AS INTEGER));
 
 -- name: ListSessionTokenHashesForUser :many
 SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, token_hash DESC;

@@ -16,6 +16,7 @@ import (
 	"goweb/internal/platform/settings"
 	"goweb/internal/store"
 	"goweb/internal/web/branding"
+	"goweb/internal/web/layouts"
 )
 
 // 1×1 透明 PNG，用来走真实的上传链路。
@@ -55,6 +56,11 @@ func TestBrandingUploadFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build handler: %v", err)
 	}
+	// 布局缓存是进程级全局变量，测试结束后复原，避免影响同一包里的其他用例。
+	t.Cleanup(func() {
+		layouts.SetBranding("", "")
+		layouts.SetSiteName("")
+	})
 	cookie, csrf := login(t, h, db, "admin", testPassword)
 	// 测试库种下的管理员首次登录需要改密，先清掉该标记才能访问设置页。
 	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/netip"
 	"strings"
 	"sync/atomic"
@@ -22,10 +23,11 @@ import (
 )
 
 const (
-	// MinPasswordLength and MaxPasswordBytes mirror the validation rules used
-	// at startup and on every password change.
+	// MinPasswordLength, MaxPasswordLength and MaxPasswordBytes mirror the
+	// validation rules used at startup and on every password change.
 	MinPasswordLength = 12
-	MaxPasswordBytes  = 72 // bcrypt hard limit
+	MaxPasswordLength = 32 // 产品上限，按字符数（rune）计
+	MaxPasswordBytes  = 72 // bcrypt 硬上限，按字节计
 
 	// DefaultAdminUsername is the factory account name. The initial password
 	// is generated randomly when the first database is seeded and is shown
@@ -111,8 +113,8 @@ func SetPasswordPolicy(p PasswordPolicy) {
 	if p.MinLength < 6 {
 		p.MinLength = 6
 	}
-	if p.MinLength > 128 {
-		p.MinLength = 128
+	if p.MinLength > MaxPasswordLength {
+		p.MinLength = MaxPasswordLength
 	}
 	classes, err := ParsePasswordClasses(strings.Join(p.Classes, ","))
 	if err != nil {
@@ -138,7 +140,8 @@ func PasswordPolicyHint() string {
 	for _, key := range p.Classes {
 		labels = append(labels, PasswordClassLabel(key))
 	}
-	return fmt.Sprintf("至少 %d 位，且必须包含%s，不能包含空格。", p.MinLength, strings.Join(labels, "、"))
+	return fmt.Sprintf("至少 %d 位、最多 %d 位，且必须包含%s，不能包含空格。",
+		p.MinLength, MaxPasswordLength, strings.Join(labels, "、"))
 }
 
 // ValidatePasswordStrength 用内置默认策略校验，供启动初始化和不依赖设置页
@@ -153,8 +156,12 @@ func ValidatePassword(password string, policy PasswordPolicy) error {
 	if strings.TrimSpace(password) == "" {
 		return errors.New("请输入密码")
 	}
-	if n := utf8.RuneCountInString(password); n < policy.MinLength {
+	n := utf8.RuneCountInString(password)
+	if n < policy.MinLength {
 		return fmt.Errorf("密码至少需要 %d 位，当前只有 %d 位", policy.MinLength, n)
+	}
+	if n > MaxPasswordLength {
+		return fmt.Errorf("密码最多 %d 位，当前 %d 位", MaxPasswordLength, n)
 	}
 	if len(password) > MaxPasswordBytes {
 		return fmt.Errorf("密码超过 %d 字节上限（bcrypt 限制），当前 %d 字节", MaxPasswordBytes, len(password))
@@ -401,20 +408,76 @@ func NewCSRFToken() (string, error) { return RandomToken(32) }
 func GenerateTemporaryPassword() (string, error) {
 	// 临时密码自身也要满足当前策略；设置了更长的口令时不能生成一个
 	// 连自己都通不过的密码。
+	policy := CurrentPasswordPolicy()
 	length := 18
-	if p := CurrentPasswordPolicy(); p.MinLength > length {
-		length = p.MinLength
+	if policy.MinLength > length {
+		length = policy.MinLength
 	}
-	for i := 0; i < 8; i++ {
-		password, err := RandomPasswordN(length)
+	if length > MaxPasswordLength {
+		length = MaxPasswordLength
+	}
+
+	// 每个必需类别先各取一个字符，再用密码全表补齐。这样无需盲目重试，
+	// 也不会出现「要求符号但随机 18 位刚好没抽到符号」的低概率失败。
+	out := make([]byte, 0, length)
+	for _, class := range policy.Classes {
+		alphabet := passwordClassAlphabet[class]
+		if alphabet == "" {
+			continue
+		}
+		ch, err := randomCharFrom(alphabet)
 		if err != nil {
 			return "", err
 		}
-		if err := ValidatePassword(password, CurrentPasswordPolicy()); err == nil {
-			return password, nil
-		}
+		out = append(out, ch)
 	}
-	return "", errors.New("生成临时密码失败")
+	for len(out) < length {
+		ch, err := randomCharFrom(passwordAlphabet)
+		if err != nil {
+			return "", err
+		}
+		out = append(out, ch)
+	}
+	if err := shuffleBytes(out); err != nil {
+		return "", err
+	}
+	password := string(out)
+	if err := ValidatePassword(password, policy); err != nil {
+		return "", fmt.Errorf("生成临时密码失败: %w", err)
+	}
+	return password, nil
+}
+
+// passwordAlphabet 排除 0/O、1/l/I 等易混字符，方便用户照着手抄。
+const passwordAlphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_"
+
+var passwordClassAlphabet = map[string]string{
+	ClassUpper:  "ABCDEFGHJKLMNPQRSTUVWXYZ",
+	ClassLower:  "abcdefghijkmnpqrstuvwxyz",
+	ClassDigit:  "23456789",
+	ClassSymbol: "-_",
+}
+
+func randomCharFrom(alphabet string) (byte, error) {
+	idx, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
+	if err != nil {
+		return 0, fmt.Errorf("random password: %w", err)
+	}
+	return alphabet[idx.Int64()], nil
+}
+
+// shuffleBytes 使用加密随机数做 Fisher-Yates 洗牌，避免必需类别的字符
+// 总是固定出现在前几位。
+func shuffleBytes(buf []byte) error {
+	for i := len(buf) - 1; i > 0; i-- {
+		idx, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			return fmt.Errorf("shuffle password: %w", err)
+		}
+		j := int(idx.Int64())
+		buf[i], buf[j] = buf[j], buf[i]
+	}
+	return nil
 }
 
 // RandomPassword 生成 18 位随机密码，用于首次初始化和重置管理员。
@@ -424,13 +487,12 @@ func RandomPassword() (string, error) { return RandomPasswordN(18) }
 // 字母表排除了 0/O、1/l/I 等易混字符，方便用户照着手抄。
 // 与 RandomToken 一样，随机源失败必须上抛，绝不退化成可预测的密码。
 func RandomPasswordN(length int) (string, error) {
-	const alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_"
 	if length <= 0 {
 		length = 18
 	}
 	// 字母表 59 个字符，不能整除 256，直接取模会有偏差；丢弃高位区间后
 	// 每个字符的出现概率才完全均等。
-	const limit = 256 / len(alphabet) * len(alphabet)
+	const limit = 256 / len(passwordAlphabet) * len(passwordAlphabet)
 
 	out := make([]byte, 0, length)
 	buf := make([]byte, 32)
@@ -442,7 +504,7 @@ func RandomPasswordN(length int) (string, error) {
 			if int(v) >= limit {
 				continue
 			}
-			out = append(out, alphabet[int(v)%len(alphabet)])
+			out = append(out, passwordAlphabet[int(v)%len(passwordAlphabet)])
 			if len(out) == length {
 				break
 			}

@@ -20,6 +20,7 @@ import (
 
 	"goweb/internal/app"
 	"goweb/internal/config"
+	"goweb/internal/platform/logger"
 )
 
 const (
@@ -253,34 +254,16 @@ func (w serviceWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// SystemLogger returns a slog logger backed by both the platform service log
-// and <AppDir>/data/server.log. The file is the reliable path on Windows,
-// where the Event Log adapter may register the source but leave messages empty.
+// SystemLogger returns a slog logger backed by the platform service log and
+// the same daily file used by console mode. Sharing logger.NewWithWriters keeps
+// JSON/level behaviour identical and gives service mode the 180-day cleanup
+// without a second logging implementation.
 func SystemLogger(s kservice.Service, cfg config.Config) *slog.Logger {
-	writers := make([]io.Writer, 0, 2)
+	writers := make([]io.Writer, 0, 1)
 	if l, err := s.Logger(nil); err == nil && l != nil {
 		writers = append(writers, serviceWriter{l: l})
 	}
-	if f, err := openServiceLog(cfg); err == nil {
-		writers = append(writers, f)
-	}
-	if len(writers) == 0 {
-		return slog.Default()
-	}
-	level := slog.LevelInfo
-	if cfg.AppEnv == "dev" {
-		level = slog.LevelDebug
-	}
-	return slog.New(slog.NewTextHandler(io.MultiWriter(writers...), &slog.HandlerOptions{Level: level})).
-		With("app", Name, "env", cfg.AppEnv)
-}
-
-func openServiceLog(cfg config.Config) (*os.File, error) {
-	dir := filepath.Join(cfg.AppDir, "data")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
-	}
-	return os.OpenFile(filepath.Join(dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	return logger.NewWithWriters(cfg.AppEnv, cfg.AppDir, writers...)
 }
 
 // StatusText renders a status for the CLI.

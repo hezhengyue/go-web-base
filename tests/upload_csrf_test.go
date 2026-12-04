@@ -39,7 +39,7 @@ func TestMultipartCSRFTokenIsReadFromBody(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 只有显式上传路由才放宽到 32 MiB；这里按真实上传路径发。
+	// 只有显式上传路由才放宽到 3 MiB；这里按真实上传路径发。
 	req := httptest.NewRequest(http.MethodPost, "/admin/settings/branding", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.AddCookie(cookie)

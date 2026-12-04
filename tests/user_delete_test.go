@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"goweb/internal/platform/rbac"
@@ -58,6 +59,15 @@ func TestDeleteUserCascadesSessionsAndAudits(t *testing.T) {
 	}
 	if auditRows != 1 {
 		t.Fatalf("audit delete rows = %d, want 1", auditRows)
+	}
+	var detail string
+	if err := db.QueryRowContext(ctx,
+		`SELECT detail FROM audit_logs WHERE module = 'users' AND action = 'delete' AND target_id = ?`, fmt.Sprint(victim)).
+		Scan(&detail); err != nil {
+		t.Fatalf("read audit detail: %v", err)
+	}
+	if !strings.Contains(detail, `"role_name"`) || strings.Contains(detail, `"role_code"`) {
+		t.Fatalf("delete audit detail = %s, want role_name and no internal role_code", detail)
 	}
 }
 

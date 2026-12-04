@@ -111,6 +111,29 @@ func Load() (Config, error) {
 	return c, err
 }
 
+// LoadExisting is the read-only variant for service control commands and
+// reset-admin. It must not create .env or any data directory: those commands
+// are often run as root and would otherwise leave root-owned files that the
+// unprivileged service account can no longer write.
+func LoadExisting() (Config, error) {
+	appDir, _, err := ResolveAppDir()
+	if err != nil {
+		return Config{}, err
+	}
+	dotEnvPath := filepath.Join(appDir, ".env")
+	if _, err := os.Stat(dotEnvPath); err != nil {
+		return Config{}, fmt.Errorf("应用尚未初始化（缺少 %s），请先执行 service install", dotEnvPath)
+	}
+	if err := loadDotEnv(dotEnvPath); err != nil {
+		return Config{}, err
+	}
+	c, err := LoadFrom(os.Getenv)
+	c.AppDir = appDir
+	c.DotEnvPath = dotEnvPath
+	c.SetAppDir(appDir)
+	return c, err
+}
+
 // LoadFrom validates settings from an injectable getter. It is used by tests
 // and by Load. It does not touch the filesystem and leaves AppDir/DBPath empty;
 // the caller must call SetAppDir when it needs storage paths.

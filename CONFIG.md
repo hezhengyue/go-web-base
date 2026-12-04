@@ -57,7 +57,7 @@ TLS_MODE=true
 | Session 总时限 | 默认 12 小时（系统设置可改，0 = 不设绝对时限；改小只影响新会话） |
 | Session 空闲超时 | 默认 30 分钟（系统设置可改，0 = 关闭） |
 | 单账号在线会话数 | 默认 0 不限制（系统设置可改，0–20，超出挤掉较早会话） |
-| 口令长度/必含类别/有效期 | 默认 12 位、必含大写+小写+数字（符号默认不强制）、90 天（系统设置可改：四类字符复选框，勾选即该类必须出现） |
+| 口令长度/必含类别/有效期 | 默认 12 位、最长 32 位、必含大写+小写+数字（符号默认不强制）、90 天（系统设置可改：四类字符复选框，勾选即该类必须出现） |
 | 新建账号强制改密 | 建号表单逐账号勾选，默认勾选 |
 | 审计日志保留 | 默认 180 天（系统设置可设 180–3650；启动清一次，之后每 24 小时清理；旧值 0 启动时抬到 180） |
 | 连接/读 Header 超时 | 5 秒 |
@@ -81,7 +81,7 @@ DBDSN    = file:...?..._pragma=busy_timeout(5000)&foreign_keys(1)&journal_mode(W
 CertFile = <dir>/data/certs/server.crt
 KeyFile  = <dir>/data/certs/server.key
 Branding = <dir>/data/branding/    # 管理员上传的站点 Logo 与浏览器图标
-Logs     = <dir>/data/logs/app-YYYYMMDD.log（10 MiB 轮转，旧文件 gzip，保留 30 天）
+Logs     = <dir>/data/logs/app-YYYYMMDD.log（按天分割，保留 180 天）
 ```
 
 SQLite DSN 对 Windows 路径和特殊字符做 URL 转义，并使用 `file:` URI。数据库只支持本地磁盘；WAL 不能放在 NFS/SMB，也不能多实例共享。启动时会检查数据目录所在文件系统：Linux 拒绝 NFS、CIFS/SMB、AFS、Ceph、9P、FUSE（含 SSHFS/rclone）等，并拒绝 `data/` 本身或嵌套挂载点；Windows 拒绝 UNC 路径和网络映射驱动器。

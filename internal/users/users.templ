@@ -169,7 +169,7 @@ templ NewUser(csrf string, roles []store.Role, message string) {
 				<label for="display_name">显示名</label>
 				<input id="display_name" name="display_name" type="text" autocomplete="off" required/>
 				<label for="password">初始密码</label>
-				<input id="password" name="password" type="password" autocomplete="new-password" required/>
+				<input id="password" name="password" type="password" autocomplete="new-password" maxlength="32" required/>
 				<p class="muted">{ security.PasswordPolicyHint() }</p>
 				<label class="check"><input type="checkbox" name="must_change" value="1" checked/> 首次登录必须修改密码</label>
 				<p class="muted">默认勾选：初始密码作为临时密码，登录后必须先改密；取消勾选则直接作为长期密码。</p>
@@ -237,7 +237,7 @@ templ ResetPassword(csrf string, userID int64, username string, message string) 
 			<form method="post" action={ templpkg.URL(userPath(userID, "password")) } hx-post={ templpkg.URL(userPath(userID, "password")) } hx-target="#form-errors" hx-swap="outerHTML">
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				<label for="password">新密码</label>
-				<input id="password" name="password" type="password" autocomplete="new-password" required/>
+				<input id="password" name="password" type="password" autocomplete="new-password" maxlength="32" required/>
 				<p class="muted">{ security.PasswordPolicyHint() }</p>
 				<label class="check"><input type="checkbox" name="must_change" value="1"/> 下次登录要求修改密码</label>
 				<p class="muted">勾选则把新密码当临时密码，登录后必须先改密；不勾选则直接作为长期密码。</p>
@@ -259,7 +259,7 @@ templ ResetPasswordDialog(csrf string, userID int64, username string) {
 			<form method="post" action={ templpkg.URL(userPath(userID, "password")) } hx-post={ templpkg.URL(userPath(userID, "password")) } hx-target="#dialog-errors" hx-swap="innerHTML">
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				<label for="dialog-password">新密码</label>
-				<input id="dialog-password" name="password" type="password" autocomplete="new-password" required/>
+				<input id="dialog-password" name="password" type="password" autocomplete="new-password" maxlength="32" required/>
 					<p class="muted">{ security.PasswordPolicyHint() }</p>
 				<label class="check"><input type="checkbox" name="must_change" value="1"/> 下次登录要求修改密码</label>
 				<p class="muted">勾选则把新密码当临时密码，登录后必须先改密。</p>
@@ -337,7 +337,7 @@ templ Account(csrf string, username string, displayName string, status string, r
 					<label for="current_password">当前密码</label>
 					<input id="current_password" name="current_password" type="password" autocomplete="current-password" required/>
 					<label for="new_password">新密码</label>
-					<input id="new_password" name="new_password" type="password" autocomplete="new-password" required/>
+					<input id="new_password" name="new_password" type="password" autocomplete="new-password" maxlength="32" required/>
 					<p class="muted">{ security.PasswordPolicyHint() }</p>
 					<label for="new_password_confirm">确认新密码</label>
 					<input id="new_password_confirm" name="new_password_confirm" type="password" autocomplete="new-password" required/>

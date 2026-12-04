@@ -197,10 +197,10 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 		Addr:              r.cfg.Addr,
 		Handler:           r.handler,
 		ReadHeaderTimeout: r.cfg.ConnTimeout,
-		// 5 秒只够读请求头，不够传 32 MiB 的图标/文件；正文读取单独给
-		// 60 秒，避免慢速网络下的合法上传被提前掐断。
+		// 普通表单由 RequestTimeout 限到 10 秒；品牌图片上传单独给 30 秒。
+		// WriteTimeout 必须覆盖最长的上传窗口，并留出写响应的时间。
 		ReadTimeout:  60 * time.Second,
-		WriteTimeout: r.cfg.RequestTimeout + r.cfg.ConnTimeout,
+		WriteTimeout: 40 * time.Second,
 		IdleTimeout:  60 * time.Second,
 		BaseContext:  func(net.Listener) context.Context { return runCtx },
 	}
@@ -372,6 +372,10 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 			return 0
 		})
 		sm.SetMaxSessionsProvider(st.MaxSessionsPerUser)
+		// 站点名称与品牌图片只在这里同步：设置页保存、恢复默认或 API 更新
+		// 都会走 Load → notify，不需要各 handler 再抄一遍。
+		layouts.SetSiteName(st.Get("site_name"))
+		layouts.SetBranding(st.Get("site_logo"), st.Get("site_favicon"))
 	})
 	// 先把登记表里缺失的键写进库（只补缺、不覆盖），再读缓存：这样首次启动
 	// 就有完整的一行一配置，备份数据库时设置跟着走。
@@ -381,9 +385,6 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	if err := settingsStore.Load(context.Background()); err != nil {
 		return nil, fmt.Errorf("load settings: %w", err)
 	}
-	// 站点名称与品牌图片由系统设置决定；缓存一份供布局渲染，保存后立即刷新。
-	layouts.SetSiteName(settingsStore.Get("site_name"))
-	layouts.SetBranding(settingsStore.Get("site_logo"), settingsStore.Get("site_favicon"))
 
 	authH := auth.New(db, q, sm, rec, settingsStore, loginLimiter, cfg, log)
 	usersH := users.New(db, q, sm, rec, cfg, log)
@@ -458,14 +459,18 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	// ID, and only THEN install the access logger so it can read both values
 	// from the context. RequestLogger stays outside Recover so the recovery
 	// middleware still sees the shared statusRecorder.
+	// 上传路由由这里显式声明，body 上限和超时都据此放宽；新增上传入口
+	// 必须同时加到这个列表，不能靠中间件猜路径。
+	const brandingUploadPath = "/admin/settings/branding"
+	uploadPaths := []string{brandingUploadPath}
 	chain := middleware.Chain(business,
 		middleware.ClientIP(isTrusted),
 		middleware.RequestID(log, isTrusted),
 		middleware.RequestLogger(log),
 		middleware.Recover(log),
 		middleware.SecurityHeaders(cfg.CookieSecure),
-		middleware.MaxBody(cfg.MaxBodyBytes),
-		middleware.RequestTimeout(cfg.RequestTimeout),
+		middleware.MaxBody(cfg.MaxBodyBytes, uploadPaths...),
+		middleware.RequestTimeoutWithUpload(cfg.RequestTimeout, 30*time.Second, uploadPaths...),
 		middleware.CrossOrigin(cop),
 		middleware.RateLimit(limiter),
 		middleware.SessionLoad(sm, log),
