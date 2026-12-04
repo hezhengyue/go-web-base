@@ -1652,7 +1652,7 @@ func RoleList(roles []store.Role, perms map[int64][]string) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 144, "<h1>角色与权限</h1><p class=\"muted\">每个业务模块只有「无权限 / 只读 / 管理」三个级别，管理自动包含只读。角色与权限的对应关系保存在数据库，保存后立即对该角色下的所有账号生效。</p><div class=\"card\"><div class=\"acts\" style=\"margin-bottom:12px\"><a class=\"btn secondary\" href=\"/admin/roles/new\">新建角色</a> <a class=\"btn secondary\" href=\"/admin/users\">去用户管理分配角色</a></div><table><thead><tr><th>角色名称</th><th>权限</th><th>说明</th><th>操作</th></tr></thead> <tbody>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 144, "<h1>角色与权限</h1><p class=\"muted\">每个业务模块只有「无权限 / 只读 / 管理」三个级别，管理自动包含只读。角色与权限的对应关系保存在数据库，保存后立即对该角色下的所有账号生效。</p><div class=\"card\"><div class=\"acts role-actions\"><a class=\"btn secondary\" href=\"/admin/roles/new\">新建角色</a> <a class=\"btn secondary\" href=\"/admin/users\">去用户管理分配角色</a></div><table><thead><tr><th>角色名称</th><th>权限</th><th>说明</th><th>操作</th></tr></thead> <tbody>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

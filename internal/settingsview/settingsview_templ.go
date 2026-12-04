@@ -77,7 +77,7 @@ func Form(csrf string, items []settings.Item, canWrite bool, message string) tem
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</nav><p class=\"settings-nav-tip\">保存后立即生效<br>无需重启进程</p></aside><main class=\"settings-main\"><p class=\"muted settings-tip\">配置按功能分组，修改后点底部「保存设置」即可生效。</p>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</nav><p class=\"settings-nav-tip\">保存后立即生效<br>无需重启进程</p></aside><div class=\"settings-main\"><p class=\"muted settings-tip\">配置按功能分组，修改后点底部「保存设置」即可生效。</p>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -192,7 +192,7 @@ func Form(csrf string, items []settings.Item, canWrite bool, message string) tem
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "</div></main></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "</div></div></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

@@ -381,7 +381,7 @@ templ RoleList(roles []store.Role, perms map[int64][]string) {
 	<h1>角色与权限</h1>
 	<p class="muted">每个业务模块只有「无权限 / 只读 / 管理」三个级别，管理自动包含只读。角色与权限的对应关系保存在数据库，保存后立即对该角色下的所有账号生效。</p>
 	<div class="card">
-		<div class="acts" style="margin-bottom:12px">
+		<div class="acts role-actions">
 			<a class="btn secondary" href="/admin/roles/new">新建角色</a>
 			<a class="btn secondary" href="/admin/users">去用户管理分配角色</a>
 		</div>

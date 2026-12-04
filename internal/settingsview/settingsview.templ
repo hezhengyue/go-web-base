@@ -27,7 +27,7 @@ templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 			</nav>
 			<p class="settings-nav-tip">保存后立即生效<br/>无需重启进程</p>
 		</aside>
-		<main class="settings-main">
+		<div class="settings-main">
 			<p class="muted settings-tip">配置按功能分组，修改后点底部「保存设置」即可生效。</p>
 			@components.Errors(message)
 			<form id="settings-form" method="post" action="/admin/settings">
@@ -67,7 +67,7 @@ templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 					<p class="muted">当前账号只有查看权限（settings:read）。</p>
 				}
 			</div>
-		</main>
+		</div>
 	</div>
 }
 
