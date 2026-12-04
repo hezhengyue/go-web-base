@@ -3,6 +3,7 @@ package auditview
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -14,10 +15,15 @@ import (
 	"goweb/internal/store"
 	"goweb/internal/web/components"
 	"goweb/internal/web/httpx"
+	"goweb/internal/web/labels"
 	"goweb/internal/web/layouts"
 )
 
 const pageSize = 20
+
+// exportLimit 是单次导出的行数上限：给筛选条件留出收窄空间，也避免把
+// 一次请求的全部结果都堆进内存。超出时请用日期或关键词缩小范围。
+const exportLimit = 20000
 
 // Handler serves the audit log.
 type Handler struct {
@@ -32,6 +38,7 @@ func New(q store.Querier, log *slog.Logger) *Handler { return &Handler{q: q, log
 func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/audit", h.list)
+	mux.HandleFunc("GET /admin/audit/export", h.export)
 	return mux
 }
 
@@ -137,5 +144,74 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	view := List(rows, names, q, eventType, outcome, from, to, page, totalPages, count)
 	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("审计日志", r.URL.Path, s, view)); err != nil {
 		h.log.Error("render audit", "error", err)
+	}
+}
+
+// csvSafe 防止 Excel 公式注入：以 = + - @ 开头（含制表符/回车）的单元格
+// 前加单引号，让 Excel 当作文本而不是公式执行。审计里的操作者、目标名、
+// 明细都可能来自用户输入，必须过一遍。
+func csvSafe(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
+}
+
+// export 按页面当前的筛选条件导出 CSV，格式含 UTF-8 BOM，Excel 直接打开
+// 不会乱码。权限与列表页一致，只读即可导出。
+func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
+	values := r.URL.Query()
+	q, eventType, outcome := values.Get("q"), values.Get("event_type"), values.Get("outcome")
+	createdFrom, createdTo := dayRange(values.Get("from"), values.Get("to"))
+	rows, err := h.q.ListAuditLogsFiltered(r.Context(), store.ListAuditLogsFilteredParams{
+		Q: q, EventType: eventType, Outcome: outcome,
+		CreatedFrom: createdFrom, CreatedTo: createdTo,
+		Limit: exportLimit, Offset: 0,
+	})
+	if err != nil {
+		h.log.Error("audit export query", "error", err)
+		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
+		return
+	}
+	names := h.resolveTargets(r.Context(), rows)
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition",
+		`attachment; filename="audit-`+time.Now().Format("20060102-150405")+`.csv"`)
+	w.Header().Set("Cache-Control", "no-store")
+	// BOM 必须在 csv.Writer 之前直接写入，否则会落在第一个引号字段里面。
+	if _, err := w.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
+		return
+	}
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"时间", "事件类型", "模块", "动作", "结果", "操作者", "来源IP", "目标类型", "目标", "明细"})
+	for _, row := range rows {
+		target := ""
+		if row.TargetType != "" {
+			target = labels.TargetType(row.TargetType)
+			if name := names[row.TargetType+":"+row.TargetID]; name != "" {
+				target += " " + name
+			}
+		}
+		_ = cw.Write([]string{
+			time.Unix(row.CreatedAt, 0).Format("2006-01-02 15:04:05"),
+			labels.EventType(row.EventType),
+			labels.ModuleFor(row.EventType, row.Module),
+			labels.Action(row.Action),
+			labels.Outcome(row.Outcome),
+			csvSafe(row.ActorName),
+			csvSafe(row.Ip),
+			csvSafe(labels.TargetType(row.TargetType)),
+			csvSafe(target),
+			csvSafe(labels.Detail(row.Detail)),
+		})
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		h.log.Error("audit export write", "error", err)
 	}
 }

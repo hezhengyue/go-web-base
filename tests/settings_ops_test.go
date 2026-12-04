@@ -85,7 +85,8 @@ func TestMaxSessionsPerUserPrunesOldest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := sm.Create(ctx, user.ID, "", "second"); err != nil {
+	second, _, err := sm.Create(ctx, user.ID, "", "second")
+	if err != nil {
 		t.Fatal(err)
 	}
 	third, _, err := sm.Create(ctx, user.ID, "", "third")
@@ -100,11 +101,19 @@ func TestMaxSessionsPerUserPrunesOldest(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("sessions = %d, want 2", count)
 	}
-	if _, err := sm.GetSession(ctx, first); err != nil {
-		t.Fatalf("oldest session should be pruned: %v", err)
-	}
 	if _, err := sm.GetSession(ctx, third); err != nil {
 		t.Fatalf("newest session must survive: %v", err)
+	}
+	// 裁剪先于插入执行，旧会话保留哪一个由创建时间决定；同一秒内可能按
+	// token 排序，因此只断言两个旧会话不会同时留下。
+	var alive int
+	for _, token := range []string{first, second} {
+		if _, err := sm.GetSession(ctx, token); err == nil {
+			alive++
+		}
+	}
+	if alive != 1 {
+		t.Fatalf("old sessions alive = %d, want 1", alive)
 	}
 }
 

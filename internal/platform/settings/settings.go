@@ -191,11 +191,11 @@ var definitions = []Definition{
 	},
 	{
 		Key: "audit_retention_days", Label: "审计日志保留天数",
-		Help:    "超过该天数的审计日志每天自动清理；0 表示永久保留（默认）。清理动作本身会记一条审计。",
+		Help:    "最短 180 天（半年），最长 3650 天；每天自动清理超过保留期的记录，清理动作本身会记一条审计。",
 		Kind:    KindInt,
-		Min:     0,
+		Min:     180,
 		Max:     3650,
-		Default: "0",
+		Default: "180",
 		Group:   GroupAudit,
 	},
 }
@@ -285,10 +285,24 @@ func EnsureDefaults(ctx context.Context, q *store.Queries, log *slog.Logger) (in
 		return 0, fmt.Errorf("list settings: %w", err)
 	}
 	have := make(map[string]bool, len(rows))
+	added := 0
 	for _, row := range rows {
 		have[row.Key] = true
+		// 审计保留从「0 = 永久」改成最短 180 天：历史 0 或小于下限的值在启动时
+		// 抬到 180，否则设置页会显示一个既保存不了、清理任务也不会采用的值。
+		if row.Key == "audit_retention_days" {
+			if n, err := strconv.Atoi(strings.TrimSpace(row.Value)); err == nil && n < 180 {
+				if err := q.UpsertSetting(ctx, store.UpsertSettingParams{
+					Key: row.Key, Value: "180", UpdatedAt: row.UpdatedAt,
+				}); err != nil {
+					return added, fmt.Errorf("normalise %s: %w", row.Key, err)
+				}
+				if log != nil {
+					log.Info("audit retention normalised", "from", row.Value, "to", 180)
+				}
+			}
+		}
 	}
-	added := 0
 	for _, d := range definitions {
 		if have[d.Key] {
 			continue
@@ -414,9 +428,9 @@ func (s *Store) MaxSessionsPerUser() int {
 	return s.getIntRange("max_sessions_per_user", 0, 0, 20)
 }
 
-// AuditRetentionDays 返回审计日志保留天数；0 表示永久保留。
+// AuditRetentionDays 返回审计日志保留天数；范围 180–3650，历史 0 值按下限 180 处理。
 func (s *Store) AuditRetentionDays() int {
-	return s.getIntRange("audit_retention_days", 0, 0, 3650)
+	return s.getIntRange("audit_retention_days", 180, 180, 3650)
 }
 
 // ForceFirstLoginChange 返回新建账号是否强制首次改密；默认开启。

@@ -39,6 +39,7 @@ templ List(rows []store.AuditLog, names map[string]string, q string, eventType s
 			</div>
 			<div class="acts">
 				<button type="submit">筛选</button>
+				<a class="btn secondary" href={ exportPath(q, eventType, outcome, from, to) } title="按当前筛选导出 CSV，最多最近 20000 条；超出时请用日期缩小范围">导出 CSV</a>
 				<a class="btn secondary" href="/admin/audit" title="清除全部筛选">默认</a>
 			</div>
 		</form>
@@ -86,5 +87,29 @@ templ List(rows []store.AuditLog, names map[string]string, q string, eventType s
 		</table>
 		@components.Pagination("/admin/audit", url.Values{"q": {q}, "event_type": {eventType}, "outcome": {outcome}, "from": {from}, "to": {to}}, page, totalPages)
 	</div>
+}
+
+// exportPath 拼出带上当前筛选条件的导出地址；空条件不写进查询串。
+func exportPath(q, eventType, outcome, from, to string) string {
+	values := url.Values{}
+	if q != "" {
+		values.Set("q", q)
+	}
+	if eventType != "" {
+		values.Set("event_type", eventType)
+	}
+	if outcome != "" {
+		values.Set("outcome", outcome)
+	}
+	if from != "" {
+		values.Set("from", from)
+	}
+	if to != "" {
+		values.Set("to", to)
+	}
+	if encoded := values.Encode(); encoded != "" {
+		return "/admin/audit/export?" + encoded
+	}
+	return "/admin/audit/export"
 }
 

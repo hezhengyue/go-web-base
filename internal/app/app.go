@@ -261,7 +261,7 @@ func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 }
 
 // purgeAuditLogs 按「审计日志保留天数」清理过期记录：启动时先跑一次，
-// 之后每 24 小时一次。保留天数为 0（默认）时什么都不做，保持永久保留语义。
+// 之后每 24 小时一次。保留天数下限 180 天，读取时会把历史 0 值抬到 180。
 // 清理动作本身写一条审计，方便回答「什么时候清过、删了多少」。
 func purgeAuditLogs(ctx context.Context, db *sql.DB, log *slog.Logger) {
 	q := store.New(db)
@@ -376,6 +376,7 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	authRoutes := authH.Routes()
 	usersRoutes := usersH.Routes()
 	settingsRoutes := settingsH.Routes()
+	auditRoutes := auditH.Routes()
 
 	business := http.NewServeMux()
 	authOnly := func(h http.Handler) http.Handler { return middleware.Require(sm, rec, "")(h) }
@@ -425,7 +426,8 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /admin/roles/{id}", adminOnly(usersRoutes))
 	business.Handle("POST /admin/roles/{id}", adminOnly(usersRoutes))
 	business.Handle("POST /admin/roles/{id}/delete", adminOnly(usersRoutes))
-	business.Handle("GET /admin/audit", need(rbac.PermAuditRead, auditH.Routes()))
+	business.Handle("GET /admin/audit", need(rbac.PermAuditRead, auditRoutes))
+	business.Handle("GET /admin/audit/export", need(rbac.PermAuditRead, auditRoutes))
 	// 系统设置：读权限看表单，写权限才能保存或恢复默认。保存立即生效，无需重启。
 	business.Handle("GET /admin/settings", need(rbac.PermSettingsRead, settingsRoutes))
 	business.Handle("POST /admin/settings", need(rbac.PermSettingsWrite, settingsRoutes))

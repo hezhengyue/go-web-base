@@ -165,7 +165,7 @@ func groupIntro(name string) string {
 	case settings.GroupSession:
 		return "太久没有操作就自动注销；会话总时限与单账号会话数也在这一组，0 都表示不限制。"
 	case settings.GroupAudit:
-		return "审计日志默认永久保留；设置保留天数后每天自动清理过期记录，清理动作本身也会留下审计。"
+		return "审计日志默认保留 180 天（半年），可设 180–3650 天；每天自动清理过期记录，清理动作本身也会留下审计。旧版本的「0 = 永久保留」会在启动时自动抬到 180 天。"
 	default:
 		return ""
 	}
