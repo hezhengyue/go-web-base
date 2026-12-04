@@ -38,6 +38,7 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 			<script src={ static.Asset("dialog.js") } defer></script>
 			<script src={ static.Asset("toast.js") } defer></script>
 			<script src={ static.Asset("submit.js") } defer></script>
+			<script src={ static.Asset("nav.js") } defer></script>
 		</head>
 		<body hx-headers={ fmt.Sprintf(`{"X-CSRF-Token":%q}`, s.CSRF) }>
 			<header class="top">
@@ -49,7 +50,7 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 					}
 				</span>
 				if s.Authenticated() {
-					<nav class="nav" aria-label="主导航">
+					<nav class="nav" id="main-nav" aria-label="主导航">
 						for _, g := range NavGroups(s) {
 							if g.Visible() {
 								if g.Key == GroupAdmin && HasMainNav(s) {
@@ -68,8 +69,12 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 							<button type="submit" class="secondary">退出</button>
 						</form>
 					</div>
+					<button type="button" class="nav-collapse" data-nav-toggle aria-controls="main-nav" aria-expanded="true" aria-label="收起导航" title="收起导航">‹</button>
 				}
 			</header>
+			if s.Authenticated() {
+				<button type="button" class="nav-open" data-nav-toggle aria-controls="main-nav" aria-expanded="false" aria-label="展开导航" title="展开导航">☰</button>
+			}
 			<main class="wrap">
 				<div id="toast-stack" class="toast-stack" aria-live="polite">
 					if n := flash.Lookup(s.Flash); n.Text != "" {
