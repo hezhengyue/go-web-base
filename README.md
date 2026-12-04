@@ -125,15 +125,7 @@ Linux：
 sudo -u goweb /opt/goweb/server reset-admin admin
 ```
 
-默认生成随机临时密码，撤销该账号全部旧会话，下次登录强制改密。临时密码只在命令输出中显示一次。
-
-需要直接指定密码时，用 `--password-stdin` 从标准输入读一行，密码不会出现在命令行参数、进程列表或 shell history：
-
-```powershell
-.\server.exe reset-admin admin --password-stdin
-```
-
-自定义密码会按当前系统设置里的长度/类别策略校验，校验通过后不再强制下次改密。非超级管理员账号会被拒绝。
+默认生成随机临时密码，撤销该账号全部旧会话，下次登录强制改密。临时密码只在命令输出中显示一次；`reset-admin` 不接受自定义密码参数，避免固定密码进入命令历史或进程列表。非超级管理员账号会被拒绝。
 
 ## 构建与测试
 

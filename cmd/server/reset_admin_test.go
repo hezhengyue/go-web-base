@@ -4,31 +4,30 @@ import "testing"
 
 func TestParseResetAdminArgs(t *testing.T) {
 	cases := []struct {
-		name      string
-		args      []string
-		wantUser  string
-		wantStdin bool
-		wantErr   bool
+		name     string
+		args     []string
+		wantUser string
+		wantErr  bool
 	}{
 		{name: "default", args: nil, wantUser: "admin"},
 		{name: "username", args: []string{"ops"}, wantUser: "ops"},
-		{name: "stdin last", args: []string{"admin", "--password-stdin"}, wantUser: "admin", wantStdin: true},
-		{name: "stdin first", args: []string{"--password-stdin", "ops"}, wantUser: "ops", wantStdin: true},
 		{name: "blank username falls back", args: []string{"  "}, wantUser: "admin"},
+		// 不再接受任何密码参数：固定密码会进 shell history / 进程列表。
+		{name: "password stdin rejected", args: []string{"admin", "--password-stdin"}, wantErr: true},
 		{name: "unknown flag", args: []string{"--password"}, wantErr: true},
 		{name: "two usernames", args: []string{"a", "b"}, wantErr: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			user, stdin, err := parseResetAdminArgs(tc.args)
+			user, err := parseResetAdminArgs(tc.args)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
 			}
 			if tc.wantErr {
 				return
 			}
-			if user != tc.wantUser || stdin != tc.wantStdin {
-				t.Fatalf("got (%q,%v), want (%q,%v)", user, stdin, tc.wantUser, tc.wantStdin)
+			if user != tc.wantUser {
+				t.Fatalf("user = %q, want %q", user, tc.wantUser)
 			}
 		})
 	}
