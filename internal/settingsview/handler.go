@@ -85,6 +85,13 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 			if vs := r.PostForm[d.Key]; len(vs) > 0 {
 				values[d.Key] = vs[len(vs)-1]
 			}
+		} else if d.Kind == settings.KindClassList {
+			// 页面用空隐藏字段标记「这一项被提交了」：全部取消勾选时，
+			// 拼接结果为空串，交给 Update 报「至少勾选一类」；表单没带
+			// 这一项（例如只更新单个配置）时保持原值不动。
+			if r.PostForm.Has(d.Key) {
+				values[d.Key] = strings.Join(r.PostForm[d.Key], ",")
+			}
 		} else if r.PostForm.Has(d.Key) {
 			values[d.Key] = r.PostFormValue(d.Key)
 		}

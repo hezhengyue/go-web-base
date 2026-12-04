@@ -45,6 +45,9 @@ const (
 	// 复选框不勾选时浏览器不会提交该字段，所以保存逻辑要把「未提交」按
 	// 关闭处理，不能沿用文本框「留空=恢复默认」的规则。
 	KindBool = "bool"
+	// KindClassList 是字符类别多选：值存逗号分隔的 upper,lower,digit,symbol，
+	// 界面用四个复选框，表示「这些类别必须出现」。
+	KindClassList = "classes"
 )
 
 // Definition 登记一个配置项：键、中文名、帮助文案、类型、长度上限、默认值。
@@ -129,13 +132,6 @@ var definitions = []Definition{
 		Group:   GroupLogin,
 	},
 	{
-		Key: "force_first_login_change", Label: "新建账号强制首次改密",
-		Help:    "开启时，管理员新建的账号首次登录必须先修改密码；关闭则新建账号的密码可直接长期使用。",
-		Kind:    KindBool,
-		Default: "1",
-		Group:   GroupPassword,
-	},
-	{
 		Key: "password_min_length", Label: "口令最短长度",
 		Help:    "新建账号、重置密码、自助改密都按此校验；建议不少于 12 位。",
 		Kind:    KindInt,
@@ -145,12 +141,10 @@ var definitions = []Definition{
 		Group:   GroupPassword,
 	},
 	{
-		Key: "password_min_classes", Label: "口令最少字符类别",
-		Help:    "大写字母、小写字母、数字、符号四类中至少要包含几类；设为 1 表示只校验长度。",
-		Kind:    KindInt,
-		Min:     1,
-		Max:     4,
-		Default: "3",
+		Key: "password_classes", Label: "口令必须包含的字符类别",
+		Help:    "勾选所有必须出现的类别，至少勾选一类；未勾选的类别不强制出现。",
+		Kind:    KindClassList,
+		Default: "upper,lower,digit",
 		Group:   GroupPassword,
 	},
 	{
@@ -407,8 +401,14 @@ func (s *Store) LoginLockMinutes() int {
 // PasswordMinLength 返回口令长度下限；非法值回落到 12。
 func (s *Store) PasswordMinLength() int { return s.getIntRange("password_min_length", 12, 6, 128) }
 
-// PasswordMinClasses 返回必须包含的字符类别数（1-4）；非法值回落到 3。
-func (s *Store) PasswordMinClasses() int { return s.getIntRange("password_min_classes", 3, 1, 4) }
+// PasswordClasses 返回必须包含的字符类别；解析失败回落到内置默认。
+func (s *Store) PasswordClasses() []string {
+	classes, err := security.ParsePasswordClasses(s.Get("password_classes"))
+	if err != nil {
+		return security.DefaultPasswordPolicy().Classes
+	}
+	return classes
+}
 
 // PasswordValidDays 返回口令有效期天数；0 表示不限制。
 func (s *Store) PasswordValidDays() int { return s.getIntRange("password_valid_days", 90, 0, 3650) }
@@ -431,11 +431,6 @@ func (s *Store) MaxSessionsPerUser() int {
 // AuditRetentionDays 返回审计日志保留天数；范围 180–3650，历史 0 值按下限 180 处理。
 func (s *Store) AuditRetentionDays() int {
 	return s.getIntRange("audit_retention_days", 180, 180, 3650)
-}
-
-// ForceFirstLoginChange 返回新建账号是否强制首次改密；默认开启。
-func (s *Store) ForceFirstLoginChange() bool {
-	return s.Get("force_first_login_change") != "0"
 }
 
 func (s *Store) getInt(key string, fallback int) int {
@@ -528,6 +523,15 @@ func Update(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 			default:
 				return nil, fmt.Errorf("%w：%s只能是开或关", ErrInvalidSetting, d.Label)
 			}
+			continue
+		}
+		// 字符类别：校验未知值并按固定顺序规范化；空选是非法输入。
+		if d.Kind == KindClassList {
+			classes, err := security.ParsePasswordClasses(v)
+			if err != nil {
+				return nil, fmt.Errorf("%w：%s：%v", ErrInvalidSetting, d.Label, err)
+			}
+			normalised[key] = strings.Join(classes, ",")
 			continue
 		}
 		// 留空表示"恢复默认值"：与帮助文案「留空会回退为 GoWeb」保持一致，

@@ -166,7 +166,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if _, err := CreateUserTx(r.Context(), h.db, h.q, h.log, CreateUserInput{
 		Username: r.PostFormValue("username"), DisplayName: r.PostFormValue("display_name"),
 		Password: r.PostFormValue("password"), RoleID: formRoleID(r),
-		Actor: h.actor(r),
+		// 复选框默认勾选；不勾选时浏览器不提交该字段，按「长期密码」处理。
+		SkipFirstLoginChange: r.PostFormValue("must_change") != "1",
+		Actor:                h.actor(r),
 	}); err != nil {
 		h.writeError(w, r, err)
 		return

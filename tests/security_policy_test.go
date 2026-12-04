@@ -23,10 +23,10 @@ func TestPasswordPolicyFromSettings(t *testing.T) {
 	}
 	t.Cleanup(func() { security.SetPasswordPolicy(security.DefaultPasswordPolicy()) })
 
-	// 收紧到 16 位 + 四类字符齐全。
+	// 收紧到 16 位，并勾选四类字符（勾选 = 该类必须出现）。
 	form := url.Values{
-		"password_min_length":  {"16"},
-		"password_min_classes": {"4"},
+		"password_min_length": {"16"},
+		"password_classes":    {"upper", "lower", "digit", "symbol"},
 	}
 	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("save policy = %d %s", rec.Code, rec.Body.String())
@@ -45,6 +45,19 @@ func TestPasswordPolicyFromSettings(t *testing.T) {
 		t.Fatalf("error message does not follow policy: %s", rec.Body.String())
 	}
 
+	// 16 位但缺大写和符号：类别校验必须逐项报出缺哪类。
+	missing := url.Values{
+		"username": {"policy0"}, "display_name": {"策略用户0"},
+		"password": {"abcdefgh12345678"}, "role_id": {""},
+	}
+	rec = request(h, http.MethodPost, "/admin/users", strings.NewReader(missing.Encode()), cookie, csrf, false)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("password missing classes = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "密码必须包含大写字母、符号") {
+		t.Fatalf("class error message = %s", rec.Body.String())
+	}
+
 	// 16 位、四类齐全：通过并跳回列表。
 	good := url.Values{
 		"username": {"policy2"}, "display_name": {"策略用户2"},
@@ -52,6 +65,26 @@ func TestPasswordPolicyFromSettings(t *testing.T) {
 	}
 	if rec := request(h, http.MethodPost, "/admin/users", strings.NewReader(good.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("compliant password = %d, want 303: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestPasswordClassesRequireAtLeastOne 验证四个复选框全部取消时保存被拒：
+// 页面用空隐藏字段提交，handler 拼成空串，Update 必须报「至少勾选一类」。
+func TestPasswordClassesRequireAtLeastOne(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"password_classes": {""}}
+	rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty class selection = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "至少需要勾选一类字符") {
+		t.Fatalf("empty class error message = %s", rec.Body.String())
 	}
 }
 
@@ -66,7 +99,7 @@ func TestPasswordPolicyHintFollowsSettings(t *testing.T) {
 	}
 	t.Cleanup(func() { security.SetPasswordPolicy(security.DefaultPasswordPolicy()) })
 
-	form := url.Values{"password_min_length": {"16"}, "password_min_classes": {"4"}}
+	form := url.Values{"password_min_length": {"16"}, "password_classes": {"upper", "lower", "digit", "symbol"}}
 	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("save policy = %d", rec.Code)
 	}
@@ -77,7 +110,7 @@ func TestPasswordPolicyHintFollowsSettings(t *testing.T) {
 	if !strings.Contains(page.Body.String(), "至少 16 位") {
 		t.Fatalf("account page hint is stale: %s", page.Body.String())
 	}
-	if !strings.Contains(page.Body.String(), "至少包含 4 类") {
+	if !strings.Contains(page.Body.String(), "必须包含大写字母、小写字母、数字、符号") {
 		t.Fatalf("account page class hint is stale")
 	}
 }

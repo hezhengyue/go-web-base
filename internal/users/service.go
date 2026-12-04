@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"goweb/internal/platform/audit"
@@ -18,19 +17,6 @@ import (
 	"goweb/internal/platform/session"
 	"goweb/internal/store"
 )
-
-// forceFirstChange 表示「管理员新建的账号首次登录必须改密」。
-// 由系统设置注入：默认开启，设置页关掉后建号直接写 must_change_password=0。
-// 用原子变量而不是把 *settings.Store 塞进服务层，保持 users 不依赖设置模块。
-var forceFirstChange atomic.Bool
-
-func init() { forceFirstChange.Store(true) }
-
-// SetForceFirstLoginChange 更新「新建账号强制首次改密」开关，设置保存后立即生效。
-func SetForceFirstLoginChange(on bool) { forceFirstChange.Store(on) }
-
-// ForceFirstLoginChange 返回当前开关值。
-func ForceFirstLoginChange() bool { return forceFirstChange.Load() }
 
 // Sentinel errors map cleanly onto 4xx responses.
 var (
@@ -186,7 +172,10 @@ type CreateUserInput struct {
 	Password    string
 	// RoleID 是建号时同时分配的角色主键，0 表示暂不分配。
 	RoleID int64
-	Actor  Actor
+	// SkipFirstLoginChange 为 true 表示这个账号拿到的是长期密码，不强制
+	// 首次改密；默认 false（强制改密），与模板原有行为一致。
+	SkipFirstLoginChange bool
+	Actor                Actor
 }
 
 // CreateUserTx writes users + user_roles + audit_logs in one transaction.
@@ -231,9 +220,11 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		}
 	}
 	now := time.Now().Unix()
-	mustChange := int64(0)
-	if ForceFirstLoginChange() {
-		mustChange = 1
+	// 管理员建号默认给临时密码：首次登录必须改密。取消勾选「首次登录必须
+	// 修改密码」时，才把初始密码当长期密码使用。
+	mustChange := int64(1)
+	if in.SkipFirstLoginChange {
+		mustChange = 0
 	}
 	user, err := qt.CreateUser(ctx, store.CreateUserParams{
 		Username: in.Username, DisplayName: in.DisplayName,

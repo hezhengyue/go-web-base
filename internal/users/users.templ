@@ -171,6 +171,8 @@ templ NewUser(csrf string, roles []store.Role, message string) {
 				<label for="password">初始密码</label>
 				<input id="password" name="password" type="password" autocomplete="new-password" required/>
 				<p class="muted">{ security.PasswordPolicyHint() }</p>
+				<label class="check"><input type="checkbox" name="must_change" value="1" checked/> 首次登录必须修改密码</label>
+				<p class="muted">默认勾选：初始密码作为临时密码，登录后必须先改密；取消勾选则直接作为长期密码。</p>
 				<label for="role">角色</label>
 				<select id="role" name="role_id">
 					<option value="">暂不分配</option>

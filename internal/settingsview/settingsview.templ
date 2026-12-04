@@ -2,55 +2,72 @@ package settingsview
 
 import (
 	"strconv"
+	"strings"
 
+	"goweb/internal/platform/security"
 	"goweb/internal/platform/settings"
 	"goweb/internal/web/components"
 )
 
-// Form 是系统设置页。配置按功能分组，每组一张卡片：
+// Form 是系统设置页。左侧是分组导航，右侧按功能分组渲染卡片，字段用自适应
+// 两列网格排布，底部是吸底的保存条。
 //
-//   - 站点与品牌：站点名、Logo、浏览器图标（图片走各自的 multipart 上传）；
-//   - 登录防护、口令策略、会话安全：普通输入项。
-//
-// 输入框通过 form="settings-form" 归属到页面顶部的同一张表单：HTML 允许
-// input 写在 form 之外，用 form 属性指定归属。这样图片上传表单可以和普通
-// 输入项交错排版，同时保留“一次保存全部文字配置”的行为。
+// 输入框通过 form="settings-form" 归属到顶部空表单：HTML 允许 input 写在
+// form 之外，用 form 属性指定归属。这样图片上传表单可以和普通输入项交错
+// 排版，同时保留“一次保存全部文字配置”的行为。
 templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 	<h1>系统设置</h1>
-	<div class="page-mid">
-		<p class="muted settings-tip">配置按功能分组，保存后立即生效，无需重启进程。</p>
-		@components.Errors(message)
-		<form id="settings-form" method="post" action="/admin/settings">
-			<input type="hidden" name="_csrf" value={ csrf }/>
-		</form>
-		for _, g := range groupItems(items) {
-			<div class="card settings-group">
-				<h2>{ g.Name }</h2>
-				<p class="muted settings-group-intro">{ groupIntro(g.Name) }</p>
-				for _, it := range g.Items {
-					if it.Kind == settings.KindImage {
-						@imageSetting(csrf, it, canWrite)
-					} else {
-						@textSetting(it, canWrite)
-					}
+	<div class="settings-shell">
+		<aside class="settings-nav">
+			<div class="settings-nav-title">设置分组</div>
+			<nav>
+				for i, g := range groupItems(items) {
+					<a href={ "#settings-group-" + strconv.Itoa(i) }>{ g.Name }</a>
+				}
+			</nav>
+			<p class="settings-nav-tip">保存后立即生效<br/>无需重启进程</p>
+		</aside>
+		<main class="settings-main">
+			<p class="muted settings-tip">配置按功能分组，修改后点底部「保存设置」即可生效。</p>
+			@components.Errors(message)
+			<form id="settings-form" method="post" action="/admin/settings">
+				<input type="hidden" name="_csrf" value={ csrf }/>
+			</form>
+			for i, g := range groupItems(items) {
+				<section class="card settings-group" id={ "settings-group-" + strconv.Itoa(i) }>
+					<div class="settings-group-head">
+						<h2>{ g.Name }</h2>
+						<p class="muted">{ groupIntro(g.Name) }</p>
+					</div>
+					<div class="settings-fields">
+						for _, it := range g.Items {
+							if it.Kind == settings.KindImage {
+								@imageSetting(csrf, it, canWrite)
+							} else {
+								@textSetting(it, canWrite)
+							}
+						}
+					</div>
+				</section>
+			}
+			<div class="card settings-savebar">
+				<div class="settings-savebar-text">
+					<strong>保存设置</strong>
+					<p class="muted">「恢复默认配置」会清空上面所有分组，已上传的图片也会删除。</p>
+				</div>
+				if canWrite {
+					<div class="settings-acts">
+						<form method="post" action="/admin/settings/reset" data-confirm="确认把所有系统设置恢复为默认值？当前的白名单、锁定策略、站点名称和已上传的图标都会被清除。" data-confirm-tone="danger">
+							<input type="hidden" name="_csrf" value={ csrf }/>
+							<button type="submit" class="secondary">恢复默认配置</button>
+						</form>
+						<button type="submit" form="settings-form">保存设置</button>
+					</div>
+				} else {
+					<p class="muted">当前账号只有查看权限（settings:read）。</p>
 				}
 			</div>
-		}
-		<div class="card">
-			<h2>默认值与保存</h2>
-			<p class="muted">「恢复默认配置」会把上面所有分组清空为代码内置默认值，已上传的图片也会删除。</p>
-			if canWrite {
-				<div class="settings-acts">
-					<form method="post" action="/admin/settings/reset" data-confirm="确认把所有系统设置恢复为默认值？当前的白名单、锁定策略、站点名称和已上传的图标都会被清除。" data-confirm-tone="danger">
-						<input type="hidden" name="_csrf" value={ csrf }/>
-						<button type="submit" class="secondary">恢复默认配置</button>
-					</form>
-					<button type="submit" form="settings-form">保存设置</button>
-				</div>
-			} else {
-				<p class="muted">当前账号只有查看权限（settings:read）。</p>
-			}
-		</div>
+		</main>
 	</div>
 }
 
@@ -62,10 +79,23 @@ templ textSetting(it settings.Item, canWrite bool) {
 			<!-- 复选框不勾选时不会提交，用隐藏字段兜底成「关」；
 			     勾选时两个值按顺序提交，保存端取最后一个。 -->
 			<input type="hidden" name={ it.Key } value="0" form="settings-form"/>
-			<label class="check">
+			<label class="check switch-row">
 				<input id={ "setting-" + it.Key } name={ it.Key } type="checkbox" value="1" checked?={ it.Value == "1" } disabled?={ !canWrite } form="settings-form"/>
 				{ it.Label }
 			</label>
+		} else if it.Kind == settings.KindClassList {
+			<label>{ it.Label }</label>
+			<!-- 全部取消勾选时浏览器不会提交任何同名值，用空隐藏字段标记「这一项被提交了」，
+			     保存端才能区分「一个都没勾」和「表单没带这一项」。 -->
+			<input type="hidden" name={ it.Key } value="" form="settings-form"/>
+			<div class="class-grid">
+				for _, option := range passwordClassOptions(it.Value) {
+					<label class="class-option">
+						<input type="checkbox" name={ it.Key } value={ option.Key } checked?={ option.On } disabled?={ !canWrite } form="settings-form"/>
+						{ option.Label }
+					</label>
+				}
+			</div>
 		} else {
 			<label for={ "setting-" + it.Key }>{ it.Label }</label>
 			if it.Multiline {
@@ -78,7 +108,7 @@ templ textSetting(it settings.Item, canWrite bool) {
 				<input id={ "setting-" + it.Key } name={ it.Key } type="text" value={ it.Value } maxlength={ strconv.Itoa(it.MaxRunes) } autocomplete="off" disabled?={ !canWrite } form="settings-form"/>
 			}
 		}
-		<p class="muted">
+		<p class="setting-help">
 			{ it.Help }
 			if it.Updated != "" {
 				<span class="setting-updated">最后更新：{ it.Updated }</span>
@@ -92,32 +122,36 @@ templ textSetting(it settings.Item, canWrite bool) {
 templ imageSetting(csrf string, it settings.Item, canWrite bool) {
 	<div class="setting media-setting">
 		<label>{ it.Label }</label>
-		<div class="media-preview">
-			if it.Value != "" {
-				<img class={ previewClass(it.Key) } src={ brandURL(it.Value) } alt={ it.Label }/>
+		<div class="media-row">
+			<div class="media-preview">
+				if it.Value != "" {
+					<img class={ previewClass(it.Key) } src={ brandURL(it.Value) } alt={ it.Label }/>
+				} else {
+					<span class="muted">{ emptyHint(it.Key) }</span>
+				}
+			</div>
+			if canWrite {
+				<div class="media-actions">
+					<form method="post" action="/admin/settings/branding" enctype="multipart/form-data" class="media-upload">
+						<input type="hidden" name="_csrf" value={ csrf }/>
+						<input type="hidden" name="kind" value={ it.Key }/>
+						<input type="file" name="file" accept={ acceptFor(it.Key) } required/>
+						<button type="submit">上传并替换</button>
+					</form>
+					if it.Value != "" {
+						<form method="post" action="/admin/settings/branding" data-confirm="确认清除该图片？清除后界面回到默认样式。" data-confirm-tone="danger">
+							<input type="hidden" name="_csrf" value={ csrf }/>
+							<input type="hidden" name="kind" value={ it.Key }/>
+							<input type="hidden" name="action" value="clear"/>
+							<button type="submit" class="btn danger">清除图片</button>
+						</form>
+					}
+				</div>
 			} else {
-				<span class="muted">{ emptyHint(it.Key) }</span>
+				<p class="muted">当前账号只有查看权限，不能修改图片。</p>
 			}
 		</div>
-		if canWrite {
-			<form method="post" action="/admin/settings/branding" enctype="multipart/form-data" class="media-upload">
-				<input type="hidden" name="_csrf" value={ csrf }/>
-				<input type="hidden" name="kind" value={ it.Key }/>
-				<input type="file" name="file" accept={ acceptFor(it.Key) } required/>
-				<button type="submit">上传并替换</button>
-			</form>
-			if it.Value != "" {
-				<form method="post" action="/admin/settings/branding" data-confirm="确认清除该图片？清除后界面回到默认样式。" data-confirm-tone="danger">
-					<input type="hidden" name="_csrf" value={ csrf }/>
-					<input type="hidden" name="kind" value={ it.Key }/>
-					<input type="hidden" name="action" value="clear"/>
-					<button type="submit" class="btn danger">清除图片</button>
-				</form>
-			}
-		} else {
-			<p class="muted">当前账号只有查看权限，不能修改图片。</p>
-		}
-		<p class="muted">
+		<p class="setting-help">
 			{ it.Help }
 			if it.Updated != "" {
 				<span class="setting-updated">最后更新：{ it.Updated }</span>
@@ -169,6 +203,26 @@ func groupIntro(name string) string {
 	default:
 		return ""
 	}
+}
+
+// classOption 是「口令必须包含的字符类别」里的一个复选框。
+type classOption struct {
+	Key   string
+	Label string
+	On    bool
+}
+
+// passwordClassOptions 把存库的逗号串转成复选框状态，顺序固定。
+func passwordClassOptions(value string) []classOption {
+	set := make(map[string]bool, len(security.PasswordClassOrder))
+	for _, part := range strings.Split(value, ",") {
+		set[strings.TrimSpace(part)] = true
+	}
+	options := make([]classOption, 0, len(security.PasswordClassOrder))
+	for _, key := range security.PasswordClassOrder {
+		options = append(options, classOption{Key: key, Label: security.PasswordClassLabel(key), On: set[key]})
+	}
+	return options
 }
 
 func brandURL(name string) string { return "/branding/" + name }

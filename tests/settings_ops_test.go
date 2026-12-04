@@ -12,7 +12,6 @@ import (
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/session"
 	"goweb/internal/store"
-	"goweb/internal/users"
 )
 
 // 会话总时限设成 0 时不写绝对截止时间，Cookie 也退化成浏览器会话 Cookie；
@@ -117,11 +116,9 @@ func TestMaxSessionsPerUserPrunesOldest(t *testing.T) {
 	}
 }
 
-// 「新建账号强制首次改密」开关：页面关掉后新建的账号不再要求改密；
-// 默认（复选框勾选）仍然要求。
-func TestForceFirstLoginChangeToggle(t *testing.T) {
-	t.Cleanup(func() { users.SetForceFirstLoginChange(true) })
-
+// 「首次登录必须修改密码」是新建用户表单里的复选框：默认勾选，取消后
+// 新账号直接使用长期密码。
+func TestCreateUserMustChangeToggle(t *testing.T) {
 	db, cfg := newDB(t)
 	h, err := buildHandler(cfg, db)
 	if err != nil {
@@ -130,34 +127,28 @@ func TestForceFirstLoginChangeToggle(t *testing.T) {
 	cookie, csrf := login(t, h, db, "admin", testPassword)
 	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
 
-	create := func(username string) int64 {
+	create := func(username string, mustChange bool) int64 {
 		t.Helper()
 		form := url.Values{"username": {username}, "display_name": {"Temp"}, "password": {testPassword}}
+		if mustChange {
+			form.Set("must_change", "1")
+		}
 		if rec := request(h, http.MethodPost, "/admin/users", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
 			t.Fatalf("create %s = %d %s", username, rec.Code, rec.Body.String())
 		}
-		var mustChange int64
+		var stored int64
 		if err := db.QueryRowContext(context.Background(),
-			`SELECT must_change_password FROM users WHERE username = ?`, username).Scan(&mustChange); err != nil {
+			`SELECT must_change_password FROM users WHERE username = ?`, username).Scan(&stored); err != nil {
 			t.Fatal(err)
 		}
-		return mustChange
+		return stored
 	}
 
-	if got := create("forced"); got != 1 {
-		t.Fatalf("must_change_password = %d, want 1 by default", got)
+	if got := create("forced", true); got != 1 {
+		t.Fatalf("checked: must_change_password = %d, want 1", got)
 	}
-
-	// 模拟后台表单：隐藏字段提交 0 表示关闭开关。
-	form := url.Values{"force_first_login_change": {"0"}, "site_name": {"GoWeb"}}
-	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
-		t.Fatalf("save settings = %d %s", rec.Code, rec.Body.String())
-	}
-	if users.ForceFirstLoginChange() {
-		t.Fatal("force-first-login switch did not take effect")
-	}
-	if got := create("free"); got != 0 {
-		t.Fatalf("must_change_password = %d, want 0 after disabling", got)
+	if got := create("free", false); got != 0 {
+		t.Fatalf("unchecked: must_change_password = %d, want 0", got)
 	}
 }
 

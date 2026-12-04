@@ -33,17 +33,72 @@ const (
 	DefaultAdminUsername = "admin"
 )
 
-// PasswordPolicy 是「口令复杂度」的可配置部分：长度下限与必须包含的字符
-// 类别数（大写、小写、数字、符号四类中至少几类）。默认值就是模板原先写死
-// 的规则，所以不配置时行为完全不变。
-type PasswordPolicy struct {
-	MinLength  int
-	MinClasses int
+// 口令字符类别。设置页用复选框勾选「必须出现」的类别，存库时按固定顺序
+// 拼成逗号串（upper,lower,digit,symbol），保证同样的选择只有一种表示。
+const (
+	ClassUpper  = "upper"
+	ClassLower  = "lower"
+	ClassDigit  = "digit"
+	ClassSymbol = "symbol"
+)
+
+// PasswordClassOrder 是类别在界面与存储里的固定顺序：大写、小写、数字、符号。
+var PasswordClassOrder = []string{ClassUpper, ClassLower, ClassDigit, ClassSymbol}
+
+// PasswordClassLabel 返回类别在界面上的中文名。
+func PasswordClassLabel(key string) string {
+	switch key {
+	case ClassUpper:
+		return "大写字母"
+	case ClassLower:
+		return "小写字母"
+	case ClassDigit:
+		return "数字"
+	case ClassSymbol:
+		return "符号"
+	}
+	return key
 }
 
-// DefaultPasswordPolicy 返回代码内置的默认规则：12 位、至少三类字符。
+// ParsePasswordClasses 解析逗号分隔的类别串，去重并按固定顺序重排。
+// 空串或包含未知类别都报错：设置页至少要求勾选一类。
+func ParsePasswordClasses(raw string) ([]string, error) {
+	set := make(map[string]bool, 4)
+	for _, part := range strings.Split(raw, ",") {
+		key := strings.TrimSpace(strings.ToLower(part))
+		if key == "" {
+			continue
+		}
+		switch key {
+		case ClassUpper, ClassLower, ClassDigit, ClassSymbol:
+			set[key] = true
+		default:
+			return nil, fmt.Errorf("未知的字符类别 %q", part)
+		}
+	}
+	out := make([]string, 0, len(set))
+	for _, key := range PasswordClassOrder {
+		if set[key] {
+			out = append(out, key)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("至少需要勾选一类字符")
+	}
+	return out, nil
+}
+
+// PasswordPolicy 是「口令复杂度」的可配置部分：长度下限与必须包含的字符类别。
+// 默认值与模板历史规则对齐：12 位，大写 + 小写 + 数字。
+type PasswordPolicy struct {
+	MinLength int
+	// Classes 是必须出现的类别，取值见 ClassUpper 等常量；至少一类。
+	Classes []string
+}
+
+// DefaultPasswordPolicy 返回代码内置的默认规则：12 位，大写、小写、数字。
 func DefaultPasswordPolicy() PasswordPolicy {
-	return PasswordPolicy{MinLength: MinPasswordLength, MinClasses: 3}
+	return PasswordPolicy{MinLength: MinPasswordLength, Classes: []string{ClassUpper, ClassLower, ClassDigit}}
 }
 
 // passwordPolicy 保存设置页下发的当前策略。用 atomic.Value 是为了让每个请求
@@ -59,12 +114,11 @@ func SetPasswordPolicy(p PasswordPolicy) {
 	if p.MinLength > 128 {
 		p.MinLength = 128
 	}
-	if p.MinClasses < 1 {
-		p.MinClasses = 1
+	classes, err := ParsePasswordClasses(strings.Join(p.Classes, ","))
+	if err != nil {
+		classes = DefaultPasswordPolicy().Classes
 	}
-	if p.MinClasses > 4 {
-		p.MinClasses = 4
-	}
+	p.Classes = classes
 	passwordPolicy.Store(p)
 }
 
@@ -80,11 +134,11 @@ func CurrentPasswordPolicy() PasswordPolicy {
 // 而实际要求 16 位。
 func PasswordPolicyHint() string {
 	p := CurrentPasswordPolicy()
-	if p.MinClasses <= 1 {
-		return fmt.Sprintf("至少 %d 位，不能包含空格。", p.MinLength)
+	labels := make([]string, 0, len(p.Classes))
+	for _, key := range p.Classes {
+		labels = append(labels, PasswordClassLabel(key))
 	}
-	return fmt.Sprintf("至少 %d 位，且大写字母、小写字母、数字、符号中至少包含 %d 类，不能包含空格。",
-		p.MinLength, p.MinClasses)
+	return fmt.Sprintf("至少 %d 位，且必须包含%s，不能包含空格。", p.MinLength, strings.Join(labels, "、"))
 }
 
 // ValidatePasswordStrength 用内置默认策略校验，供启动初始化和不依赖设置页
@@ -120,17 +174,17 @@ func ValidatePassword(password string, policy PasswordPolicy) error {
 			symbol = true
 		}
 	}
-	kinds := 0
-	for _, ok := range []bool{upper, lower, digit, symbol} {
-		if ok {
-			kinds++
+	present := map[string]bool{
+		ClassUpper: upper, ClassLower: lower, ClassDigit: digit, ClassSymbol: symbol,
+	}
+	missing := make([]string, 0, len(policy.Classes))
+	for _, class := range policy.Classes {
+		if !present[class] {
+			missing = append(missing, PasswordClassLabel(class))
 		}
 	}
-	if kinds < policy.MinClasses {
-		if policy.MinClasses >= 4 {
-			return errors.New("密码需同时包含大写字母、小写字母、数字和符号")
-		}
-		return fmt.Errorf("密码需包含大写字母、小写字母、数字、符号中的至少 %d 类", policy.MinClasses)
+	if len(missing) > 0 {
+		return fmt.Errorf("密码必须包含%s", strings.Join(missing, "、"))
 	}
 	return nil
 }

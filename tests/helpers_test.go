@@ -17,7 +17,9 @@ import (
 	"goweb/internal/users"
 )
 
-const testPassword = "a-very-strong-password-123"
+// testPassword 必须是默认策略（12 位，大写 + 小写 + 数字）的合规样本；
+// 早期版本只数类别数量，所以这个样本改成显式含大写。
+const testPassword = "A-Very-Strong-Password-123"
 
 const (
 	testOperatorCode = "operator"

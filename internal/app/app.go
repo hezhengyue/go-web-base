@@ -337,8 +337,8 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	// 或恢复默认后都会重新 Load，所以改完立即生效，不需要重启进程。
 	settingsStore.Subscribe(func(st *settings.Store) {
 		security.SetPasswordPolicy(security.PasswordPolicy{
-			MinLength:  st.PasswordMinLength(),
-			MinClasses: st.PasswordMinClasses(),
+			MinLength: st.PasswordMinLength(),
+			Classes:   st.PasswordClasses(),
 		})
 		sm.SetIdleProvider(func() time.Duration {
 			if minutes := st.SessionIdleMinutes(); minutes > 0 {
@@ -353,7 +353,6 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 			return 0
 		})
 		sm.SetMaxSessionsProvider(st.MaxSessionsPerUser)
-		users.SetForceFirstLoginChange(st.ForceFirstLoginChange())
 	})
 	// 先把登记表里缺失的键写进库（只补缺、不覆盖），再读缓存：这样首次启动
 	// 就有完整的一行一配置，备份数据库时设置跟着走。

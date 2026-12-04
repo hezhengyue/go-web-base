@@ -258,7 +258,7 @@ func TestChangePasswordRotatesSession(t *testing.T) {
 	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
 	oldCookie, csrf := login(t, h, db, "admin", testPassword)
 
-	const newPassword = "brand-new-strong-password-456"
+	const newPassword = "Brand-new-strong-password-456"
 	body := url.Values{"current_password": {testPassword}, "new_password": {newPassword}, "new_password_confirm": {newPassword}}
 	rec := request(h, http.MethodPost, "/account/password", strings.NewReader(body.Encode()), oldCookie, csrf, false)
 	if rec.Code != http.StatusSeeOther {
@@ -311,7 +311,7 @@ func TestAdminResetPasswordKicksUserOffline(t *testing.T) {
 	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
 	adminCookie, adminCSRF := login(t, h, db, "admin", testPassword)
 
-	const resetPassword = "reset-strong-password-789"
+	const resetPassword = "Reset-strong-password-789"
 	// 勾选“下次登录要求修改密码”，重置后的密码才是临时密码。
 	form := url.Values{"password": {resetPassword}, "must_change": {"1"}}
 	rec := request(h, http.MethodPost, userPathForTest(id, "password"),

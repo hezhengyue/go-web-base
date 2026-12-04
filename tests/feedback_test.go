@@ -146,7 +146,7 @@ func TestResetPasswordHonoursForceChangeChoice(t *testing.T) {
 	path := "/admin/users/" + strconv.FormatInt(target.ID, 10) + "/password"
 
 	// 不勾选（表单不带该字段）：新密码直接长期有效。
-	body := strings.NewReader("password=long-term-password-123")
+	body := strings.NewReader("password=Long-term-password-123")
 	if rec := request(h, http.MethodPost, path, body, cookie, csrf, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("reset without force = %d %s", rec.Code, rec.Body.String())
 	}
@@ -155,7 +155,7 @@ func TestResetPasswordHonoursForceChangeChoice(t *testing.T) {
 	}
 
 	// 勾选“下次登录要求修改密码”。
-	body = strings.NewReader("password=temp-password-456789&must_change=1")
+	body = strings.NewReader("password=Temp-password-456789&must_change=1")
 	if rec := request(h, http.MethodPost, path, body, cookie, csrf, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("reset with force = %d %s", rec.Code, rec.Body.String())
 	}

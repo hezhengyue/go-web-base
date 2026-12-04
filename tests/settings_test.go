@@ -299,9 +299,19 @@ func TestSettingsPageGroups(t *testing.T) {
 		}
 		pos = at
 	}
-	// 开关项渲染成复选框，并带隐藏字段兜底「关」。
-	if !strings.Contains(body, `name="force_first_login_change" type="checkbox"`) {
-		t.Fatal("settings page missing force_first_login_change checkbox")
+	// 口令类别是四个复选框，勾选表示该类必须出现；默认不含符号。
+	for _, want := range []string{
+		`name="password_classes" value="upper"`,
+		`name="password_classes" value="lower"`,
+		`name="password_classes" value="digit"`,
+		`name="password_classes" value="symbol"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("settings page missing class checkbox %q", want)
+		}
+	}
+	if strings.Contains(body, "password_min_classes") {
+		t.Fatal("settings page still renders removed password_min_classes field")
 	}
 	// 普通输入项挂在页面顶部的表单上，图片上传表单独立存在。
 	for _, want := range []string{
