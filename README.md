@@ -86,15 +86,41 @@ data/
 
 从旧布局（`data/goweb.db`、`data/branding/`）升级**不再自动搬迁**：主库和 WAL 必须作为一个整体移动，中途失败会留下"新库 + 旧 WAL"的半迁移状态。启动时若检测到旧文件会直接报错并列出路径，删除旧文件（测试数据可直接删）或手工整体移动后即可正常启动。
 
-手工迁移要在停服务后一次做完，避免主库和 WAL 分家：
+手工迁移前先停服务、备份整个 `data/`。三个坑必须先避开：`mv` 会静默覆盖同名文件；`mv data/branding data/media/branding` 在目标已存在时会把源目录塞进目标**里面**，变成 `data/media/branding/branding/`，程序就再也读不到原来的 Logo；`data/goweb.db*` 会连 `data/goweb.db.bak` 之类的备份一起搬走。
 
-- Linux / macOS：`mkdir -p data/db data/media && mv data/goweb.db* data/db/ && mv data/branding data/media/branding`
-- Windows PowerShell：`New-Item -ItemType Directory -Force data\db,data\media | Out-Null; Move-Item data\goweb.db* data\db\; Move-Item data\branding data\media\branding`
+Linux / macOS：
+
+```bash
+cp -a data "data.bak-$(date +%Y%m%d%H%M)"          # 1. 先备份
+test ! -e data/db/goweb.db && test ! -e data/media/branding || {
+  echo "目标已存在，先人工比对合并，不要直接搬"; exit 1; }
+mkdir -p data/db data/media
+for f in goweb.db goweb.db-wal goweb.db-shm goweb.db-journal; do
+  [ -e "data/$f" ] && mv "data/$f" data/db/        # 2. 只搬这四个文件
+done
+[ -d data/branding ] && mv data/branding data/media/branding   # 3. 目标不存在才改名
+```
+
+Windows PowerShell：
+
+```powershell
+Copy-Item data "data.bak-$(Get-Date -f yyyyMMddHHmm)" -Recurse
+if ((Test-Path data\db\goweb.db) -or (Test-Path data\media\branding)) {
+  throw '目标已存在，先人工比对合并，不要直接搬' }
+New-Item -ItemType Directory -Force data\db,data\media | Out-Null
+'goweb.db','goweb.db-wal','goweb.db-shm','goweb.db-journal' | ForEach-Object {
+  if (Test-Path "data\$_") { Move-Item "data\$_" data\db\ } }
+if (Test-Path data\branding) { Move-Item data\branding data\media\branding }
+```
+
+迁移后核对：`data/db/` 下没有残留的旧主库、`data/media/branding/` 里的文件是平铺的（不是再套一层 `branding/`），再启动服务。
 
 - 编译后的程序：`AppDir` 是 `os.Executable()` 解析软链接后的所在目录。
 - `go run`：如果可执行文件位于临时 `go-build` 目录且当前目录有 `go.mod`，`AppDir` 使用项目根目录，避免把数据写进临时目录。
 
 备份时停掉服务，复制整个 `data/` 即可；恢复时放回同一位置。SQLite 只适用于**单机单实例、本地磁盘**，不要把 `data/` 放到 NFS/SMB 或多实例共享。程序启动时会在创建或修改数据目录前检查 `data/` 本身及嵌套挂载点，并检查数据目录所在文件系统，拒绝 bind mount 和 NFS/SMB/CIFS/SSHFS 等网络或 FUSE 文件系统。
+
+`data/`、`data/db/`、`data/logs/` 和数据库文件本身不允许是符号链接、目录联接（Windows junction）或 Reparse Point，数据库也不允许有多个硬链接：`MkdirAll`、`OpenFile`、`Chmod` 都会跟随链接，一旦被指到外部路径，0700 权限和数据库写入就会落到别人的目录里。这项检查在 `database.Open` 和日志目录创建处执行，前台启动和 `reset-admin` 同样生效，不依赖服务安装预检查。
 
 ## 系统服务
 

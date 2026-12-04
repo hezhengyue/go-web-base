@@ -21,6 +21,7 @@ import (
 	"goweb/internal/config"
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/rbac"
+	"goweb/internal/platform/safepath"
 	"goweb/internal/platform/security"
 	"goweb/internal/store"
 )
@@ -43,6 +44,11 @@ func Open(cfg config.Config) (*sql.DB, error) {
 	if dataRoot == "" {
 		dataRoot = filepath.Dir(cfg.DBPath)
 	}
+	// 先确认 data/ 本身是真实目录：MkdirAll 和 chmodPrivateDir 都会跟随
+	// 符号链接，普通前台启动没有服务安装预检查兜底，必须在这里拦下来。
+	if err := safepath.Dir(dataRoot, "数据目录"); err != nil {
+		return nil, err
+	}
 	// 必须按 data/ 而不是 data/db 检查：data 被 bind mount 时，只检查子目录
 	// 会漏掉挂载点，随后递归 chown/chmod 就会改到外部目录。
 	if err := CheckDataMounts(dataRoot); err != nil {
@@ -64,11 +70,19 @@ func Open(cfg config.Config) (*sql.DB, error) {
 		return nil, err
 	}
 	dir := filepath.Dir(cfg.DBPath)
+	if err := safepath.Dir(dir, "数据库目录"); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, fmt.Errorf("create database directory: %w", err)
 	}
 	if err := chmodPrivateDir(dir); err != nil {
 		return nil, fmt.Errorf("chmod database directory: %w", err)
+	}
+	// OpenFile 和 Chmod 都会跟随符号链接，所以类型检查必须放在它们之前，
+	// 并且不能依赖服务安装预检查（runConsole、reset-admin 都不走那条路）。
+	if err := safepath.File(cfg.DBPath, "数据库"); err != nil {
+		return nil, err
 	}
 	f, err := os.OpenFile(cfg.DBPath, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
@@ -121,6 +135,21 @@ func chmodPrivateDir(dir string) error {
 // 的一部分：只搬主库会丢掉 WAL 里已提交但未 checkpoint 的事务。
 var legacyDBSuffixes = []string{"", "-wal", "-shm", "-journal"}
 
+// LegacyDatabaseFiles 返回旧版布局下仍然存在的数据库文件（含伴生文件）。
+// CLI 在调用 Open 之前也要给出同样的提示，因此把清单抽出来共用，避免
+// reset-admin 与启动流程对"哪些算旧库"各说一套。
+func LegacyDatabaseFiles(dataRoot string) []string {
+	var found []string
+	legacyDB := filepath.Join(dataRoot, "goweb.db")
+	for _, suffix := range legacyDBSuffixes {
+		path := legacyDB + suffix
+		if _, err := os.Lstat(path); err == nil {
+			found = append(found, path)
+		}
+	}
+	return found
+}
+
 // checkLegacyLayout 检测旧版布局（data/goweb.db、data/branding）并拒绝启动。
 //
 // 这里刻意不自动搬迁：主库与 WAL/SHM/JOURNAL 必须作为一个整体移动，如果主库
@@ -130,16 +159,7 @@ var legacyDBSuffixes = []string{"", "-wal", "-shm", "-journal"}
 //
 // 用 Lstat 而不是 Stat：旧库是符号链接时也要命中并拒绝，绝不跟随链接。
 func checkLegacyLayout(dataRoot string) error {
-	var stale []string
-	legacyDB := filepath.Join(dataRoot, "goweb.db")
-	for _, suffix := range legacyDBSuffixes {
-		path := legacyDB + suffix
-		if _, err := os.Lstat(path); err == nil {
-			stale = append(stale, path)
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("stat 旧数据库 %s: %w", path, err)
-		}
-	}
+	stale := LegacyDatabaseFiles(dataRoot)
 	legacyBranding := filepath.Join(dataRoot, "branding")
 	if _, err := os.Lstat(legacyBranding); err == nil {
 		stale = append(stale, legacyBranding)
@@ -151,7 +171,7 @@ func checkLegacyLayout(dataRoot string) error {
 	}
 	return fmt.Errorf("检测到旧版数据布局：%s。本版本使用 %s 与 %s，不会自动搬迁"+
 		"（主库和 WAL 分开移动会留下半迁移状态）。请先停止服务，删除上述旧文件"+
-		"（测试数据可直接删除），或手工整体移动到新位置后重新启动",
+		"（测试数据可直接删除），或按 README 的步骤手工整体移动后重新启动",
 		strings.Join(stale, "、"),
 		filepath.Join(dataRoot, "db", "goweb.db"),
 		filepath.Join(dataRoot, "media", "branding"))
