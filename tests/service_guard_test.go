@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"sync"
 	"testing"
 
 	"goweb/internal/platform/rbac"
@@ -137,9 +138,87 @@ func TestRoleNameUniqueIgnoresCase(t *testing.T) {
 	}
 
 	// 绕过服务层直接插库也必须被唯一索引拦住。
-	_, err := db.ExecContext(ctx, `INSERT INTO roles (code, name, description) VALUES ('raw_case', 'OPS', '')`)
+	if _, err := users.CreateRoleTx(ctx, db, q, nil, users.RoleInput{
+		Name: "Å", Permissions: []string{rbac.PermUsersRead}, Actor: adminActor(),
+	}); err != nil {
+		t.Fatalf("create Å: %v", err)
+	}
+	if _, err := users.CreateRoleTx(ctx, db, q, nil, users.RoleInput{
+		Name: "å", Permissions: []string{rbac.PermUsersRead}, Actor: adminActor(),
+	}); !errors.Is(err, users.ErrDuplicateRoleName) {
+		t.Fatalf("create lowercase å = %v, want ErrDuplicateRoleName", err)
+	}
+
+	// strings.EqualFold 认为 Σ / σ / ς 相等；name_key 必须使用同一套 Unicode
+	// 简单折叠，而不能只做 ToLower（它不会把 ς 变成 σ）。
+	if rbac.RoleNameKey("Σ") != rbac.RoleNameKey("ς") {
+		t.Fatalf("RoleNameKey(Σ)=%q RoleNameKey(ς)=%q, want equal", rbac.RoleNameKey("Σ"), rbac.RoleNameKey("ς"))
+	}
+	if _, err := users.CreateRoleTx(ctx, db, q, nil, users.RoleInput{
+		Name: "Σ", Permissions: []string{rbac.PermUsersRead}, Actor: adminActor(),
+	}); err != nil {
+		t.Fatalf("create Σ: %v", err)
+	}
+	if _, err := users.CreateRoleTx(ctx, db, q, nil, users.RoleInput{
+		Name: "ς", Permissions: []string{rbac.PermUsersRead}, Actor: adminActor(),
+	}); !errors.Is(err, users.ErrDuplicateRoleName) {
+		t.Fatalf("create final sigma ς = %v, want ErrDuplicateRoleName", err)
+	}
+
+	// 绕过服务层直接插库也必须被 name_key 唯一索引拦住；SQLite 的 NOCASE
+	// 既不覆盖 Å，也不能只靠它保证并发唯一。
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO roles (code, name, name_key, description) VALUES ('raw_unicode', 'Å', ?, '')`,
+		rbac.RoleNameKey("Å"))
+	if err == nil {
+		t.Fatal("database accepted a Unicode case-variant duplicate role name")
+	}
+
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO roles (code, name, name_key, description) VALUES ('raw_case', 'OPS', ?, '')`,
+		rbac.RoleNameKey("OPS"))
 	if err == nil {
 		t.Fatal("database accepted a case-variant duplicate role name")
+	}
+}
+
+// 并发创建 Unicode 大小写变体时，只能有一个成功；另一个必须被 name_key
+// 唯一索引挡住，而不是靠事务外的预检碰运气。
+func TestRoleNameUniqueConcurrent(t *testing.T) {
+	db, _ := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	names := []string{"Å", "å"}
+	start := make(chan struct{})
+	errs := make(chan error, len(names))
+	var wg sync.WaitGroup
+	for _, name := range names {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			<-start
+			_, err := users.CreateRoleTx(ctx, db, q, nil, users.RoleInput{
+				Name: name, Permissions: []string{rbac.PermUsersRead}, Actor: adminActor(),
+			})
+			errs <- err
+		}(name)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	success := 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			success++
+		case errors.Is(err, users.ErrDuplicateRoleName):
+		default:
+			t.Fatalf("concurrent create = %v, want nil or ErrDuplicateRoleName", err)
+		}
+	}
+	if success != 1 {
+		t.Fatalf("concurrent Unicode role creates succeeded %d times, want exactly 1", success)
 	}
 }
 

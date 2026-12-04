@@ -26,7 +26,7 @@ var tinyPNG = func() []byte {
 	return data
 }()
 
-func uploadForm(t *testing.T, fields map[string]string, fileName string, data []byte) (*bytes.Buffer, string) {
+func uploadForm(t *testing.T, fields map[string]string, fileField, fileName string, data []byte) (*bytes.Buffer, string) {
 	t.Helper()
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
@@ -35,7 +35,7 @@ func uploadForm(t *testing.T, fields map[string]string, fileName string, data []
 			t.Fatalf("write field %s: %v", k, err)
 		}
 	}
-	fw, err := w.CreateFormFile("file", fileName)
+	fw, err := w.CreateFormFile(fileField, fileName)
 	if err != nil {
 		t.Fatalf("create file field: %v", err)
 	}
@@ -65,8 +65,8 @@ func TestBrandingUploadFlow(t *testing.T) {
 	// 测试库种下的管理员首次登录需要改密，先清掉该标记才能访问设置页。
 	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
 
-	body, ctype := uploadForm(t, map[string]string{"kind": "site_logo", "_csrf": csrf}, "logo.png", tinyPNG)
-	req := httptest.NewRequest(http.MethodPost, "/admin/settings/branding", body)
+	body, ctype := uploadForm(t, map[string]string{"_csrf": csrf}, "site_logo_file", "logo.png", tinyPNG)
+	req := httptest.NewRequest(http.MethodPost, "/admin/settings", body)
 	req.Header.Set("Content-Type", ctype)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
@@ -108,8 +108,8 @@ func TestBrandingUploadFlow(t *testing.T) {
 	}
 
 	// 上传浏览器图标后，/favicon.ico 跳转到品牌目录。
-	body, ctype = uploadForm(t, map[string]string{"kind": "site_favicon", "_csrf": csrf}, "icon.png", tinyPNG)
-	req = httptest.NewRequest(http.MethodPost, "/admin/settings/branding", body)
+	body, ctype = uploadForm(t, map[string]string{"_csrf": csrf}, "site_favicon_file", "icon.png", tinyPNG)
+	req = httptest.NewRequest(http.MethodPost, "/admin/settings", body)
 	req.Header.Set("Content-Type", ctype)
 	req.AddCookie(cookie)
 	rec = httptest.NewRecorder()
@@ -129,8 +129,8 @@ func TestBrandingUploadFlow(t *testing.T) {
 	}
 
 	// 伪装成图片的文本文件必须被内容检查拦下，且不写库。
-	body, ctype = uploadForm(t, map[string]string{"kind": "site_logo", "_csrf": csrf}, "fake.png", []byte("not an image"))
-	req = httptest.NewRequest(http.MethodPost, "/admin/settings/branding", body)
+	body, ctype = uploadForm(t, map[string]string{"_csrf": csrf}, "site_logo_file", "fake.png", []byte("not an image"))
+	req = httptest.NewRequest(http.MethodPost, "/admin/settings", body)
 	req.Header.Set("Content-Type", ctype)
 	req.AddCookie(cookie)
 	rec = httptest.NewRecorder()
@@ -142,12 +142,11 @@ func TestBrandingUploadFlow(t *testing.T) {
 		t.Fatalf("site_logo changed after rejected upload: %q", got)
 	}
 
-	// 「清除图片」是普通 urlencoded 表单，不能要求 multipart。这条用例守的是
-	// 页面上按钮的真实请求格式，避免处理器入口把清除请求一律判成 400。
+	// 清除图片和上传一样走主保存表单：勾选清除后必须点保存才生效。
 	clearForm := url.Values{
-		"kind": {"site_logo"}, "action": {"clear"}, "_csrf": {csrf},
+		"site_logo_clear": {"1"}, "_csrf": {csrf},
 	}
-	req = httptest.NewRequest(http.MethodPost, "/admin/settings/branding", strings.NewReader(clearForm.Encode()))
+	req = httptest.NewRequest(http.MethodPost, "/admin/settings", strings.NewReader(clearForm.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(cookie)
 	rec = httptest.NewRecorder()

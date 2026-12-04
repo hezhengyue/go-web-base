@@ -32,8 +32,6 @@ var messages = map[string]string{
 	"role_deleted":           "角色已删除。",
 	"settings_saved":         "系统设置已保存。",
 	"settings_reset":         "系统设置已恢复默认值。",
-	"branding_saved":         "图片已更新，刷新页面即可看到新样式。",
-	"branding_cleared":       "图片已清除，界面已恢复默认样式。",
 	"password_changed":       "密码修改成功。",
 }
 

@@ -7,7 +7,7 @@ SELECT token_hash, user_id, csrf_token, ip, user_agent, expires_at, created_at, 
 FROM sessions WHERE token_hash = ?;
 
 -- name: TouchSession :exec
-UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?;
+UPDATE sessions SET last_seen_at = max(last_seen_at, CAST(sqlc.arg(last_seen_at) AS INTEGER)) WHERE token_hash = sqlc.arg(token_hash);
 
 -- name: DeleteSessionByTokenHash :exec
 DELETE FROM sessions WHERE token_hash = ?;
@@ -25,4 +25,4 @@ WHERE (expires_at > 0 AND expires_at <= CAST(sqlc.arg(now) AS INTEGER))
        AND COALESCE(NULLIF(last_seen_at, 0), created_at) <= CAST(sqlc.arg(idle_cutoff) AS INTEGER));
 
 -- name: ListSessionTokenHashesForUser :many
-SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, token_hash DESC;
+SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC;

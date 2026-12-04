@@ -36,17 +36,23 @@ func (q *Queries) CountRoleUsers(ctx context.Context, roleID int64) (int64, erro
 }
 
 const createRole = `-- name: CreateRole :execlastid
-INSERT INTO roles (code, name, description) VALUES (?, ?, ?)
+INSERT INTO roles (code, name, name_key, description) VALUES (?, ?, ?, ?)
 `
 
 type CreateRoleParams struct {
 	Code        string
 	Name        string
+	NameKey     string
 	Description string
 }
 
 func (q *Queries) CreateRole(ctx context.Context, arg CreateRoleParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, createRole, arg.Code, arg.Name, arg.Description)
+	result, err := q.db.ExecContext(ctx, createRole,
+		arg.Code,
+		arg.Name,
+		arg.NameKey,
+		arg.Description,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -81,7 +87,7 @@ func (q *Queries) DeleteUserRoles(ctx context.Context, userID int64) error {
 }
 
 const getRoleByCode = `-- name: GetRoleByCode :one
-SELECT id, code, name, description FROM roles WHERE code = ?
+SELECT id, code, name, description, name_key FROM roles WHERE code = ?
 `
 
 func (q *Queries) GetRoleByCode(ctx context.Context, code string) (Role, error) {
@@ -92,12 +98,13 @@ func (q *Queries) GetRoleByCode(ctx context.Context, code string) (Role, error) 
 		&i.Code,
 		&i.Name,
 		&i.Description,
+		&i.NameKey,
 	)
 	return i, err
 }
 
 const getRoleByID = `-- name: GetRoleByID :one
-SELECT id, code, name, description FROM roles WHERE id = ?
+SELECT id, code, name, description, name_key FROM roles WHERE id = ?
 `
 
 func (q *Queries) GetRoleByID(ctx context.Context, id int64) (Role, error) {
@@ -108,6 +115,7 @@ func (q *Queries) GetRoleByID(ctx context.Context, id int64) (Role, error) {
 		&i.Code,
 		&i.Name,
 		&i.Description,
+		&i.NameKey,
 	)
 	return i, err
 }
@@ -248,7 +256,7 @@ func (q *Queries) ListRolePermissions(ctx context.Context, roleID int64) ([]Role
 }
 
 const listRoles = `-- name: ListRoles :many
-SELECT id, code, name, description FROM roles ORDER BY id ASC
+SELECT id, code, name, description, name_key FROM roles ORDER BY id ASC
 `
 
 func (q *Queries) ListRoles(ctx context.Context) ([]Role, error) {
@@ -265,6 +273,7 @@ func (q *Queries) ListRoles(ctx context.Context) ([]Role, error) {
 			&i.Code,
 			&i.Name,
 			&i.Description,
+			&i.NameKey,
 		); err != nil {
 			return nil, err
 		}
@@ -317,16 +326,22 @@ func (q *Queries) ListRolesForUser(ctx context.Context, userID int64) ([]ListRol
 }
 
 const updateRole = `-- name: UpdateRole :exec
-UPDATE roles SET name = ?, description = ? WHERE id = ?
+UPDATE roles SET name = ?, name_key = ?, description = ? WHERE id = ?
 `
 
 type UpdateRoleParams struct {
 	Name        string
+	NameKey     string
 	Description string
 	ID          int64
 }
 
 func (q *Queries) UpdateRole(ctx context.Context, arg UpdateRoleParams) error {
-	_, err := q.db.ExecContext(ctx, updateRole, arg.Name, arg.Description, arg.ID)
+	_, err := q.db.ExecContext(ctx, updateRole,
+		arg.Name,
+		arg.NameKey,
+		arg.Description,
+		arg.ID,
+	)
 	return err
 }

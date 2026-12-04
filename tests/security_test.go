@@ -53,6 +53,17 @@ func TestPasswordStrength(t *testing.T) {
 	if err := security.ValidatePasswordStrength(testPassword); err != nil {
 		t.Fatalf("valid password rejected: %v", err)
 	}
+
+	// 中文属于 Unicode Letter，但不是小写字母。含大写、数字、中文但没有真正
+	// 小写字母的口令必须被拒绝，且错误要指出缺小写。
+	policy := security.PasswordPolicy{
+		MinLength: 12,
+		Classes:   []string{security.ClassUpper, security.ClassLower, security.ClassDigit},
+	}
+	err := security.ValidatePassword("A中1234567890", policy)
+	if err == nil || !strings.Contains(err.Error(), "小写字母") {
+		t.Fatalf("password with CJK letter but no lowercase = %v, want missing lowercase", err)
+	}
 }
 
 func TestRandomTokenAndDigest(t *testing.T) {

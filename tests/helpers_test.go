@@ -141,6 +141,7 @@ func createTestOperatorRole(t *testing.T, q *store.Queries) int64 {
 	id, err := q.CreateRole(ctx, store.CreateRoleParams{
 		Code:        testOperatorCode,
 		Name:        testOperatorName,
+		NameKey:     rbac.RoleNameKey(testOperatorName),
 		Description: "测试用业务管理员",
 	})
 	if err != nil {
@@ -169,4 +170,15 @@ func roleNameOf(t *testing.T, q *store.Queries, userID int64) string {
 		return ""
 	}
 	return rows[0].Name
+}
+
+// installFailSessionTouchTrigger 让所有 sessions.last_seen_at 更新都失败，
+// 用来验证活动续期失败不会被伪装成「会话正常失效」。
+func installFailSessionTouchTrigger(t *testing.T, db *sql.DB) {
+	t.Helper()
+	mustExec(t, db, `CREATE TRIGGER fail_session_touch
+		BEFORE UPDATE OF last_seen_at ON sessions
+		BEGIN
+			SELECT RAISE(ABORT, 'forced touch failure');
+		END`)
 }

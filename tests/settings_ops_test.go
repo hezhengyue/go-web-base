@@ -2,10 +2,12 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +22,7 @@ func TestSessionTotalLimitConfigurable(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
 
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
@@ -28,7 +30,7 @@ func TestSessionTotalLimitConfigurable(t *testing.T) {
 	}
 
 	// 0 = 不设绝对时限。
-	sm.SetTTLProvider(func() time.Duration { return 0 })
+	sm.SetLimits(session.Limits{TotalTTL: 0})
 	token, _, err := sm.Create(ctx, user.ID, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +55,7 @@ func TestSessionTotalLimitConfigurable(t *testing.T) {
 	}
 
 	// 2 小时 = 绝对截止时间约等于现在 + 2h。
-	sm.SetTTLProvider(func() time.Duration { return 2 * time.Hour })
+	sm.SetLimits(session.Limits{TotalTTL: 2 * time.Hour})
 	if _, _, err := sm.Create(ctx, user.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +74,8 @@ func TestMaxSessionsPerUserPrunesOldest(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
-	sm.SetMaxSessionsProvider(func() int { return 2 })
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm.SetLimits(session.Limits{TotalTTL: cfg.SessionTTL, MaxSessions: 2})
 
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
@@ -103,16 +105,92 @@ func TestMaxSessionsPerUserPrunesOldest(t *testing.T) {
 	if _, err := sm.GetSession(ctx, third); err != nil {
 		t.Fatalf("newest session must survive: %v", err)
 	}
-	// 裁剪先于插入执行，旧会话保留哪一个由创建时间决定；同一秒内可能按
-	// token 排序，因此只断言两个旧会话不会同时留下。
-	var alive int
-	for _, token := range []string{first, second} {
-		if _, err := sm.GetSession(ctx, token); err == nil {
-			alive++
+	// 三个会话通常落在同一秒；排序必须用插入顺序兜底，保留第二、第三个，
+	// 删除最早的第一个，而不是按随机 token_hash 决定谁活下来。
+	if _, err := sm.GetSession(ctx, first); !errors.Is(err, session.ErrSessionNotFound) {
+		t.Fatalf("oldest session must be pruned: %v", err)
+	}
+	if _, err := sm.GetSession(ctx, second); err != nil {
+		t.Fatalf("second session must survive: %v", err)
+	}
+	if _, err := sm.GetSession(ctx, third); err != nil {
+		t.Fatalf("newest session must survive: %v", err)
+	}
+}
+
+// 并发登录也不能超过单账号会话上限：裁剪和插入在同一事务里串行执行。
+func TestMaxSessionsPerUserConcurrent(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm.SetLimits(session.Limits{TotalTTL: cfg.SessionTTL, MaxSessions: 2})
+
+	user, err := q.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const attempts = 8
+	start := make(chan struct{})
+	errs := make(chan error, attempts)
+	var wg sync.WaitGroup
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, err := sm.Create(ctx, user.ID, "", "concurrent")
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent create: %v", err)
 		}
 	}
-	if alive != 1 {
-		t.Fatalf("old sessions alive = %d, want 1", alive)
+
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE user_id = ?`, user.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("sessions after concurrent creates = %d, want 2", count)
+	}
+}
+
+// 清理旧会话失败时必须整体回滚并让登录失败，不能悄悄插入第 N+1 个会话。
+func TestMaxSessionsPruneFailureAbortsCreate(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm.SetLimits(session.Limits{TotalTTL: cfg.SessionTTL, MaxSessions: 2})
+
+	user, err := q.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, _, err := sm.Create(ctx, user.ID, "", "existing"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(t, db, `CREATE TRIGGER block_session_delete BEFORE DELETE ON sessions
+		BEGIN SELECT RAISE(FAIL, 'delete blocked'); END`)
+
+	if _, _, err := sm.Create(ctx, user.ID, "", "third"); err == nil {
+		t.Fatal("create succeeded even though prune failed")
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE user_id = ?`, user.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("sessions after failed prune = %d, want 2 (insert must roll back)", count)
 	}
 }
 

@@ -36,6 +36,7 @@ type Role struct {
 	Code        string
 	Name        string
 	Description string
+	NameKey     string
 }
 
 type RolePermission struct {

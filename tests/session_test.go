@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ func TestSessionCreateResolveAndStorage(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
 
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
@@ -53,7 +54,7 @@ func TestSessionCreateResolveAndStorage(t *testing.T) {
 	if sm.CookieName() != "goweb_session" {
 		t.Fatalf("unexpected dev cookie name: %s", sm.CookieName())
 	}
-	secure := session.New(q, cfg.SessionTTL, true, "")
+	secure := session.New(q, db, cfg.SessionTTL, true, "")
 	if secure.CookieName() != "__Host-goweb_session" {
 		t.Fatalf("unexpected secure cookie name: %s", secure.CookieName())
 	}
@@ -64,7 +65,7 @@ func TestDeleteStaleSessionsReclaimsIdleUnbounded(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +105,7 @@ func TestDeleteStaleSessionsFallsBackToCreatedAt(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -130,11 +131,138 @@ func TestDeleteStaleSessionsFallsBackToCreatedAt(t *testing.T) {
 	}
 }
 
+// 并发请求各自算时间戳后写库，较早的时间戳可能最后到达。TouchSession 必须
+// 只前进不后退，否则 last_seen_at 会倒退，用户被提前判空闲。
+func TestTouchSessionNeverMovesLastSeenBackwards(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	user, err := q.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "touch-order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := security.SHA256Hex(token)
+	newer := time.Now().Unix()
+	older := newer - 100
+	mustExec(t, db, `UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?`, newer, hash)
+	if err := q.TouchSession(ctx, store.TouchSessionParams{LastSeenAt: older, TokenHash: hash}); err != nil {
+		t.Fatal(err)
+	}
+	var got int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT last_seen_at FROM sessions WHERE token_hash = ?`, hash).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != newer {
+		t.Fatalf("last_seen_at moved backwards: got %d, want %d", got, newer)
+	}
+}
+
+// 续期失败必须作为后端错误返回，不能吞掉，也不能伪装成会话失效；
+// 会话行应当保留，下一次数据库恢复后用户仍可用原 Cookie。
+func TestSessionTouchFailureReturnsBackendError(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	user, err := q.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "touch-failure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := security.SHA256Hex(token)
+	mustExec(t, db, `UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?`,
+		time.Now().Add(-2*time.Minute).Unix(), hash)
+	installFailSessionTouchTrigger(t, db)
+
+	_, err = sm.GetSession(ctx, token)
+	if err == nil {
+		t.Fatal("session lookup ignored a failed activity refresh")
+	}
+	if errors.Is(err, session.ErrSessionNotFound) {
+		t.Fatalf("touch failure was misclassified as missing session: %v", err)
+	}
+	if !strings.Contains(err.Error(), "refresh session activity") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ?`, hash).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("session row removed after touch failure: %d", count)
+	}
+}
+
+// 后台清理和请求路径必须用同一个误差窗口，否则每小时一次的清理会按精确
+// idle 删掉数据库时间还没续期的活跃会话。1 分钟配置对应 90 秒截止点。
+func TestIdleCutoffIncludesTouchLag(t *testing.T) {
+	now := time.Unix(1000, 0)
+	if got, want := session.IdleCutoff(now, time.Minute), now.Add(-90*time.Second).Unix(); got != want {
+		t.Fatalf("IdleCutoff(1m) = %d, want %d", got, want)
+	}
+	if got := session.IdleCutoff(now, 0); got != 0 {
+		t.Fatalf("IdleCutoff(disabled) = %d, want 0", got)
+	}
+}
+
+// 后台清理必须和请求路径使用同一个误差窗口：1 分钟配置下，库里 65 秒前
+// 的活跃会话不能被清理，真正超过 90 秒的才删。
+func TestDeleteStaleSessionsHonoursIdleGrace(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	user, err := q.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeToken, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleToken, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "stale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nowTime := time.Now()
+	now := nowTime.Unix()
+	mustExec(t, db, `UPDATE sessions SET expires_at = 0, last_seen_at = ? WHERE token_hash = ?`,
+		now-65, security.SHA256Hex(activeToken))
+	mustExec(t, db, `UPDATE sessions SET expires_at = 0, last_seen_at = ? WHERE token_hash = ?`,
+		now-100, security.SHA256Hex(staleToken))
+	if err := q.DeleteStaleSessions(ctx, store.DeleteStaleSessionsParams{
+		Now: now, IdleCutoff: session.IdleCutoff(nowTime, time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var activeCount, staleCount int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ?`,
+		security.SHA256Hex(activeToken)).Scan(&activeCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ?`,
+		security.SHA256Hex(staleToken)).Scan(&staleCount); err != nil {
+		t.Fatal(err)
+	}
+	if activeCount != 1 || staleCount != 0 {
+		t.Fatalf("idle grace purge: active=%d stale=%d, want 1/0", activeCount, staleCount)
+	}
+}
+
 func TestSessionNotFoundAndExpiry(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +291,7 @@ func TestSessionRevokeAndBackendError(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)

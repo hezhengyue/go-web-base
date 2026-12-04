@@ -41,9 +41,6 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /admin/settings", h.form)
 	mux.HandleFunc("POST /admin/settings", h.save)
 	mux.HandleFunc("POST /admin/settings/reset", h.reset)
-	// 图片上传单独一个 multipart 接口：文件字段和普通文本表单不能混在
-	// 一张表单里，否则每次保存文字都要重新上传图片。
-	mux.HandleFunc("POST /admin/settings/branding", h.branding)
 	return mux
 }
 
@@ -84,14 +81,26 @@ func submittedItems(items []settings.Item, form url.Values) []settings.Item {
 }
 
 func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
-	if !httpx.ParseForm(w, r) {
-		return
+	// 设置页是一张 multipart 表单：选中的 Logo / 图标和文字配置一起提交。
+	// 兼容旧的 urlencoded 调用方（测试和只改文字的表单），不能让它们 400。
+	isMultipart := strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
+	if isMultipart {
+		if !httpx.ParseMultipartForm(w, r, 8<<20) {
+			return
+		}
+	} else {
+		if !httpx.ParseForm(w, r) {
+			return
+		}
 	}
 	values := make(map[string]string, len(settings.Definitions()))
 	for _, d := range settings.Definitions() {
+		if d.Kind == settings.KindImage {
+			// 图片项不是普通文本：文件名由下面的保存流程生成，不能直接信任表单。
+			continue
+		}
 		// 只处理表单里真实提交的键：settings.Update 把“留空”解释为恢复默认值，
 		// 如果把未提交项按空串塞进去，将来分页面保存时会误清其他页的配置。
-		// 图片项由独立上传接口写入，不在这张表单里，因此自然不会出现。
 		// 开关项：模板里隐藏字段先提交 0、勾选的复选框随后提交 1，取最后一个值。
 		if d.Kind == settings.KindBool {
 			if vs := r.PostForm[d.Key]; len(vs) > 0 {
@@ -108,7 +117,98 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 			values[d.Key] = r.PostFormValue(d.Key)
 		}
 	}
+
+	type brandingChange struct {
+		key     string
+		old     string
+		clear   bool
+		data    []byte
+		ext     string
+		newName string
+	}
+	fail := func(message string) {
+		h.renderForm(w, r, http.StatusBadRequest, submittedItems(h.st.Items(), r.PostForm), message)
+	}
+
+	// 先把所有图片校验完，再统一落盘和写库：两个图片同时提交时，任意一个
+	// 校验失败都不应该让另一个先写进去。
+	changes := make([]brandingChange, 0, 2)
+	for _, d := range settings.Definitions() {
+		if d.Kind != settings.KindImage {
+			continue
+		}
+		change := brandingChange{key: d.Key, old: h.st.Get(d.Key)}
+		if r.PostFormValue(d.Key+"_clear") == "1" {
+			// 清除标记优先于同批次的文件选择；界面脚本会把两者做成互斥。
+			change.clear = true
+			values[d.Key] = ""
+			changes = append(changes, change)
+			continue
+		}
+		if !isMultipart {
+			continue
+		}
+
+		file, header, err := r.FormFile(d.Key + "_file")
+		if err != nil {
+			if errors.Is(err, http.ErrMissingFile) {
+				continue
+			}
+			fail("读取上传文件失败")
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(file, d.MaxBytes+1))
+		file.Close()
+		if err != nil {
+			fail("读取上传文件失败")
+			return
+		}
+		if int64(len(data)) > d.MaxBytes {
+			fail(fmt.Sprintf("%s不能超过 %s", d.Label, humanSize(d.MaxBytes)))
+			return
+		}
+		ext := branding.NormalizeExt(header.Filename)
+		if ext == "" {
+			fail("只支持 PNG / JPG / WebP / SVG / ICO 图片")
+			return
+		}
+		if err := validateImageData(ext, data); err != nil {
+			fail(err.Error())
+			return
+		}
+		change.data = data
+		change.ext = ext
+		changes = append(changes, change)
+	}
+
+	saved := make([]string, 0, len(changes))
+	for i := range changes {
+		if changes[i].clear {
+			continue
+		}
+		prefix := "logo"
+		if changes[i].key == "site_favicon" {
+			prefix = "favicon"
+		}
+		name, err := branding.Save(h.brandDir, prefix, changes[i].ext, changes[i].data)
+		if err != nil {
+			for _, savedName := range saved {
+				branding.Remove(h.brandDir, savedName)
+			}
+			h.log.Error("save branding file", "kind", changes[i].key, "error", err)
+			httpx.Error(w, r, http.StatusServiceUnavailable, "图片保存失败，请检查 data 目录写权限")
+			return
+		}
+		changes[i].newName = name
+		values[changes[i].key] = name
+		saved = append(saved, name)
+	}
+
 	if _, err := settings.Update(r.Context(), h.db, h.q, h.log, values, h.actor(r)); err != nil {
+		// 设置没写进去就把刚落的文件删掉，别留下孤儿文件。
+		for _, savedName := range saved {
+			branding.Remove(h.brandDir, savedName)
+		}
 		if errors.Is(err, settings.ErrInvalidSetting) {
 			h.renderForm(w, r, http.StatusBadRequest, submittedItems(h.st.Items(), r.PostForm), err.Error())
 			return
@@ -116,6 +216,12 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("save settings", "error", err)
 		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 		return
+	}
+	// 只有设置写成功后才删旧文件；新图先落盘，任何一步失败都还能用旧图。
+	for _, change := range changes {
+		if change.old != "" && change.old != change.newName {
+			branding.Remove(h.brandDir, change.old)
+		}
 	}
 	h.applySettings(r.Context())
 	flash.Set(w, "settings_saved", ctxutil.Session(r.Context()).SecureCookie)
@@ -154,109 +260,6 @@ func (h *Handler) applySettings(ctx context.Context) {
 	if err := h.st.Load(ctx); err != nil {
 		h.log.Error("refresh settings cache", "error", err)
 	}
-}
-
-// branding 处理 Logo / 浏览器图标的上传与清除。
-func (h *Handler) branding(w http.ResponseWriter, r *http.Request) {
-	// 上传是 multipart，但「清除图片」是普通 urlencoded 表单，不能对两者
-	// 都调用 ParseMultipartForm：普通表单会直接返回 ErrNotMultipart，用户
-	// 点清除永远 400。
-	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		// 8 MiB 只是 multipart 的内存阈值；请求体本身由路由层限制在 3 MiB，
-		// 单文件再按 2 MiB / 512 KiB 的上限校验。
-		if !httpx.ParseMultipartForm(w, r, 8<<20) {
-			return
-		}
-	} else {
-		if !httpx.ParseForm(w, r) {
-			return
-		}
-	}
-	s := ctxutil.Session(r.Context())
-	// 路由层已经要求 settings:write，这里再挡一次，避免将来路由挂载改动后失控。
-	if !s.HasPermission("settings:write") {
-		httpx.Error(w, r, http.StatusForbidden, "权限不足，无法修改图片")
-		return
-	}
-	kind := r.PostFormValue("kind")
-	d, ok := settings.DefinitionOf(kind)
-	if !ok || d.Kind != settings.KindImage {
-		httpx.Error(w, r, http.StatusBadRequest, "未知的图片配置项")
-		return
-	}
-
-	old := h.st.Get(kind)
-	if r.PostFormValue("action") == "clear" {
-		h.clearBranding(w, r, kind, old)
-		return
-	}
-
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, r, http.StatusBadRequest, "请选择要上传的图片文件")
-		return
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, d.MaxBytes+1))
-	if err != nil {
-		httpx.Error(w, r, http.StatusBadRequest, "读取上传文件失败")
-		return
-	}
-	if int64(len(data)) > d.MaxBytes {
-		httpx.Error(w, r, http.StatusBadRequest,
-			fmt.Sprintf("%s不能超过 %s", d.Label, humanSize(d.MaxBytes)))
-		return
-	}
-	ext := branding.NormalizeExt(header.Filename)
-	if ext == "" {
-		httpx.Error(w, r, http.StatusBadRequest, "只支持 PNG / JPG / WebP / SVG / ICO 图片")
-		return
-	}
-	if err := validateImageData(ext, data); err != nil {
-		httpx.Error(w, r, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	prefix := "logo"
-	if kind == "site_favicon" {
-		prefix = "favicon"
-	}
-	name, err := branding.Save(h.brandDir, prefix, ext, data)
-	if err != nil {
-		h.log.Error("save branding file", "kind", kind, "error", err)
-		httpx.Error(w, r, http.StatusServiceUnavailable, "图片保存失败，请检查 data 目录写权限")
-		return
-	}
-	if _, err := settings.Update(r.Context(), h.db, h.q, h.log,
-		map[string]string{kind: name}, h.actor(r)); err != nil {
-		// 设置没写进去就把刚落的文件删掉，别留下孤儿文件。
-		branding.Remove(h.brandDir, name)
-		h.log.Error("save branding setting", "kind", kind, "error", err)
-		httpx.Error(w, r, http.StatusServiceUnavailable, "图片保存失败，请稍后重试")
-		return
-	}
-	// 替换成功后再删旧文件：新文件先落盘，任何一步失败都还能用旧图。
-	if old != "" && old != name {
-		branding.Remove(h.brandDir, old)
-	}
-	h.applySettings(r.Context())
-	flash.Set(w, "branding_saved", s.SecureCookie)
-	http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)
-}
-
-func (h *Handler) clearBranding(w http.ResponseWriter, r *http.Request, kind, old string) {
-	if _, err := settings.Update(r.Context(), h.db, h.q, h.log,
-		map[string]string{kind: ""}, h.actor(r)); err != nil {
-		h.log.Error("clear branding setting", "kind", kind, "error", err)
-		httpx.Error(w, r, http.StatusServiceUnavailable, "清除失败，请稍后重试")
-		return
-	}
-	if old != "" {
-		branding.Remove(h.brandDir, old)
-	}
-	h.applySettings(r.Context())
-	flash.Set(w, "branding_cleared", ctxutil.Session(r.Context()).SecureCookie)
-	http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)
 }
 
 // validateImageData 按后缀做最基本的「文件内容对不对版」检查，挡住把改后缀

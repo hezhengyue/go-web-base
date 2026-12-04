@@ -313,18 +313,23 @@ func TestSettingsPageGroups(t *testing.T) {
 	if strings.Contains(body, "password_min_classes") {
 		t.Fatal("settings page still renders removed password_min_classes field")
 	}
-	// 普通输入项挂在页面顶部的表单上，图片上传表单独立存在。
+	// 普通输入项和图片文件都挂在同一张 multipart 表单上，点保存才一起提交。
 	for _, want := range []string{
 		`name="site_name" type="text" value="GoWeb"`,
 		`name="login_lock_threshold" type="number" min="0" max="100" step="1" value="5"`,
 		`name="password_valid_days" type="number" min="0" max="3650" step="1" value="90"`,
 		`name="session_idle_minutes" type="number" min="0" max="1440" step="1" value="30"`,
 		`form="settings-form"`,
-		`action="/admin/settings/branding" enctype="multipart/form-data"`,
+		`action="/admin/settings" enctype="multipart/form-data"`,
+		`name="site_logo_file"`,
+		`name="site_favicon_file"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("settings page missing %q", want)
 		}
+	}
+	if !strings.Contains(body, "实际退出可能额外延后最多 1 分钟") {
+		t.Fatal("settings page missing idle timeout grace description")
 	}
 }
 

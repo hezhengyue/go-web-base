@@ -173,10 +173,13 @@ func ValidatePassword(password string, policy PasswordPolicy) error {
 			return errors.New("密码不能包含空格")
 		case unicode.IsUpper(r):
 			upper = true
-		case unicode.IsLetter(r):
+		case unicode.IsLower(r):
 			lower = true
 		case unicode.IsDigit(r):
 			digit = true
+		case unicode.IsLetter(r):
+			// 中文等无大小写的 Unicode 字母既不算大写，也不能算小写；
+			// 单独吞掉，避免被后一个分支误记成符号。
 		default:
 			symbol = true
 		}

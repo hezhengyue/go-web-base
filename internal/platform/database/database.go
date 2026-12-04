@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -96,6 +98,83 @@ func Migrate(db *sql.DB) error {
 	if err := goose.Up(db, "migrations"); err != nil {
 		return fmt.Errorf("goose up: %w", err)
 	}
+	if err := backfillRoleNameKeys(db); err != nil {
+		return fmt.Errorf("backfill role name keys: %w", err)
+	}
+	return nil
+}
+
+// backfillRoleNameKeys 修正迁移 SQL 无法计算的非 ASCII 大小写：升级前已有的
+// 角色用 Go 的同一规则重算唯一键。先整体检测新规则下的重名冲突，再在一个
+// 事务里更新全部行；发现冲突时不做任何修改，并给出可操作的恢复提示。
+func backfillRoleNameKeys(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query(`SELECT id, name FROM roles ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	type roleName struct {
+		id   int64
+		name string
+		key  string
+	}
+	var roles []roleName
+	for rows.Next() {
+		var r roleName
+		if err := rows.Scan(&r.id, &r.name); err != nil {
+			rows.Close()
+			return err
+		}
+		r.key = rbac.RoleNameKey(r.name)
+		roles = append(roles, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	// db 的 MaxOpenConns=1，先释放唯一连接再逐行 UPDATE，否则会卡死。
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(roles) == 0 {
+		return nil
+	}
+
+	groups := make(map[string][]roleName, len(roles))
+	for _, r := range roles {
+		groups[r.key] = append(groups[r.key], r)
+	}
+	var conflicts []string
+	for key, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		parts := make([]string, 0, len(group))
+		for _, r := range group {
+			parts = append(parts, fmt.Sprintf("ID %d %q", r.id, r.name))
+		}
+		conflicts = append(conflicts, fmt.Sprintf("%s（%s）", key, strings.Join(parts, "、")))
+	}
+	if len(conflicts) > 0 {
+		sort.Strings(conflicts)
+		return fmt.Errorf(
+			"角色名称存在 Unicode 大小写冲突：%s。为避免部分回填，Go 层没有更新任何角色行；00005 迁移的 SQL 初始化已在本次或之前的迁移中执行（name_key 按 SQLite lower(name) 写入，角色名称未变）。角色名称创建后不能在后台修改，请先停服务，直接改数据库后重启，例如 UPDATE roles SET name='唯一名称' WHERE id=<冲突ID>；重启会按新名称重新计算 name_key",
+			strings.Join(conflicts, "；"))
+	}
+
+	for _, r := range roles {
+		if _, err := tx.Exec(`UPDATE roles SET name_key = ? WHERE id = ?`, r.key, r.id); err != nil {
+			return fmt.Errorf("update role %d: %w", r.id, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
 	return nil
 }
 
@@ -138,9 +217,9 @@ func seed(ctx context.Context, db *sql.DB, adminPassword string, log *slog.Logge
 		// created. On later boots neither the role's name/description nor its
 		// permission set is touched, so administrator edits survive restarts.
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO roles (code, name, description) VALUES (?, ?, ?)
+			`INSERT INTO roles (code, name, name_key, description) VALUES (?, ?, ?, ?)
 			 ON CONFLICT(code) DO NOTHING`,
-			role.code, role.name, role.desc)
+			role.code, role.name, rbac.RoleNameKey(role.name), role.desc)
 		if err != nil {
 			return fmt.Errorf("seed role %s: %w", role.code, err)
 		}

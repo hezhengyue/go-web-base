@@ -231,9 +231,19 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 				MustChangePassword: 1, UpdatedAt: now, ID: user.ID,
 			}); err != nil {
 				h.log.Error("mark expired password", "error", err, "user_id", user.ID)
-			} else {
-				user.MustChangePassword = 1
+				if auditErr := h.rec.Record(r.Context(), audit.Event{
+					EventType: "security", Module: "auth", Action: "password_expired", Outcome: "failure",
+					ActorID: user.ID, ActorName: user.Username, IP: ip, UserAgent: r.UserAgent(),
+					TargetType: "user", TargetID: strconv.FormatInt(user.ID, 10), TargetName: user.Username,
+					Detail: map[string]any{"error": "mark must_change_password failed"},
+				}); auditErr != nil {
+					h.log.Error("audit expired password failure", "error", auditErr, "user_id", user.ID)
+				}
+				// 标记失败就不能发普通会话，否则用户会绕过强制改密。
+				httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
+				return
 			}
+			user.MustChangePassword = 1
 			if err := h.rec.Record(r.Context(), audit.Event{
 				EventType: "security", Module: "auth", Action: "password_expired", Outcome: "success",
 				ActorID: user.ID, ActorName: user.Username, IP: ip, UserAgent: r.UserAgent(),

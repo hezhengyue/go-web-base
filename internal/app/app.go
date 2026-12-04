@@ -197,7 +197,7 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 		Addr:              r.cfg.Addr,
 		Handler:           r.handler,
 		ReadHeaderTimeout: r.cfg.ConnTimeout,
-		// 普通表单由 RequestTimeout 限到 10 秒；品牌图片上传单独给 30 秒。
+		// 普通表单由 RequestTimeout 限到 10 秒；设置页带图片上传时单独给 30 秒。
 		// WriteTimeout 必须覆盖最长的上传窗口，并留出写响应的时间。
 		ReadTimeout:  60 * time.Second,
 		WriteTimeout: 40 * time.Second,
@@ -257,12 +257,12 @@ func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 				log.Error("purge sessions: load settings", "error", err)
 			}
 		} else {
-			now := time.Now().Unix()
-			idle := int64(st.SessionIdleMinutes()) * 60
-			var idleCutoff int64
-			if idle > 0 {
-				idleCutoff = now - idle
-			}
+			nowTime := time.Now()
+			now := nowTime.Unix()
+			idle := time.Duration(st.SessionIdleMinutes()) * time.Minute
+			// 与请求路径共用同一套误差：数据库时间最多滞后一个续期间隔，
+			// 精确按 idle 清理会误删仍在活跃的会话。
+			idleCutoff := session.IdleCutoff(nowTime, idle)
 			// 总时限为 0 的会话也要按无操作时间回收，否则 expires_at=0 会
 			// 让会话行永久留在库里（登录时虽会被判定失效，但数据一直堆积）。
 			if err := q.DeleteStaleSessions(ctx, store.DeleteStaleSessionsParams{
@@ -297,23 +297,15 @@ func purgeAuditLogs(ctx context.Context, db *sql.DB, log *slog.Logger) {
 			return
 		}
 		cutoff := time.Now().AddDate(0, 0, -days).Unix()
-		deleted, err := q.DeleteAuditLogsBefore(ctx, cutoff)
+		deleted, err := purgeAuditLogsOnce(ctx, db, log, days, cutoff)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Error("audit purge: delete", "error", err)
+				log.Error("audit purge: transaction", "error", err)
 			}
 			return
 		}
 		if deleted == 0 {
 			return
-		}
-		if err := audit.New(q, log).Record(ctx, audit.Event{
-			EventType: "system", Module: "audit", Action: "purge", Outcome: "success",
-			ActorName:  "system",
-			TargetType: "audit_log",
-			Detail:     map[string]any{"deleted": deleted, "retention_days": days},
-		}); err != nil {
-			log.Error("audit purge: record event", "error", err)
 		}
 		log.Info("audit logs purged", "deleted", deleted, "retention_days", days)
 	}
@@ -330,11 +322,41 @@ func purgeAuditLogs(ctx context.Context, db *sql.DB, log *slog.Logger) {
 	}
 }
 
+// purgeAuditLogsOnce 把“删除过期日志”和“写入清理审计”放在同一个事务里：
+// 审计写失败或进程中途退出时，已删的批次会回滚，不会留下删除无记录的缺口。
+func purgeAuditLogsOnce(ctx context.Context, db *sql.DB, log *slog.Logger, days int, cutoff int64) (int64, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback()
+	qtx := store.New(tx)
+	deleted, err := qtx.DeleteAuditLogsBefore(ctx, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("delete: %w", err)
+	}
+	if deleted == 0 {
+		return 0, nil
+	}
+	if err := audit.New(qtx, log).Record(ctx, audit.Event{
+		EventType: "system", Module: "audit", Action: "purge", Outcome: "success",
+		ActorName:  "system",
+		TargetType: "audit_log",
+		Detail:     map[string]any{"deleted": deleted, "retention_days": days},
+	}); err != nil {
+		return 0, fmt.Errorf("record purge event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return deleted, nil
+}
+
 // NewHandler builds the full HTTP handler tree. It is exported so tests can
 // exercise the exact production routing and middleware chain with httptest.
 func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, error) {
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
 	rec := audit.New(q, log)
 	limiter := middleware.NewBoundedLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst, 4096)
 	loginLimiter := middleware.NewBoundedLimiter(cfg.LoginRateLimitRPS, cfg.LoginRateLimitBurst, 4096)
@@ -359,19 +381,20 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 			MinLength: st.PasswordMinLength(),
 			Classes:   st.PasswordClasses(),
 		})
-		sm.SetIdleProvider(func() time.Duration {
-			if minutes := st.SessionIdleMinutes(); minutes > 0 {
-				return time.Duration(minutes) * time.Minute
-			}
-			return 0
+		var idle time.Duration
+		if minutes := st.SessionIdleMinutes(); minutes > 0 {
+			idle = time.Duration(minutes) * time.Minute
+		}
+		var ttl time.Duration
+		if hours := st.SessionTotalHours(); hours > 0 {
+			ttl = time.Duration(hours) * time.Hour
+		}
+		// 一次发布整份快照；登录请求不会读到三个字段的中间状态。
+		sm.SetLimits(session.Limits{
+			IdleTimeout: idle,
+			TotalTTL:    ttl,
+			MaxSessions: st.MaxSessionsPerUser(),
 		})
-		sm.SetTTLProvider(func() time.Duration {
-			if hours := st.SessionTotalHours(); hours > 0 {
-				return time.Duration(hours) * time.Hour
-			}
-			return 0
-		})
-		sm.SetMaxSessionsProvider(st.MaxSessionsPerUser)
 		// 站点名称与品牌图片只在这里同步：设置页保存、恢复默认或 API 更新
 		// 都会走 Load → notify，不需要各 handler 再抄一遍。
 		layouts.SetSiteName(st.Get("site_name"))
@@ -452,7 +475,6 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /admin/settings", need(rbac.PermSettingsRead, settingsRoutes))
 	business.Handle("POST /admin/settings", need(rbac.PermSettingsWrite, settingsRoutes))
 	business.Handle("POST /admin/settings/reset", need(rbac.PermSettingsWrite, settingsRoutes))
-	business.Handle("POST /admin/settings/branding", need(rbac.PermSettingsWrite, settingsRoutes))
 
 	isTrusted := cfg.IsTrustedProxy
 	// Order matters: resolve the client IP, then derive/validate the request
@@ -460,9 +482,10 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	// from the context. RequestLogger stays outside Recover so the recovery
 	// middleware still sees the shared statusRecorder.
 	// 上传路由由这里显式声明，body 上限和超时都据此放宽；新增上传入口
-	// 必须同时加到这个列表，不能靠中间件猜路径。
-	const brandingUploadPath = "/admin/settings/branding"
-	uploadPaths := []string{brandingUploadPath}
+	// 必须同时加到这个列表，不能靠中间件猜路径。设置页把图片和文字合并成
+	// 一张 multipart 表单，因此需要在这里放宽 /admin/settings。
+	const settingsUploadPath = "/admin/settings"
+	uploadPaths := []string{settingsUploadPath}
 	chain := middleware.Chain(business,
 		middleware.ClientIP(isTrusted),
 		middleware.RequestID(log, isTrusted),

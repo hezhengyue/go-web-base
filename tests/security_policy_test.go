@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -233,6 +234,181 @@ func TestExpiredPasswordForcesChange(t *testing.T) {
 	}
 }
 
+// 口令到期标记写库失败时必须终止登录：不能发出普通会话，也不能记成功审计。
+func TestExpiredPasswordMarkFailureAbortsLogin(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	mustExec(t, db, `UPDATE users SET password_changed_at = ? WHERE username = 'admin'`,
+		time.Now().Add(-100*24*time.Hour).Unix())
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `CREATE TRIGGER fail_expired_mark BEFORE UPDATE OF must_change_password ON users
+		WHEN NEW.must_change_password = 1 AND OLD.must_change_password = 0
+		BEGIN SELECT RAISE(FAIL, 'mark blocked'); END`)
+
+	get := httptest.NewRequest(http.MethodGet, "/login", nil)
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, get)
+	match := csrfField.FindSubmatch(getRec.Body.Bytes())
+	if len(match) != 2 {
+		t.Fatalf("login form has no csrf field: %s", getRec.Body.String())
+	}
+	var loginCookie *http.Cookie
+	for _, c := range getRec.Result().Cookies() {
+		if strings.Contains(c.Name, "login_csrf") {
+			loginCookie = c
+		}
+	}
+	if loginCookie == nil {
+		t.Fatal("login page did not issue an anonymous csrf cookie")
+	}
+
+	form := url.Values{
+		"username": {"admin"}, "password": {testPassword}, "_csrf": {string(match[1])},
+	}
+	post := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	post.AddCookie(loginCookie)
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, post)
+
+	if postRec.Code != http.StatusInternalServerError {
+		t.Fatalf("login with failed expiry mark = %d, want 500: %s", postRec.Code, postRec.Body.String())
+	}
+	var sessions int
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM sessions WHERE user_id = (SELECT id FROM users WHERE username='admin')`).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 {
+		t.Fatalf("sessions created despite failed expiry mark: %d", sessions)
+	}
+	var successAudits int
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM audit_logs WHERE module='auth' AND action='password_expired' AND outcome='success'`).Scan(&successAudits); err != nil {
+		t.Fatal(err)
+	}
+	if successAudits != 0 {
+		t.Fatalf("password_expired success audit rows = %d, want 0", successAudits)
+	}
+}
+
+// 1 分钟空闲超时 + 每 50 秒访问一次：续期间隔必须缩短到 30 秒，不能沿用
+// 固定的 1 分钟，否则第二次访问会把一直活跃的用户误判成超时。
+func TestSessionIdleOneMinuteTouchInterval(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	form := url.Values{"session_idle_minutes": {"1"}}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("set idle=1 = %d", rec.Code)
+	}
+
+	// 已经静默 50 秒：还没到 1 分钟，不应注销；但必须把活动时间写回，
+	// 否则下一次 50 秒后就会因为库里仍是 100 秒前而误判。
+	mustExec(t, db, `UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?`,
+		time.Now().Add(-50*time.Second).Unix(), security.SHA256Hex(cookie.Value))
+	if rec := request(h, http.MethodGet, "/account", nil, cookie, "", false); rec.Code != http.StatusOK {
+		t.Fatalf("idle=1 rejected a user active 50s ago: %d", rec.Code)
+	}
+	var lastSeen int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT last_seen_at FROM sessions WHERE token_hash = ?`, security.SHA256Hex(cookie.Value)).Scan(&lastSeen); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(time.Unix(lastSeen, 0)) > 10*time.Second {
+		t.Fatalf("idle=1 request did not refresh last_seen_at after 50s: %d", lastSeen)
+	}
+}
+
+// 不规则访问：空闲 1 分钟，用户 20 秒时来过（未到 30 秒续期），再过 41 秒
+// 才来（距库里 61 秒、距真实上次请求 41 秒）。不能拿 61 秒的旧库时间直接
+// 注销，必须留出一个续期间隔的误差，同时把活动时间补写回去。
+func TestSessionIdlePersistedLagDoesNotExpireActiveUser(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	form := url.Values{"session_idle_minutes": {"1"}}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("set idle=1 = %d", rec.Code)
+	}
+	hash := security.SHA256Hex(cookie.Value)
+	first := time.Now().Add(-20 * time.Second).Unix()
+	mustExec(t, db, `UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?`, first, hash)
+	if rec := request(h, http.MethodGet, "/account", nil, cookie, "", false); rec.Code != http.StatusOK {
+		t.Fatalf("first request 20s after activity: %d", rec.Code)
+	}
+	var afterFirst int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT last_seen_at FROM sessions WHERE token_hash = ?`, hash).Scan(&afterFirst); err != nil {
+		t.Fatal(err)
+	}
+	if afterFirst != first {
+		t.Fatalf("20s request should not renew yet: got %d, want %d", afterFirst, first)
+	}
+
+	// 模拟又过了 41 秒：距真实上次请求只有 41 秒，但库里的时间已是 61 秒前。
+	mustExec(t, db, `UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?`,
+		time.Now().Add(-61*time.Second).Unix(), hash)
+	if rec := request(h, http.MethodGet, "/account", nil, cookie, "", false); rec.Code != http.StatusOK {
+		t.Fatalf("irregular 41s gap expired an active user: %d", rec.Code)
+	}
+	var afterSecond int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT last_seen_at FROM sessions WHERE token_hash = ?`, hash).Scan(&afterSecond); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(time.Unix(afterSecond, 0)) > 10*time.Second {
+		t.Fatalf("irregular request did not renew last_seen_at: %d", afterSecond)
+	}
+}
+
+// 活动续期写库失败时，中间件必须返回 503，保留 Cookie 和会话行，不能像
+// 会话失效那样清 Cookie 把用户踢回登录页。
+func TestSessionTouchFailureReturns503AndKeepsCookie(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, _ := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := security.SHA256Hex(cookie.Value)
+	mustExec(t, db, `UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?`,
+		time.Now().Add(-2*time.Minute).Unix(), hash)
+	installFailSessionTouchTrigger(t, db)
+
+	rec := request(h, http.MethodGet, "/account", nil, cookie, "", false)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("touch failure = %d, want 503; body=%s", rec.Code, rec.Body.String())
+	}
+	if cookies := rec.Result().Cookies(); len(cookies) != 0 {
+		t.Fatalf("touch failure cleared/changed cookie: %v", cookies)
+	}
+	var count int
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT count(*) FROM sessions WHERE token_hash = ?`, hash).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("session row removed after touch failure: %d", count)
+	}
+}
+
 // TestPasswordExpiryDisabledKeepsSession 验证有效期设为 0 时不做任何判定。
 func TestPasswordExpiryDisabledKeepsSession(t *testing.T) {
 	db, cfg := newDB(t)
@@ -313,19 +489,33 @@ func TestSessionIdleDisabledAndTouch(t *testing.T) {
 	if rec := request(h, http.MethodGet, "/account", nil, cookie, "", false); rec.Code != http.StatusOK {
 		t.Fatalf("idle=0 still logged out: %d", rec.Code)
 	}
+	// 即使关闭空闲超时，也要续期 last_seen_at；否则重新开启 30 分钟后，
+	// 上面这个 2 小时前的时间戳会立刻把一直活跃的会话注销。
+	var lastSeen int64
+	if err := db.QueryRowContext(ctx,
+		`SELECT last_seen_at FROM sessions WHERE token_hash = ?`, security.SHA256Hex(cookie.Value)).Scan(&lastSeen); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(time.Unix(lastSeen, 0)) > 2*time.Minute {
+		t.Fatalf("idle=0 request did not refresh last_seen_at: %d", lastSeen)
+	}
 
-	// 重新开启 30 分钟：90 秒没活动的会话应被续期而不是注销。
+	// 重新开启 30 分钟：不再手动回拨 last_seen_at，直接访问就必须仍然有效。
 	form = url.Values{"session_idle_minutes": {"30"}}
 	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("enable idle = %d", rec.Code)
 	}
+	if rec := request(h, http.MethodGet, "/account", nil, cookie, "", false); rec.Code != http.StatusOK {
+		t.Fatalf("re-enabling idle logged out an active session: %d", rec.Code)
+	}
+
+	// 90 秒没活动仍在阈值内，访问时应该续期而不是注销。
 	before := time.Now().Add(-90 * time.Second).Unix()
 	mustExec(t, db, `UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?`,
 		before, security.SHA256Hex(cookie.Value))
 	if rec := request(h, http.MethodGet, "/account", nil, cookie, "", false); rec.Code != http.StatusOK {
 		t.Fatalf("touchable session rejected: %d", rec.Code)
 	}
-	var lastSeen int64
 	if err := db.QueryRowContext(ctx, `SELECT last_seen_at FROM sessions`).Scan(&lastSeen); err != nil {
 		t.Fatal(err)
 	}

@@ -105,7 +105,7 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash string) (
 }
 
 const listSessionTokenHashesForUser = `-- name: ListSessionTokenHashesForUser :many
-SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, token_hash DESC
+SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC
 `
 
 func (q *Queries) ListSessionTokenHashesForUser(ctx context.Context, userID int64) ([]string, error) {
@@ -132,7 +132,7 @@ func (q *Queries) ListSessionTokenHashesForUser(ctx context.Context, userID int6
 }
 
 const touchSession = `-- name: TouchSession :exec
-UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?
+UPDATE sessions SET last_seen_at = max(last_seen_at, CAST(?1 AS INTEGER)) WHERE token_hash = ?2
 `
 
 type TouchSessionParams struct {

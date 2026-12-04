@@ -97,3 +97,20 @@ func IsActive(current, href string) bool {
 	base := strings.TrimSuffix(href, "/")
 	return strings.HasPrefix(current, base+"/")
 }
+
+// NavIcon 返回导航项的 18px 线性图标路径。项目保持单 EXE 离线运行，
+// 不引入图标字体或外部资源；未知模块使用一个中性圆点。
+func NavIcon(href string) string {
+	switch href {
+	case "/admin/users":
+		return "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0"
+	case "/admin/roles":
+		return "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"
+	case "/admin/audit":
+		return "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01"
+	case "/admin/settings":
+		return "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6"
+	default:
+		return "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z"
+	}
+}

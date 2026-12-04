@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pressly/goose/v3"
+
+	dbfiles "goweb/db"
 	"goweb/internal/platform/database"
 	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/session"
@@ -45,6 +48,13 @@ func TestMigrationAndIdempotentSeed(t *testing.T) {
 		t.Fatalf("user count = %d, %v", count, err)
 	}
 
+	// 种子插入时就必须算好 name_key，不能留空等唯一索引冲突。
+	for _, r := range roles {
+		if r.NameKey != rbac.RoleNameKey(r.Name) {
+			t.Fatalf("role %q name_key = %q, want %q", r.Name, r.NameKey, rbac.RoleNameKey(r.Name))
+		}
+	}
+
 	// Re-running seed must not duplicate anything.
 	if err := database.Seed(ctx, db, testPassword, nil); err != nil {
 		t.Fatalf("second seed: %v", err)
@@ -56,14 +66,14 @@ func TestMigrationAndIdempotentSeed(t *testing.T) {
 		t.Fatalf("seed duplicated roles: %d, %v", len(roles), err)
 	}
 
-	// 结构版本：00001 基线 + 00002 登录保护 + 00003 口令有效期 + 00004 空闲超时，
-	// 不允许再回放出历史补丁。
+	// 结构版本：00001 基线 + 00002 登录保护 + 00003 口令有效期 + 00004 空闲超时
+	// + 00005 角色名唯一键，不允许再回放出历史补丁。
 	var version int64
 	if err := db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil {
 		t.Fatalf("read schema version: %v", err)
 	}
-	if version != 4 {
-		t.Fatalf("schema version = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("schema version = %d, want 5", version)
 	}
 	// 结构层保证“一用户一角色”：user_id 是 user_roles 的主键。
 	var pkCols int
@@ -76,13 +86,159 @@ func TestMigrationAndIdempotentSeed(t *testing.T) {
 	}
 }
 
+// 迁移 SQL 的 lower() 只处理 ASCII；升级已有角色时，Migrate 里的 Go
+// 回填必须把 Σ 的旧键 ς 修正成简单折叠后的 Σ。
+func TestMigrateBackfillsUnicodeRoleNameKey(t *testing.T) {
+	db, _ := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	if _, err := q.CreateRole(ctx, store.CreateRoleParams{
+		Code: "legacy_unicode", Name: "Σ", NameKey: "ς", Description: "旧数据",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	if err := db.QueryRowContext(ctx, `SELECT name_key FROM roles WHERE code = 'legacy_unicode'`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	if key != rbac.RoleNameKey("Σ") {
+		t.Fatalf("name_key = %q, want %q", key, rbac.RoleNameKey("Σ"))
+	}
+}
+
+// 真正模拟旧库升级：先停在迁移 4（roles 还没有 name_key），写入 Σ/ς，再跑
+// 00005 的 SQL 初始化和 Go 回填。冲突时 SQL 已经给 name_key 写入 lower(name)，
+// 但 Go 层不应再改任何行；提示必须说明这一点，并给出可执行的数据库恢复方式。
+func TestMigrateFromVersion4ReportsUnicodeRoleNameConflict(t *testing.T) {
+	cfg := loadTestConfig(t)
+	db, err := database.Open(cfg)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	goose.SetBaseFS(dbfiles.FS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(db, "migrations", 4); err != nil {
+		t.Fatalf("migrate to v4: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO roles (code, name, description) VALUES
+		 ('legacy_sigma', 'Σ', '旧数据'), ('legacy_final_sigma', 'ς', '旧数据')`); err != nil {
+		t.Fatal(err)
+	}
+
+	err = database.Migrate(db)
+	if err == nil {
+		t.Fatal("migration accepted conflicting Unicode role names")
+	}
+	msg := err.Error()
+	for _, want := range []string{"Unicode 大小写冲突", "Go 层没有更新任何角色行", "UPDATE roles SET name="} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("migration error %q does not contain %q", msg, want)
+		}
+	}
+	// 00005 已由 Goose 提交，版本应是 5；Go 层检测冲突后才失败。
+	var version int64
+	if err := db.QueryRowContext(ctx, `SELECT max(version_id) FROM goose_db_version`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 5 {
+		t.Fatalf("goose version = %d, want 5", version)
+	}
+	// SQL 初始化把 name_key 写成 SQLite lower(name)，Σ/ς 都保持原样；
+	// 角色名称不能被动过。
+	keys := map[string]string{}
+	rows, err := db.QueryContext(ctx, `SELECT code, name_key FROM roles`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var code, key string
+		if err := rows.Scan(&code, &key); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		keys[code] = key
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if keys["legacy_sigma"] != "Σ" || keys["legacy_final_sigma"] != "ς" {
+		t.Fatalf("unexpected SQL-initialised name_keys: %#v", keys)
+	}
+
+	// 按错误提示改库后重启：Go 回填应能完成，两个键变成简单折叠后的唯一值。
+	if _, err := db.ExecContext(ctx,
+		`UPDATE roles SET name = 'Sigma' WHERE code = 'legacy_sigma'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Migrate(db); err != nil {
+		t.Fatalf("migrate after fixing conflict: %v", err)
+	}
+	var recovered string
+	if err := db.QueryRowContext(ctx,
+		`SELECT name_key FROM roles WHERE code = 'legacy_sigma'`).Scan(&recovered); err != nil {
+		t.Fatal(err)
+	}
+	if recovered != rbac.RoleNameKey("Sigma") {
+		t.Fatalf("recovered name_key = %q, want %q", recovered, rbac.RoleNameKey("Sigma"))
+	}
+}
+
+// 已升级到 v5 的库如果再次出现同名冲突（例如手工改库），Go 回填也必须先
+// 检测并拒绝，不出现部分更新。
+func TestMigrateReportsUnicodeRoleNameConflict(t *testing.T) {
+	db, _ := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	ids := map[string]int64{}
+	for _, r := range []store.CreateRoleParams{
+		{Code: "legacy_sigma", Name: "Σ", NameKey: "Σ", Description: "旧数据"},
+		{Code: "legacy_final_sigma", Name: "ς", NameKey: "ς", Description: "旧数据"},
+	} {
+		id, err := q.CreateRole(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[r.Name] = id
+	}
+	err := database.Migrate(db)
+	if err == nil {
+		t.Fatal("migration accepted conflicting Unicode role names")
+	}
+	msg := err.Error()
+	for _, want := range []string{"Unicode 大小写冲突", "Σ", "ς", "ID"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("migration error %q does not contain %q", msg, want)
+		}
+	}
+	// 检测阶段就返回，两行的旧 name_key 都不能被部分改写。
+	for name, id := range ids {
+		var key string
+		if err := db.QueryRowContext(ctx, `SELECT name_key FROM roles WHERE id = ?`, id).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		if key != name {
+			t.Fatalf("role %q name_key changed to %q before conflict was reported", name, key)
+		}
+	}
+}
+
 func TestSeedRemovesUnusedLegacyOperatorRole(t *testing.T) {
 	db, _ := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
 
 	if _, err := q.CreateRole(ctx, store.CreateRoleParams{
-		Code: testOperatorCode, Name: testOperatorName, Description: "旧默认模板",
+		Code: testOperatorCode, Name: testOperatorName,
+		NameKey: rbac.RoleNameKey(testOperatorName), Description: "旧默认模板",
 	}); err != nil {
 		t.Fatalf("create legacy role: %v", err)
 	}
@@ -168,7 +324,7 @@ func TestStatusChangeRevokesSessionsInSameTransaction(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)

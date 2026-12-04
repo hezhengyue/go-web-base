@@ -28,7 +28,7 @@ func TestMultipartCSRFTokenIsReadFromBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 2 MiB 足以越过通用 1 MiB 上限，同时仍落在 multipart 内存阈值内。
-	fw, err := mw.CreateFormFile("photo", "sample.bin")
+	fw, err := mw.CreateFormFile("site_logo_file", "sample.bin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestMultipartCSRFTokenIsReadFromBody(t *testing.T) {
 	}
 
 	// 只有显式上传路由才放宽到 3 MiB；这里按真实上传路径发。
-	req := httptest.NewRequest(http.MethodPost, "/admin/settings/branding", &body)
+	req := httptest.NewRequest(http.MethodPost, "/admin/settings", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()

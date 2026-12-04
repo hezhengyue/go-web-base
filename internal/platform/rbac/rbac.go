@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -288,6 +289,23 @@ func ValidateRoleName(name string) error {
 		return fmt.Errorf("角色名称需在 1-64 个字符之间")
 	}
 	return nil
+}
+
+// RoleNameKey 生成角色名称的数据库唯一键：去掉首尾空白后，把每个 rune 映射
+// 到其 Unicode 简单折叠环里的最小 code point。这样 Σ、σ、ς 会得到同一个键，
+// 与 strings.EqualFold 的逐 rune 语义一致；SQLite 的 NOCASE 只折叠 ASCII，
+// 不能覆盖这类 Unicode 变体，必须单独存这一列并建唯一索引。
+func RoleNameKey(name string) string {
+	name = strings.TrimSpace(name)
+	return strings.Map(func(r rune) rune {
+		min := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < min {
+				min = f
+			}
+		}
+		return min
+	}, name)
 }
 
 // ValidateRoleDescription 校验说明长度（允许为空）。

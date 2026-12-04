@@ -41,6 +41,23 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 			<script src={ static.Asset("nav.js") } defer></script>
 		</head>
 		<body hx-headers={ fmt.Sprintf(`{"X-CSRF-Token":%q}`, s.CSRF) }>
+			if s.Authenticated() {
+				<div class="appbar">
+					<div class="appbar-left">
+						<button type="button" class="appbar-toggle" data-nav-toggle aria-controls="main-nav" aria-expanded="true" aria-label="收起导航" title="收起导航">☰</button>
+						<span class="appbar-brand">
+							if LogoURL() != "" {
+								<img class="appbar-logo" src={ LogoURL() } alt={ SiteName() }/>
+							} else {
+								<span class="appbar-name">{ SiteName() }</span>
+							}
+						</span>
+					</div>
+					<div class="appbar-right">
+						<span class="appbar-user">{ s.DisplayName }</span>
+					</div>
+				</div>
+			}
 			<header class="top">
 				<span class="brand">
 					if LogoURL() != "" {
@@ -56,9 +73,17 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 								if g.Key == GroupAdmin && HasMainNav(s) {
 									<span class="nav-sep" aria-hidden="true"></span>
 								}
-								for _, item := range g.Items {
-									<a href={ templpkg.URL(item.Href) } class={ navClass(currentPath, item.Href) }>{ item.Label }</a>
-								}
+								<div class="nav-group">
+									<span class="nav-group-title">{ g.Label }</span>
+									for _, item := range g.Items {
+										<a href={ templpkg.URL(item.Href) } class={ navClass(currentPath, item.Href) } title={ item.Label }>
+											<span class="nav-ico" aria-hidden="true">
+												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={ NavIcon(item.Href) }/></svg>
+											</span>
+											<span>{ item.Label }</span>
+										</a>
+									}
+								</div>
 							}
 						}
 					</nav>
@@ -69,12 +94,8 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 							<button type="submit" class="secondary">退出</button>
 						</form>
 					</div>
-					<button type="button" class="nav-collapse" data-nav-toggle aria-controls="main-nav" aria-expanded="true" aria-label="收起导航" title="收起导航">‹</button>
 				}
 			</header>
-			if s.Authenticated() {
-				<button type="button" class="nav-open" data-nav-toggle aria-controls="main-nav" aria-expanded="false" aria-label="展开导航" title="展开导航">☰</button>
-			}
 			<main class="wrap">
 				<div id="toast-stack" class="toast-stack" aria-live="polite">
 					if n := flash.Lookup(s.Flash); n.Text != "" {

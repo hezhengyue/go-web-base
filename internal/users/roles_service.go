@@ -63,7 +63,9 @@ func CreateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	}
 	defer tx.Rollback()
 	qt := q.WithTx(tx)
-	id, err := qt.CreateRole(ctx, store.CreateRoleParams{Code: code, Name: name, Description: desc})
+	id, err := qt.CreateRole(ctx, store.CreateRoleParams{
+		Code: code, Name: name, NameKey: rbac.RoleNameKey(name), Description: desc,
+	})
 	if err != nil {
 		if dberr.IsUnique(err) {
 			return 0, ErrDuplicateRoleName
@@ -132,7 +134,9 @@ func UpdateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if err != nil {
 		return err
 	}
-	if err := qt.UpdateRole(ctx, store.UpdateRoleParams{Name: role.Name, Description: desc, ID: roleID}); err != nil {
+	if err := qt.UpdateRole(ctx, store.UpdateRoleParams{
+		Name: role.Name, NameKey: rbac.RoleNameKey(role.Name), Description: desc, ID: roleID,
+	}); err != nil {
 		return fmt.Errorf("update role: %w", err)
 	}
 	if err := qt.DeleteRolePermissions(ctx, roleID); err != nil {
@@ -247,7 +251,7 @@ func ensureRoleNameFree(ctx context.Context, q *store.Queries, name string, excl
 		if r.ID == excludeID {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(r.Name), name) {
+		if rbac.RoleNameKey(r.Name) == rbac.RoleNameKey(name) {
 			return ErrDuplicateRoleName
 		}
 	}
