@@ -1,6 +1,9 @@
 -- name: ListRoles :many
 SELECT id, code, name, description FROM roles ORDER BY id ASC;
 
+-- name: ListRoleNames :many
+SELECT id, name FROM roles ORDER BY id ASC;
+
 -- name: GetRoleByCode :one
 SELECT id, code, name, description FROM roles WHERE code = ?;
 

@@ -188,6 +188,38 @@ func (q *Queries) ListRoleCodesForUser(ctx context.Context, userID int64) ([]str
 	return items, nil
 }
 
+const listRoleNames = `-- name: ListRoleNames :many
+SELECT id, name FROM roles ORDER BY id ASC
+`
+
+type ListRoleNamesRow struct {
+	ID   int64
+	Name string
+}
+
+func (q *Queries) ListRoleNames(ctx context.Context) ([]ListRoleNamesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRoleNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRoleNamesRow{}
+	for rows.Next() {
+		var i ListRoleNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRolePermissions = `-- name: ListRolePermissions :many
 SELECT role_id, permission FROM role_permissions WHERE role_id = ? ORDER BY permission ASC
 `

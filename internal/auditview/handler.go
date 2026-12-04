@@ -47,6 +47,10 @@ func (h *Handler) Routes() http.Handler {
 // → target_id 本身（登录失败这类记录存的就是用户名）。
 func (h *Handler) resolveTargets(ctx context.Context, rows []store.AuditLog) map[string]string {
 	out := make(map[string]string, len(rows))
+	// 目标名称改成每个请求最多两条整表查询后建映射，避免导出 2 万条时
+	// 对每个不同 target_id 逐条查用户/角色（N+1）。
+	var users, roles map[int64]string
+	usersLoaded, rolesLoaded := false, false
 	for _, row := range rows {
 		if row.TargetType == "" || row.TargetID == "" {
 			continue
@@ -66,13 +70,27 @@ func (h *Handler) resolveTargets(ctx context.Context, rows []store.AuditLog) map
 		}
 		switch row.TargetType {
 		case "user":
-			if u, err := h.q.GetUserByID(ctx, id); err == nil {
-				out[key] = u.Username
+			if !usersLoaded {
+				usersLoaded = true
+				users = make(map[int64]string)
+				if list, err := h.q.ListUserNames(ctx); err == nil {
+					for _, u := range list {
+						users[u.ID] = u.Username
+					}
+				}
 			}
+			out[key] = users[id]
 		case "role":
-			if rl, err := h.q.GetRoleByID(ctx, id); err == nil {
-				out[key] = rl.Name
+			if !rolesLoaded {
+				rolesLoaded = true
+				roles = make(map[int64]string)
+				if list, err := h.q.ListRoleNames(ctx); err == nil {
+					for _, rl := range list {
+						roles[rl.ID] = rl.Name
+					}
+				}
 			}
+			out[key] = roles[id]
 		}
 	}
 	return out

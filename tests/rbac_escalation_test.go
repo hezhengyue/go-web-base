@@ -211,7 +211,7 @@ func TestNonAdminCannotTouchAdminAccount(t *testing.T) {
 		{"/admin/users/" + admin + "/password", url.Values{"password": {"Hijack-password-123"}}.Encode()},
 		{"/admin/users/" + admin + "/status", url.Values{"next_status": {"disabled"}}.Encode()},
 		{"/admin/users/" + admin + "/edit", url.Values{"display_name": {"Hijacked"}}.Encode()},
-		{"/admin/users/" + admin + "/roles", url.Values{"role": {"hr"}}.Encode()},
+		{"/admin/users/" + admin + "/roles", url.Values{"role_id": {strconv.FormatInt(roleIDByName(t, store.New(db), "hr"), 10)}}.Encode()},
 	}
 	for _, tc := range cases {
 		rec := request(h, http.MethodPost, tc.path, strings.NewReader(tc.body), cookie, csrf, false)

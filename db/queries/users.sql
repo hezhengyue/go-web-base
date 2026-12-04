@@ -6,6 +6,9 @@ SELECT id, username, display_name, password_hash, status, must_change_password,
        created_at, updated_at, failed_login_attempts, locked_until, password_changed_at
 FROM users WHERE id = ?;
 
+-- name: ListUserNames :many
+SELECT id, username FROM users ORDER BY id ASC;
+
 -- name: GetUserByUsername :one
 SELECT id, username, display_name, password_hash, status, must_change_password,
        created_at, updated_at, failed_login_attempts, locked_until, password_changed_at

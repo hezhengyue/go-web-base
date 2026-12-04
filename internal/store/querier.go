@@ -42,11 +42,13 @@ type Querier interface {
 	ListPermissionsForUser(ctx context.Context, userID int64) ([]string, error)
 	ListRecentLoginsByActor(ctx context.Context, actorName string) ([]ListRecentLoginsByActorRow, error)
 	ListRoleCodesForUser(ctx context.Context, userID int64) ([]string, error)
+	ListRoleNames(ctx context.Context) ([]ListRoleNamesRow, error)
 	ListRolePermissions(ctx context.Context, roleID int64) ([]RolePermission, error)
 	ListRoles(ctx context.Context) ([]Role, error)
 	ListRolesForUser(ctx context.Context, userID int64) ([]ListRolesForUserRow, error)
 	ListSessionTokenHashesForUser(ctx context.Context, userID int64) ([]string, error)
 	ListSettings(ctx context.Context) ([]AppSetting, error)
+	ListUserNames(ctx context.Context) ([]ListUserNamesRow, error)
 	// A user may hold multiple roles; aggregate them so each user yields exactly one row.
 	ListUsersFiltered(ctx context.Context, arg ListUsersFilteredParams) ([]ListUsersFilteredRow, error)
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (RecordLoginFailureRow, error)

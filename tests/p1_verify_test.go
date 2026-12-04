@@ -301,7 +301,6 @@ func TestV1DisplayNameIsTrimmedOnCreate(t *testing.T) {
 		"username":     {"trimmed"},
 		"display_name": {"  Alice Smith  "},
 		"password":     {testPassword},
-		"role":         {"operator"},
 	}
 	rec := request(h, http.MethodPost, "/admin/users", strings.NewReader(form.Encode()), cookie, csrf, false)
 	if rec.Code != http.StatusSeeOther {

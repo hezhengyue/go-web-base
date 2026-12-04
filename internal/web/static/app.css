@@ -1,4 +1,4 @@
-/* baidu-face 界面样式：现代简洁风（主题来自本项目，结构规则同步自模板新版） */
+/* GoWeb 基础模板界面样式：现代简洁风 */
 :root {
   color-scheme: light;
   --bg: #f4f6fb;
@@ -277,19 +277,12 @@ dialog.modal .modal-acts button { min-width: 88px; }
 .pagination strong { background: var(--accent); border-color: var(--accent); color: #fff; }
 .pagination span { color: var(--muted); }
 
-/* 人脸库清理的进度条 */
-.progress { height: 10px; background: #eef2f7; border-radius: 999px; overflow: hidden; margin: 12px 0 0; }
-.progress > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width .3s ease; }
-
 ul { padding-left: 20px; }
 @media (max-width: 720px) {
   .wrap { margin: 14px auto; }
   .card { padding: 16px; }
   header.top { padding: 8px 12px; }
 }
-/* ===== 人员档案：缩略图 / 内联表单 ===== */
-img.thumb { max-height: 46px; border-radius: 6px; border: 1px solid var(--line); display: block; }
-img.preview { max-width: 180px; border-radius: 8px; border: 1px solid var(--line); }
 
 /* ===== 图片放大：任何 data-zoom 的图片都可点开看原图 ===== */
 img.zoomable, img[data-zoom] { cursor: zoom-in; }
@@ -412,53 +405,3 @@ form.inline { display: inline; }
   .settings-nav nav a { padding: 6px 10px; }
 }
 .hint { color: var(--muted); font-size: 12.5px; margin: 2px 0 0; }
-
-/* ===== 人脸识别页 ===== */
-.scan-grid { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(300px, 1fr); gap: 18px; align-items: stretch; }
-.scan-grid > .card { display: flex; flex-direction: column; margin-bottom: 0; }
-.dropzone {
-  display: flex; align-items: center; justify-content: center;
-  width: 100%; height: 330px; margin: 0;
-  border: 2px dashed #cbd5e1; border-radius: 12px; background: #f8fafc;
-  cursor: pointer; transition: border-color .15s, background .15s;
-}
-.dropzone:hover { border-color: var(--accent); background: var(--accent-soft); }
-.dropzone-empty { text-align: center; color: var(--muted); }
-.dropzone-empty p { margin: 4px 0; font-weight: 600; color: var(--text); }
-.dropzone-empty .hint { font-weight: 400; color: var(--muted); }
-.dropzone-icon { font-size: 34px; font-weight: 300; color: var(--accent); line-height: 1; }
-.dropzone-preview { display: none; max-width: 88%; max-height: 300px; border-radius: 10px; box-shadow: var(--shadow); }
-.scan-actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
-#scan-status { font-weight: 600; font-size: 13px; }
-.empty-state { text-align: center; color: var(--muted); padding: 54px 0; }
-.scan-grid > .card > .empty-state { flex: 1; display: flex; flex-direction: column; justify-content: center; }
-.empty-icon { font-size: 38px; color: #cbd5e1; }
-/* 识别结果：照片在上，字段逐行居中排在下面，空值留白不写"未设置" */
-.scan-result {
-  display: flex; flex-direction: column; align-items: center;
-  text-align: center; padding: 4px 0 10px;
-}
-.scan-result h2 { font-size: 20px; margin: 12px 0 4px; }
-.result-photo { width: 200px; max-width: 100%; border-radius: 12px; border: 3px solid var(--accent); box-shadow: var(--shadow); }
-.match-fields { margin: 14px 0 0; width: 100%; max-width: 460px; text-align: center; }
-.match-fields p { margin: 4px 0; min-height: 1.4em; font-size: 14px; line-height: 1.5; }
-.match-fields .mf-key { color: var(--muted); font-weight: 600; margin-right: 2px; }
-.score-badge {
-  display: inline-block; margin-top: 10px; padding: 6px 16px;
-  background: var(--ok-soft); color: var(--ok); font-weight: 700; border-radius: 999px;
-}
-/* 导入进度：大文件在后台跑，页面每秒刷新这条进度条 */
-.import-progress { margin: 4px 0 18px; }
-.progress-track {
-  height: 10px; border-radius: 999px; background: #eef1f6; overflow: hidden; margin: 10px 0 8px;
-}
-.progress-bar { height: 100%; width: 0; background: var(--accent); transition: width .3s ease; }
-.import-progress #import-stats { font-weight: 600; font-size: 14px; margin: 0; }
-.import-detail { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
-@media (max-width: 820px) {
-  .scan-grid { grid-template-columns: 1fr; }
-  .dropzone { height: 240px; }
-}
-
-/* 识别页的原生文件输入由 label 触发，自身隐藏 */
-.file-hidden { display: none !important; }

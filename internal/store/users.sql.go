@@ -181,6 +181,38 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 	return i, err
 }
 
+const listUserNames = `-- name: ListUserNames :many
+SELECT id, username FROM users ORDER BY id ASC
+`
+
+type ListUserNamesRow struct {
+	ID       int64
+	Username string
+}
+
+func (q *Queries) ListUserNames(ctx context.Context) ([]ListUserNamesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUserNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserNamesRow{}
+	for rows.Next() {
+		var i ListUserNamesRow
+		if err := rows.Scan(&i.ID, &i.Username); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsersFiltered = `-- name: ListUsersFiltered :many
 SELECT u.id, u.username, u.display_name, u.status, u.must_change_password,
        u.failed_login_attempts, u.locked_until, u.created_at, u.updated_at,

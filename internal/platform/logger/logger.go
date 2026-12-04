@@ -19,10 +19,11 @@ func New(appEnv string) *slog.Logger {
 }
 
 // NewWithDir builds the process logger and also mirrors every line into
-// <appDir>/data/logs/app-YYYYMMDD.log, one file per day. A service started
-// from a shortcut, or a console window someone closed, would otherwise leave
-// no trace at all. Failing to open the file only loses the file copy; stdout
-// keeps working.
+// <appDir>/data/logs/app-YYYYMMDD.log. Files rotate at 10 MiB and are kept for
+// 30 days (old segments are gzip-compressed). A service started from a
+// shortcut, or a console window someone closed, would otherwise leave no trace
+// at all. Failing to open the file only loses the file copy; stdout keeps
+// working.
 func NewWithDir(appEnv, appDir string) *slog.Logger {
 	w := io.Writer(os.Stdout)
 	if appDir != "" {
@@ -32,16 +33,13 @@ func NewWithDir(appEnv, appDir string) *slog.Logger {
 				Warn("log directory unavailable; logging to stdout only", "dir", dir, "error", err)
 			return build(appEnv, w)
 		}
-		name := filepath.Join(dir, "app-"+time.Now().Format("20060102")+".log")
-		f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		rw, err := newRotatingWriter(dir, logMaxBytes, logKeepDays)
 		if err != nil {
 			slog.New(slog.NewTextHandler(os.Stderr, nil)).
-				Warn("log file unavailable; logging to stdout only", "file", name, "error", err)
+				Warn("log file unavailable; logging to stdout only", "dir", dir, "error", err)
 			return build(appEnv, w)
 		}
-		// The handle stays open for the life of the process; writes are unbuffered
-		// so each line reaches the disk immediately.
-		w = io.MultiWriter(os.Stdout, f)
+		w = io.MultiWriter(os.Stdout, rw)
 	}
 	return build(appEnv, w)
 }

@@ -81,7 +81,7 @@ DBDSN    = file:...?..._pragma=busy_timeout(5000)&foreign_keys(1)&journal_mode(W
 CertFile = <dir>/data/certs/server.crt
 KeyFile  = <dir>/data/certs/server.key
 Branding = <dir>/data/branding/    # 管理员上传的站点 Logo 与浏览器图标
-Logs     = <dir>/data/logs/app-YYYYMMDD.log
+Logs     = <dir>/data/logs/app-YYYYMMDD.log（10 MiB 轮转，旧文件 gzip，保留 30 天）
 ```
 
 SQLite DSN 对 Windows 路径和特殊字符做 URL 转义，并使用 `file:` URI。数据库只支持本地磁盘；WAL 不能放在 NFS/SMB，也不能多实例共享。启动时会检查数据目录所在文件系统：Linux 拒绝 NFS、CIFS/SMB、AFS、Ceph、9P、FUSE（含 SSHFS/rclone）等，并拒绝 `data/` 本身或嵌套挂载点；Windows 拒绝 UNC 路径和网络映射驱动器。

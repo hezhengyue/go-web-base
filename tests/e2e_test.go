@@ -232,7 +232,6 @@ func TestHTMXFormErrorAndPaginationPreserved(t *testing.T) {
 			"username":     {"paged" + string(rune('a'+i))},
 			"display_name": {"Paged " + string(rune('A'+i))},
 			"password":     {testPassword},
-			"role":         {"operator"},
 		}
 		r := request(h, http.MethodPost, "/admin/users", strings.NewReader(body.Encode()), cookie, csrf, false)
 		if r.Code != http.StatusSeeOther {

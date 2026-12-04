@@ -87,7 +87,7 @@ sc.exe qc goweb
 
 ### 日志
 
-事件查看器 → `Windows 日志 → 应用程序`，来源 `goweb`。服务模式下 stdout/stderr 不保留；应用日志同时写入 `<AppDir>\data\server.log`，这是最稳定的日志路径。
+事件查看器 → `Windows 日志 → 应用程序`，来源 `goweb`。服务模式下 stdout/stderr 不保留；应用日志同时写入 `<AppDir>\data\logs\app-YYYYMMDD.log`，单文件超过 10 MiB 会压缩为 `.log.gz`，旧日志保留 30 天。
 
 如果服务在进入 HTTP 服务前就退出，最后一条启动错误会写到 `<AppDir>\data\service-error.log`；`service install/start` 也会在服务未保持运行时直接报出该错误。
 
@@ -156,7 +156,7 @@ journalctl -u goweb -n 200 --no-pager
 journalctl -u goweb -f
 ```
 
-服务模式使用系统日志适配器，slog 输出进入 journal；同时写入 `<AppDir>/data/server.log`。启动早期的错误在 `<AppDir>/data/service-error.log`。
+服务模式使用系统日志适配器，slog 输出进入 journal；同时写入 `<AppDir>/data/logs/app-YYYYMMDD.log`（10 MiB 轮转、gzip 压缩、保留 30 天）。启动早期的错误在 `<AppDir>/data/service-error.log`。
 
 ### 卸载
 
