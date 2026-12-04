@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -365,6 +366,12 @@ func runResetAdmin(args []string) error {
 	// 检查和 HTTP Handler 构建。运维用 sudo 跑一次重置，不应该以 root 身份
 	// 重签 server.key，也不应该在 data/logs 下留下 root 所有的日志文件。
 	if _, err := os.Stat(cfg.DBPath); err != nil {
+		// 旧布局的库不会被自动搬迁，这里单独说明；否则"请先运行一次 server"
+		// 会把人引到一个同样会拒绝启动的路径上。
+		if _, legacyErr := os.Stat(filepath.Join(cfg.DataDir, "goweb.db")); legacyErr == nil {
+			return fmt.Errorf("检测到旧版数据库 %s；本版本使用 %s，请先删除旧库（测试数据可直接删除）或手工整体迁移后重试",
+				filepath.Join(cfg.DataDir, "goweb.db"), cfg.DBPath)
+		}
 		return fmt.Errorf("数据库不存在，请先运行一次 server 完成初始化: %w", err)
 	}
 	db, err := database.Open(cfg)

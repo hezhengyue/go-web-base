@@ -84,7 +84,12 @@ data/
   certs/
 ```
 
-从旧布局（`data/goweb.db`、`data/branding/`）升级时，程序启动会自动把库（含 `-wal`/`-shm`/`-journal`）和品牌文件搬到新位置；两边同时存在时拒绝启动并提示，不会覆盖任何一份数据。
+从旧布局（`data/goweb.db`、`data/branding/`）升级**不再自动搬迁**：主库和 WAL 必须作为一个整体移动，中途失败会留下"新库 + 旧 WAL"的半迁移状态。启动时若检测到旧文件会直接报错并列出路径，删除旧文件（测试数据可直接删）或手工整体移动后即可正常启动。
+
+手工迁移要在停服务后一次做完，避免主库和 WAL 分家：
+
+- Linux / macOS：`mkdir -p data/db data/media && mv data/goweb.db* data/db/ && mv data/branding data/media/branding`
+- Windows PowerShell：`New-Item -ItemType Directory -Force data\db,data\media | Out-Null; Move-Item data\goweb.db* data\db\; Move-Item data\branding data\media\branding`
 
 - 编译后的程序：`AppDir` 是 `os.Executable()` 解析软链接后的所在目录。
 - `go run`：如果可执行文件位于临时 `go-build` 目录且当前目录有 `go.mod`，`AppDir` 使用项目根目录，避免把数据写进临时目录。

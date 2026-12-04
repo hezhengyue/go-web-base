@@ -57,9 +57,10 @@ func Open(cfg config.Config) (*sql.DB, error) {
 	if err := chmodPrivateDir(dataRoot); err != nil {
 		return nil, fmt.Errorf("chmod data directory: %w", err)
 	}
-	// 旧布局把库和品牌文件直接放在 data/ 下。先搬到新位置再打开库，否则
-	// 新路径会建一个空库，用户看到的就是"数据没了"。
-	if err := migrateLegacyLayout(dataRoot); err != nil {
+	// 旧布局把库和品牌文件直接放在 data/ 下。这里不做自动搬迁：主库和
+	// WAL 必须作为一个整体移动，中途失败会留下"新库 + 旧 WAL"的半迁移
+	// 状态，比直接拒绝启动危险得多。检测到旧数据就明确报错，让人工处理。
+	if err := checkLegacyLayout(dataRoot); err != nil {
 		return nil, err
 	}
 	dir := filepath.Dir(cfg.DBPath)
@@ -116,98 +117,44 @@ func chmodPrivateDir(dir string) error {
 	return os.Chmod(cleanDir, 0700)
 }
 
-// legacyDBSuffixes 是 SQLite 主库之外的伴生文件。搬迁必须连 -wal 一起搬，
-// 否则旧库 WAL 里已提交但未 checkpoint 的事务会丢。
+// legacyDBSuffixes 是 SQLite 主库之外的伴生文件。它们和主库是同一个数据库
+// 的一部分：只搬主库会丢掉 WAL 里已提交但未 checkpoint 的事务。
 var legacyDBSuffixes = []string{"", "-wal", "-shm", "-journal"}
 
-// migrateLegacyLayout 把旧版布局搬到 data/db 与 data/media/branding。
-// 只在目标不存在时搬迁，幂等；两边同时存在时宁可启动失败也不覆盖数据。
-func migrateLegacyLayout(dataRoot string) error {
-	if err := migrateLegacyDatabase(dataRoot); err != nil {
-		return err
-	}
-	return migrateLegacyBranding(dataRoot)
-}
-
-func migrateLegacyDatabase(dataRoot string) error {
-	legacy := filepath.Join(dataRoot, "goweb.db")
-	newDir := filepath.Join(dataRoot, "db")
-	newPath := filepath.Join(newDir, "goweb.db")
-	if _, err := os.Lstat(legacy); os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("stat 旧数据库 %s: %w", legacy, err)
-	}
-	if _, err := os.Lstat(newPath); err == nil {
-		return fmt.Errorf("同时存在旧布局 %s 和新布局 %s：请确认保留哪一份（改名的那个不会被读取），再重新启动", legacy, newPath)
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("stat %s: %w", newPath, err)
-	}
-	if err := os.MkdirAll(newDir, 0700); err != nil {
-		return fmt.Errorf("create database directory: %w", err)
-	}
+// checkLegacyLayout 检测旧版布局（data/goweb.db、data/branding）并拒绝启动。
+//
+// 这里刻意不自动搬迁：主库与 WAL/SHM/JOURNAL 必须作为一个整体移动，如果主库
+// 已移走而 WAL 移动失败，下次启动只看主库就会认为"无需迁移"，直接打开新库，
+// 旧 WAL 里已提交的事务就永久丢了。测试阶段数据可以直接删，报错成本远低于
+// 留下半迁移状态，所以只给出明确指令，不动任何文件。
+//
+// 用 Lstat 而不是 Stat：旧库是符号链接时也要命中并拒绝，绝不跟随链接。
+func checkLegacyLayout(dataRoot string) error {
+	var stale []string
+	legacyDB := filepath.Join(dataRoot, "goweb.db")
 	for _, suffix := range legacyDBSuffixes {
-		src := legacy + suffix
-		if _, err := os.Lstat(src); os.IsNotExist(err) {
-			continue
-		} else if err != nil {
-			return fmt.Errorf("stat %s: %w", src, err)
-		}
-		dst := newPath + suffix
-		if err := os.Rename(src, dst); err != nil {
-			return fmt.Errorf("搬迁 %s -> %s: %w", src, dst, err)
-		}
-	}
-	return nil
-}
-
-func migrateLegacyBranding(dataRoot string) error {
-	legacy := filepath.Join(dataRoot, "branding")
-	fi, err := os.Lstat(legacy)
-	if os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("stat 旧品牌目录 %s: %w", legacy, err)
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("旧品牌目录 %s 不是目录：请人工确认后再启动", legacy)
-	}
-	target := filepath.Join(dataRoot, "media", "branding")
-	if _, err := os.Lstat(target); os.IsNotExist(err) {
-		// 同一个 data 树内 rename 是原子的，不会出现搬一半的目录。
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-			return fmt.Errorf("create media directory: %w", err)
-		}
-		if err := os.Rename(legacy, target); err != nil {
-			return fmt.Errorf("搬迁品牌目录 %s -> %s: %w", legacy, target, err)
-		}
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("stat %s: %w", target, err)
-	}
-	// 两边都在（例如目标目录已被手工创建）：逐个搬文件，不覆盖同名文件。
-	entries, err := os.ReadDir(legacy)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", legacy, err)
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		src := filepath.Join(legacy, e.Name())
-		dst := filepath.Join(target, e.Name())
-		if _, err := os.Lstat(dst); err == nil {
-			continue
+		path := legacyDB + suffix
+		if _, err := os.Lstat(path); err == nil {
+			stale = append(stale, path)
 		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("stat %s: %w", dst, err)
-		}
-		if err := os.Rename(src, dst); err != nil {
-			return fmt.Errorf("搬迁 %s -> %s: %w", src, dst, err)
+			return fmt.Errorf("stat 旧数据库 %s: %w", path, err)
 		}
 	}
-	// 只删空目录；还有内容就留着，不冒险删用户文件。
-	_ = os.Remove(legacy)
-	return nil
+	legacyBranding := filepath.Join(dataRoot, "branding")
+	if _, err := os.Lstat(legacyBranding); err == nil {
+		stale = append(stale, legacyBranding)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("stat 旧品牌目录 %s: %w", legacyBranding, err)
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	return fmt.Errorf("检测到旧版数据布局：%s。本版本使用 %s 与 %s，不会自动搬迁"+
+		"（主库和 WAL 分开移动会留下半迁移状态）。请先停止服务，删除上述旧文件"+
+		"（测试数据可直接删除），或手工整体移动到新位置后重新启动",
+		strings.Join(stale, "、"),
+		filepath.Join(dataRoot, "db", "goweb.db"),
+		filepath.Join(dataRoot, "media", "branding"))
 }
 
 // Migrate applies all embedded Goose migrations.
