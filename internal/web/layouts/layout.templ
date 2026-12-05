@@ -39,6 +39,7 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 			<script src={ static.Asset("toast.js") } defer></script>
 			<script src={ static.Asset("submit.js") } defer></script>
 			<script src={ static.Asset("nav.js") } defer></script>
+			<script src={ static.Asset("menu.js") } defer></script>
 		</head>
 		<body hx-headers={ fmt.Sprintf(`{"X-CSRF-Token":%q}`, s.CSRF) }>
 			if s.Authenticated() {
@@ -54,12 +55,20 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 						</span>
 					</div>
 					<div class="appbar-right">
-						<!-- 个人中心与退出放在右上角；侧栏底部不再保留账号区。 -->
-						<a href="/account" class={ navClass(currentPath, "/account") } title="个人中心">{ s.DisplayName }</a>
-						<form method="post" action="/logout">
-							<input type="hidden" name="_csrf" value={ s.CSRF }/>
-							<button type="submit" class="secondary sm">退出</button>
-						</form>
+						<!-- 账号收进下拉：个人中心与退出都从这里进，右上角只占一个胶囊。 -->
+						<details class="acct" data-menu>
+							<summary class="acct-summary" title="账号菜单">
+								<span class="acct-name">{ s.DisplayName }</span>
+								<svg class="acct-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+							</summary>
+							<div class="acct-menu">
+								<a href="/account" class={ "acct-item " + navClass(currentPath, "/account") }>个人中心</a>
+								<form method="post" action="/logout">
+									<input type="hidden" name="_csrf" value={ s.CSRF }/>
+									<button type="submit" class="acct-item acct-logout">退出登录</button>
+								</form>
+							</div>
+						</details>
 					</div>
 				</div>
 			}
