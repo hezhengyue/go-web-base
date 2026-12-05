@@ -153,7 +153,7 @@ func (p *Program) Start(s kservice.Service) error {
 	}
 	// 服务管理器可能直接调用 Start（不经过 main 的前置检查）：在打开数据库、
 	// 证书和品牌目录之前再确认一次 data/ 可用。
-	if err := database.CheckDataRoot(p.cfg.DataDir); err != nil {
+	if _, err := database.CheckDataRoot(p.cfg.DataDir); err != nil {
 		// 数据目录不可用时连错误日志都不写进去：这里正是那条不可用的路径，
 		// 写 breadcrumb 会把文件落进挂载目录或链接目标。只走服务日志/stderr。
 		p.log.Error("service start failed", "app_dir", p.cfg.AppDir, "error", err)
@@ -225,13 +225,14 @@ func (p *Program) Shutdown(s kservice.Service) error { return p.Stop(s) }
 // 时宁可不记录，也不能把文件写进挂载目录或链接目标。
 func writeServiceError(cfg config.Config, stage string, err error) {
 	dir := filepath.Join(cfg.AppDir, "data")
-	if checkErr := database.CheckDataRoot(dir); checkErr != nil {
+	cleanDir, checkErr := database.CheckDataRoot(dir)
+	if checkErr != nil {
 		return
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(cleanDir, 0700); err != nil {
 		return
 	}
-	path := filepath.Join(dir, "service-error.log")
+	path := filepath.Join(cleanDir, "service-error.log")
 	f, openErr := safepath.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600, "服务错误日志")
 	if openErr != nil {
 		return

@@ -29,19 +29,24 @@ import (
 var strictOnce sync.Once
 
 // CheckDataRoot 在创建任何文件之前确认 data/ 可用：真实目录（不是链接）、
-// 不是挂载点、位于允许的本地文件系统。
+// 不是挂载点、位于允许的本地文件系统。返回规范化后的路径，调用方后续的
+// MkdirAll、Chmod 都必须用它，检查与操作才是同一个路径。
 //
 // 启动流程必须在打开日志文件之前调用它。日志目录比数据库更早创建，如果只
 // 在 Open 里检查，放在 NFS/SMB 上的 data/ 已经被写入一份日志了，做不到
 // "不允许的数据目录里不产生任何文件"。
-func CheckDataRoot(dataRoot string) error {
-	if err := safepath.Dir(dataRoot, "数据目录"); err != nil {
-		return err
+func CheckDataRoot(dataRoot string) (string, error) {
+	clean, err := safepath.Dir(dataRoot, "数据目录")
+	if err != nil {
+		return "", err
 	}
-	if err := CheckDataMounts(dataRoot); err != nil {
-		return err
+	if err := CheckDataMounts(clean); err != nil {
+		return "", err
 	}
-	return CheckLocalFilesystem(dataRoot)
+	if err := CheckLocalFilesystem(clean); err != nil {
+		return "", err
+	}
+	return clean, nil
 }
 
 // Open creates the data directory (0700), tightens the database file to 0600,
@@ -62,9 +67,11 @@ func Open(cfg config.Config) (*sql.DB, error) {
 	}
 	// 启动入口通常已经检查过；这里再检查一次，保证直接调用 Open 的路径
 	// （测试、reset-admin）也有相同的保护。
-	if err := CheckDataRoot(dataRoot); err != nil {
+	cleanRoot, err := CheckDataRoot(dataRoot)
+	if err != nil {
 		return nil, err
 	}
+	dataRoot = cleanRoot
 	if err := os.MkdirAll(dataRoot, 0700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
@@ -78,29 +85,29 @@ func Open(cfg config.Config) (*sql.DB, error) {
 		return nil, err
 	}
 	dir := filepath.Dir(cfg.DBPath)
-	if err := safepath.Dir(dir, "数据库目录"); err != nil {
+	cleanDir, err := safepath.Dir(dir, "数据库目录")
+	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(cleanDir, 0700); err != nil {
 		return nil, fmt.Errorf("create database directory: %w", err)
 	}
-	if err := chmodPrivateDir(dir); err != nil {
+	if err := chmodPrivateDir(cleanDir); err != nil {
 		return nil, fmt.Errorf("chmod database directory: %w", err)
 	}
-	// OpenFile 和 Chmod 都会跟随符号链接，所以类型检查必须放在它们之前，
-	// 并且不能依赖服务安装预检查（runConsole、reset-admin 都不走那条路）。
-	if err := safepath.File(cfg.DBPath, "数据库"); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(cfg.DBPath, os.O_RDWR|os.O_CREATE, 0600)
+	// 用 safepath.OpenFile 打开：检查与打开是同一个规范化路径，Windows 上
+	// 还会在句柄层面再确认一次不是 Reparse Point，不留检查与打开之间的窗口。
+	f, err := safepath.OpenFile(cfg.DBPath, os.O_RDWR|os.O_CREATE, 0600, "数据库")
 	if err != nil {
 		return nil, fmt.Errorf("create database file: %w", err)
 	}
+	// 在已打开的句柄上收紧权限：不再对路径做第二次 Chmod。
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("chmod database file: %w", err)
+	}
 	if err := f.Close(); err != nil {
 		return nil, fmt.Errorf("close database file: %w", err)
-	}
-	if err := os.Chmod(cfg.DBPath, 0600); err != nil {
-		return nil, fmt.Errorf("chmod database file: %w", err)
 	}
 	strictOnce.Do(func() { sqlite.StrictPragmas(true) })
 

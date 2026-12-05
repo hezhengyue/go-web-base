@@ -38,27 +38,31 @@ func NewWithWriters(appEnv, appDir string, extra ...io.Writer) *slog.Logger {
 		dir := filepath.Join(appDir, "data", "logs")
 		// 日志目录比数据库更早创建：data/ 被换成符号链接或目录联接时，
 		// 这里会先在外面建一层 logs。数据库的检查再严也来不及，必须自己挡。
-		if err := safepath.Dir(filepath.Join(appDir, "data"), "数据目录"); err != nil {
+		// Dir 返回规范化路径，后续 MkdirAll/Chmod 都用它，保证检查和操作一致。
+		if _, err := safepath.Dir(filepath.Join(appDir, "data"), "数据目录"); err != nil {
 			slog.New(slog.NewTextHandler(os.Stderr, nil)).
 				Warn("log directory unavailable; logging to other sinks only", "dir", dir, "error", err)
-		} else if err := safepath.Dir(dir, "日志目录"); err != nil {
-			slog.New(slog.NewTextHandler(os.Stderr, nil)).
-				Warn("log directory unavailable; logging to other sinks only", "dir", dir, "error", err)
-		} else if err := os.MkdirAll(dir, 0o700); err != nil {
-			slog.New(slog.NewTextHandler(os.Stderr, nil)).
-				Warn("log directory unavailable; logging to other sinks only", "dir", dir, "error", err)
-		} else if err := os.Chmod(dir, 0o700); err != nil {
-			// MkdirAll 不会改动已存在目录的权限：旧版留下的 0755 日志目录
-			// 必须显式收紧，否则其他本地用户可以预先放入同名日志文件。
+		} else if cleanLogs, err := safepath.Dir(dir, "日志目录"); err != nil {
 			slog.New(slog.NewTextHandler(os.Stderr, nil)).
 				Warn("log directory unavailable; logging to other sinks only", "dir", dir, "error", err)
 		} else {
-			dw, err := newDailyWriter(dir, logKeepDays)
-			if err != nil {
+			dir = cleanLogs
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				slog.New(slog.NewTextHandler(os.Stderr, nil)).
-					Warn("log file unavailable; logging to other sinks only", "dir", dir, "error", err)
+					Warn("log directory unavailable; logging to other sinks only", "dir", dir, "error", err)
+			} else if err := os.Chmod(dir, 0o700); err != nil {
+				// MkdirAll 不会改动已存在目录的权限：旧版留下的 0755 日志目录
+				// 必须显式收紧，否则其他本地用户可以预先放入同名日志文件。
+				slog.New(slog.NewTextHandler(os.Stderr, nil)).
+					Warn("log directory unavailable; logging to other sinks only", "dir", dir, "error", err)
 			} else {
-				writers = append(writers, dw)
+				dw, err := newDailyWriter(dir, logKeepDays)
+				if err != nil {
+					slog.New(slog.NewTextHandler(os.Stderr, nil)).
+						Warn("log file unavailable; logging to other sinks only", "dir", dir, "error", err)
+				} else {
+					writers = append(writers, dw)
+				}
 			}
 		}
 	}

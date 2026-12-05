@@ -128,7 +128,13 @@ if (Test-Path data\branding) { Move-Item data\branding data\media\branding }
 
 启动顺序是固定的：加载配置 → 检查 `data/`（真实目录、非挂载点、本地文件系统）→ 打开日志文件 → 初始化数据库 → 生成 TLS 证书 → 启动 HTTP。文件日志是启动过程中第一个落盘的东西，所以 `data/` 的挂载点与文件系统检查必须在它之前完成，否则放在 NFS/SMB 上的目录里已经多出一份日志了。
 
-`data/`、`data/db/`、`data/logs/`、`data/media/`、`data/media/branding/`、`data/certs/` 都必须是真实目录；数据库、日志、品牌图片、证书、私钥、`service-error.log` 都必须是普通文件且只有一个硬链接。符号链接、Windows 目录联接（junction）、Reparse Point 一律拒绝：`MkdirAll`、`OpenFile`、`Chmod` 都会跟随链接，一旦被指到外部路径，0700 权限和写入就会落到别人的目录里。这层检查由 `internal/platform/safepath` 统一提供，前台启动、`reset-admin`、服务模式和运行期上传都走同一套，不依赖服务安装预检查。Unix 上打开文件还带 `O_NOFOLLOW`，关掉"检查完之后被换成链接"的窗口。
+`data/`、`data/db/`、`data/logs/`、`data/media/`、`data/media/branding/`、`data/certs/` 都必须是真实目录；数据库、日志、品牌图片、证书、私钥、`service-error.log` 都必须是普通文件且只有一个硬链接。符号链接、Windows 目录联接（junction）、Reparse Point 一律拒绝：`MkdirAll`、`OpenFile`、`Chmod` 都会跟随链接，一旦被指到外部路径，0700 权限和写入就会落到别人的目录里。这层检查由 `internal/platform/safepath` 统一提供，前台启动、`reset-admin`、服务模式和运行期上传都走同一套，不依赖服务安装预检查。
+
+`safepath.Dir` / `safepath.File` 是**整条路径**逐级检查，并且返回规范化后的路径；调用方必须用返回值去做 `MkdirAll`、`Chmod`、`Remove`、`OpenFile`，检查的对象和实际操作的对象才是同一个。**路径里出现 `..` 组件直接拒绝**：`filepath.Clean` 会把 `link/../branding` 折成 `branding`，而内核解析时会先跟随 `link` 再处理 `..`，两者不是同一个位置，这种输入没有正当用途。
+
+打开文件也做了句柄级保护：Unix 带 `O_NOFOLLOW`；Windows 用 `CreateFile` + `FILE_FLAG_OPEN_REPARSE_POINT` 打开，再查已打开句柄的属性，是 Reparse Point、目录或多硬链接就关掉拒绝，检查与打开之间不再留"被换成链接"的窗口。
+
+仍有的残余风险（已知且接受）：`data/` 的各级目录如果在"检查之后、打开之前"被有写权限的人换成链接，最终文件本身仍是普通文件，句柄层面看不出来。SQLite 驱动按路径名自行打开数据库、证书写入用"临时文件 + 重命名"，也都属于这一类。挡住这条的前提是 `data/` 的 ACL 只有 SYSTEM/Administrators 可写（服务安装会收紧），因此普通前台运行时请确保应用目录不放在其他用户可写的路径下。
 
 ## 系统服务
 

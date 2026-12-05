@@ -51,12 +51,71 @@ func rejectLinkedDir(fi os.FileInfo, path string) error {
 	return nil
 }
 
-// openFile 在 Windows 上没有 O_NOFOLLOW：Reparse Point 与多硬链接已由
-// OpenFile 里的 File 检查拒绝，这里保持普通打开。（CreateFile 的
-// FILE_FLAG_OPEN_REPARSE_POINT 只会打开链接自身、永远写不到目标，拿来
-// 写日志或图片反而会把数据丢掉。）
+// openFile 用 CreateFile 打开并用 FILE_FLAG_OPEN_REPARSE_POINT 关掉跟随：
+// 拿到的是链接本身，读取句柄属性后发现 Reparse Point 就关掉并拒绝。
+// 这样"检查与打开之间被换成链接"的窗口也不再有——检查的对象就是实际打开
+// 的那个文件。
 func openFile(path string, flag int, perm os.FileMode) (*os.File, error) {
-	return os.OpenFile(path, flag, perm)
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+
+	var access uint32
+	switch flag & (os.O_WRONLY | os.O_RDWR) {
+	case os.O_WRONLY:
+		access = windows.GENERIC_WRITE
+	case os.O_RDWR:
+		access = windows.GENERIC_READ | windows.GENERIC_WRITE
+	default:
+		access = windows.GENERIC_READ
+	}
+	if flag&os.O_APPEND != 0 {
+		// 追加必须走 FILE_APPEND_DATA：用 GENERIC_WRITE 打开时文件指针从 0
+		// 开始，写日志会把当天文件开头覆盖掉。
+		access &^= windows.GENERIC_WRITE
+		access |= windows.FILE_APPEND_DATA
+	}
+
+	var disposition uint32
+	switch {
+	case flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0:
+		disposition = windows.CREATE_NEW
+	case flag&os.O_CREATE != 0 && flag&os.O_TRUNC != 0:
+		disposition = windows.CREATE_ALWAYS
+	case flag&os.O_CREATE != 0:
+		disposition = windows.OPEN_ALWAYS
+	case flag&os.O_TRUNC != 0:
+		disposition = windows.TRUNCATE_EXISTING
+	default:
+		disposition = windows.OPEN_EXISTING
+	}
+
+	h, err := windows.CreateFile(p, access,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, disposition,
+		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		windows.CloseHandle(h)
+		return nil, err
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		windows.CloseHandle(h)
+		return nil, fmt.Errorf("%s 是 Reparse Point：拒绝打开，避免读写被重定向到外部路径", path)
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		windows.CloseHandle(h)
+		return nil, fmt.Errorf("%s 是目录", path)
+	}
+	if info.NumberOfLinks > 1 {
+		windows.CloseHandle(h)
+		return nil, fmt.Errorf("%s 存在多个硬链接（%d）：拒绝打开", path, info.NumberOfLinks)
+	}
+	return os.NewFile(uintptr(h), path), nil
 }
 
 // Links 返回文件的硬链接数。Windows 上 os.Link 不需要特权，普通用户就能

@@ -30,13 +30,17 @@ import (
 func EnsureCertificate(certFile, keyFile string) error {
 	// 证书里是私钥：目录或文件被换成符号链接/目录联接时，写下去就等于
 	// 把密钥放到别人的目录里。检查必须在读旧证书和任何写入之前。
-	if err := safepath.Dir(filepath.Dir(certFile), "证书目录"); err != nil {
+	// 返回的规范化路径用于后面的 MkdirAll 与写入，检查和操作保持一致。
+	dir, err := safepath.Dir(filepath.Dir(certFile), "证书目录")
+	if err != nil {
 		return err
 	}
-	if err := safepath.File(certFile, "证书文件"); err != nil {
+	certFile, err = safepath.File(certFile, "证书文件")
+	if err != nil {
 		return err
 	}
-	if err := safepath.File(keyFile, "私钥文件"); err != nil {
+	keyFile, err = safepath.File(keyFile, "私钥文件")
+	if err != nil {
 		return err
 	}
 	dns, ips, err := localSANs()
@@ -49,7 +53,7 @@ func EnsureCertificate(certFile, keyFile string) error {
 		return nil
 	}
 
-	if err := os.MkdirAll(filepath.Dir(certFile), 0700); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("create certificate directory: %w", err)
 	}
 	certPEM, keyPEM, err := generate(dns, ips)

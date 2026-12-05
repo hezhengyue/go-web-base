@@ -83,17 +83,19 @@ func Save(dir, prefix, ext string, data []byte) (string, error) {
 		return "", fmt.Errorf("unsupported image type %q", ext)
 	}
 	// 整条路径逐级检查：data/media 被换成链接时，图片会落到预期之外的位置。
-	if err := safepath.Dir(dir, "品牌目录"); err != nil {
+	// 返回的规范化路径用于 MkdirAll 与写入，检查与操作保持同一个路径。
+	cleanDir, err := safepath.Dir(dir, "品牌目录")
+	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(cleanDir, 0o755); err != nil {
 		return "", fmt.Errorf("create branding dir: %w", err)
 	}
 	// 文件名是随机的，但仍然用 O_EXCL 独占创建：碰撞时换一个名字，
 	// 绝不覆盖已有图片。
 	for attempt := 0; attempt < maxNameAttempts; attempt++ {
 		name := fmt.Sprintf("%s-%s%s", prefix, randomHex(8), ext)
-		err := saveFile(dir, name, data)
+		err := saveFile(cleanDir, name, data)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
@@ -137,10 +139,11 @@ func Remove(dir, name string) {
 	if !ValidName(name) {
 		return
 	}
-	if err := safepath.Dir(dir, "品牌目录"); err != nil {
+	cleanDir, err := safepath.Dir(dir, "品牌目录")
+	if err != nil {
 		return
 	}
-	_ = os.Remove(filepath.Join(dir, name))
+	_ = os.Remove(filepath.Join(cleanDir, name))
 }
 
 func randomHex(n int) string {
