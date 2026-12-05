@@ -58,3 +58,32 @@ func TestEnsureCertificateRefusesSymlinkedKeyFile(t *testing.T) {
 		t.Fatalf("external key file was overwritten: %q", data)
 	}
 }
+
+// 证书文件本身是符号链接时也要拒绝，不能借它把证书写到外部路径。
+func TestEnsureCertificateRefusesSymlinkedCertFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "certs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "victim.crt")
+	if err := os.WriteFile(victim, []byte("keep-me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(dir, "server.crt")); err != nil {
+		t.Skipf("symlink not supported here: %v", err)
+	}
+
+	err := EnsureCertificate(filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key"))
+	if err == nil {
+		t.Fatal("EnsureCertificate accepted a symlinked cert file")
+	}
+	data, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "keep-me" {
+		t.Fatalf("external cert file was overwritten: %q", data)
+	}
+}

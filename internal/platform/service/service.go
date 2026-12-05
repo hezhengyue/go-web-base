@@ -154,8 +154,9 @@ func (p *Program) Start(s kservice.Service) error {
 	// 服务管理器可能直接调用 Start（不经过 main 的前置检查）：在打开数据库、
 	// 证书和品牌目录之前再确认一次 data/ 可用。
 	if err := database.CheckDataRoot(p.cfg.DataDir); err != nil {
+		// 数据目录不可用时连错误日志都不写进去：这里正是那条不可用的路径，
+		// 写 breadcrumb 会把文件落进挂载目录或链接目标。只走服务日志/stderr。
 		p.log.Error("service start failed", "app_dir", p.cfg.AppDir, "error", err)
-		writeServiceError(p.cfg, "CheckDataRoot", err)
 		return err
 	}
 	rt, err := app.Open(p.cfg, p.log, false)
@@ -220,10 +221,11 @@ func (p *Program) Shutdown(s kservice.Service) error { return p.Stop(s) }
 
 // writeServiceError leaves a small breadcrumb for failures that happen before
 // the service logger or the HTTP server is available. 它跑在启动最早阶段，
-// 所以自己也走 safepath：data/ 或日志文件被换成链接时宁可不写。
+// 所以自己也走完整的 data/ 检查（目录、挂载点、文件系统、链接）：目录不可用
+// 时宁可不记录，也不能把文件写进挂载目录或链接目标。
 func writeServiceError(cfg config.Config, stage string, err error) {
 	dir := filepath.Join(cfg.AppDir, "data")
-	if err := safepath.Dir(dir, "数据目录"); err != nil {
+	if checkErr := database.CheckDataRoot(dir); checkErr != nil {
 		return
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -242,10 +244,13 @@ func writeServiceError(cfg config.Config, stage string, err error) {
 // LastError returns the last breadcrumb written by writeServiceError.
 func LastError(cfg config.Config) string {
 	path := filepath.Join(cfg.AppDir, "data", "service-error.log")
-	if err := safepath.File(path, "服务错误日志"); err != nil {
+	// 与写入用同一个打开入口：检查与打开之间不再有第二步 os.ReadFile。
+	f, err := safepath.OpenFile(path, os.O_RDONLY, 0, "服务错误日志")
+	if err != nil {
 		return ""
 	}
-	b, err := os.ReadFile(path)
+	defer f.Close()
+	b, err := io.ReadAll(f)
 	if err != nil {
 		return ""
 	}

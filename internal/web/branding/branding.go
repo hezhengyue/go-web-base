@@ -9,7 +9,9 @@ package branding
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -80,28 +82,55 @@ func Save(dir, prefix, ext string, data []byte) (string, error) {
 	if _, ok := contentTypes[ext]; !ok {
 		return "", fmt.Errorf("unsupported image type %q", ext)
 	}
-	// 目录被换成符号链接或目录联接时，上传的文件会落到预期之外的位置。
+	// 整条路径逐级检查：data/media 被换成链接时，图片会落到预期之外的位置。
 	if err := safepath.Dir(dir, "品牌目录"); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("create branding dir: %w", err)
 	}
-	name := fmt.Sprintf("%s-%s%s", prefix, randomHex(8), ext)
-	path := filepath.Join(dir, name)
-	f, err := safepath.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644, "品牌图片")
-	if err != nil {
-		return "", fmt.Errorf("write branding file: %w", err)
+	// 文件名是随机的，但仍然用 O_EXCL 独占创建：碰撞时换一个名字，
+	// 绝不覆盖已有图片。
+	for attempt := 0; attempt < maxNameAttempts; attempt++ {
+		name := fmt.Sprintf("%s-%s%s", prefix, randomHex(8), ext)
+		err := saveFile(dir, name, data)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return name, nil
 	}
-	if _, err := f.Write(data); err != nil {
+	return "", fmt.Errorf("generate unique branding file name after %d attempts", maxNameAttempts)
+}
+
+// maxNameAttempts 是随机文件名碰撞时的重试次数。8 字节随机后缀实际上不会
+// 撞上，这里只是保证逻辑上不会覆盖别人。
+const maxNameAttempts = 5
+
+// saveFile 用 O_EXCL 写入一个品牌文件。写入或关闭失败时删掉半成品，
+// 避免留下一个打不开的图片文件。
+func saveFile(dir, name string, data []byte) error {
+	path := filepath.Join(dir, name)
+	f, err := safepath.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644, "品牌图片")
+	if err != nil {
+		return err
+	}
+	if _, err := writeAll(f, data); err != nil {
 		f.Close()
-		return "", fmt.Errorf("write branding file: %w", err)
+		os.Remove(path)
+		return fmt.Errorf("write branding file: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		return "", fmt.Errorf("write branding file: %w", err)
+		os.Remove(path)
+		return fmt.Errorf("write branding file: %w", err)
 	}
-	return name, nil
+	return nil
 }
+
+// writeAll 只是 f.Write 的间接引用，方便测试模拟磁盘写满。
+var writeAll = func(f *os.File, p []byte) (int, error) { return f.Write(p) }
 
 // Remove 删除一个品牌文件；名字不合法或文件不存在都当作已完成。
 func Remove(dir, name string) {
