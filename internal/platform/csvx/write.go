@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -84,15 +85,42 @@ func (w *Writer) Flush() error {
 // SafeCell 防止 Excel 公式注入：以 = + - @ 或制表符、回车、换行开头的
 // 单元格前面加单引号，让 Excel 当作文本而不是公式执行。导入导出里的
 // 姓名、备注、错误信息都可能来自用户输入，导出前必须过一遍。
+//
+// 例外：以减号开头的纯数值（-5、-1.5、-1e3）原样写出。Excel 里 "-5"
+// 是普通数字，不构成公式；加了引号反而会让整列变成文本，排序和求和
+// 全部失效。混入运算符的（"-2+3"）仍然转义。
 func SafeCell(s string) string {
 	if s == "" {
 		return s
 	}
 	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r', '\n':
+	case '-':
+		if isPlainNumber(s) {
+			return s
+		}
+		return "'" + s
+	case '=', '+', '@', '\t', '\r', '\n':
 		return "'" + s
 	}
 	return s
+}
+
+// isPlainNumber 判断整串是否是一个十进制数值，不接受 Inf/NaN、十六进制
+// 等 ParseFloat 额外认可的写法，只用来区分「负数列」和「负号开头的公式」。
+func isPlainNumber(s string) bool {
+	if len(s) < 2 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' || c == '.' || c == '-' || c == '+' ||
+			c == 'e' || c == 'E' {
+			continue
+		}
+		return false
+	}
+	_, err := strconv.ParseFloat(s, 64)
+	return err == nil
 }
 
 // SanitiseFilename 把业务给的文件名压成安全的 ASCII 形态，供

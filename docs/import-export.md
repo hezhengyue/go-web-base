@@ -143,7 +143,7 @@ go func() {
 
 | 方法 | 说明 |
 | --- | --- |
-| `New(Options)` | `TTL`（默认 30 分钟）、`MaxRunning`（默认 8）、`MaxErrors`（默认 100） |
+| `New(Options)` | `TTL`（默认 30 分钟）、`MaxRunning`（默认 8）、`MaxErrors`（默认 100）、`StaleAfter`（默认 2 小时，负数关闭） |
 | `Start(module, ownerID, total) (string, error)` | 登记任务，返回 ID；超过并发上限返回 `ErrTooManyRunning` |
 | `Progress(id, done)` | 已处理条数，自动夹在 `0..total` |
 | `SetStats(id, []Stat)` | 整体替换统计项，避免并发累加写出半截数据 |
@@ -173,6 +173,10 @@ go func() {
 - **内存存储，进程重启即丢**。不承诺断点续跑，恢复后进度页会显示"任务状态已
   失效"。数据一致性由业务模块自己的事务保证。
 - 已完成任务超过 TTL 自动清理；运行中的任务不会因 TTL 被删。
+- **卡死兜底**：running 任务超过 `StaleAfter` 没有任何 `Progress` / `SetStats` /
+  `AddError` 更新，会被自动标记为 `failed`（错误信息"任务长时间没有进展"）并释放
+  `MaxRunning` 名额。业务在循环里必须持续刷进度；确实要跑几小时的模块把
+  `StaleAfter` 调大。
 - `Lookup` 只按 `ownerID` 过滤。**模块级权限要在 HTTP 层再判一次**（见第 4 节）。
 
 ---
@@ -224,7 +228,7 @@ components.TaskProgress(components.TaskProgressData{
 ```go
 func (h *Handler) importJob(w http.ResponseWriter, r *http.Request) {
     s := ctxutil.Session(r.Context())
-    if !s.Can(rbac.PermPersonsRead) {          // 1) 模块权限
+    if !s.HasPermission(rbac.PermPersonsRead) { // 1) 模块权限（管理包含查看）
         http.Error(w, "禁止访问", http.StatusForbidden)
         return
     }

@@ -13,9 +13,17 @@ const (
 	DefaultTTL        = 30 * time.Minute
 	DefaultMaxRunning = 8
 	DefaultMaxErrors  = 100
+	// DefaultStaleAfter 是 running 任务被判定为「卡死」的时长。业务如果
+	// panic、提前 return 或忘了调 Finish，任务会永远占着 MaxRunning 名额，
+	// 攒够 8 个之后所有新任务都会 ErrTooManyRunning。超过这个时长仍没有
+	// 任何进度更新，就自动标记为失败并释放名额。
+	DefaultStaleAfter = 2 * time.Hour
 
 	maxTotalClamp = 10_000_000
 )
+
+// StaleMessage 是自动判定卡死时写进错误列表的说明。
+const StaleMessage = "任务长时间没有进展，已自动标记失败"
 
 // Options 配置管理器。零值可用，缺省项按 Defaults 补齐。
 type Options struct {
@@ -27,6 +35,10 @@ type Options struct {
 	// MaxErrors 是单个任务保留的错误条数上限，超出只累计 ErrorTotal，
 	// 避免一个全是坏行的文件把内存吃光。
 	MaxErrors int
+	// StaleAfter 是 running 任务多久没有任何更新就被判定卡死。大文件导入
+	// 务必在循环里持续调 Progress，否则超过这个时长会被误判；确实要跑更久
+	// 的模块把它调大，设为负数则关闭该保护。
+	StaleAfter time.Duration
 	// Now 仅测试使用，留空取 time.Now。
 	Now func() time.Time
 }
@@ -52,6 +64,7 @@ type Manager struct {
 	ttl        time.Duration
 	maxRunning int
 	maxErrors  int
+	staleAfter time.Duration
 	now        func() time.Time
 }
 
@@ -62,6 +75,7 @@ func New(opt Options) *Manager {
 		ttl:        opt.TTL,
 		maxRunning: opt.MaxRunning,
 		maxErrors:  opt.MaxErrors,
+		staleAfter: opt.StaleAfter,
 		now:        opt.Now,
 	}
 	if m.ttl <= 0 {
@@ -72,6 +86,9 @@ func New(opt Options) *Manager {
 	}
 	if m.maxErrors <= 0 {
 		m.maxErrors = DefaultMaxErrors
+	}
+	if m.staleAfter == 0 {
+		m.staleAfter = DefaultStaleAfter
 	}
 	if m.now == nil {
 		m.now = time.Now
@@ -234,6 +251,16 @@ func (m *Manager) purgeLocked(now time.Time) int {
 	removed := 0
 	for id, t := range m.tasks {
 		if t.status == StatusRunning {
+			// 卡死兜底：长时间没有任何更新就判失败，把 MaxRunning 名额让出来。
+			// 先判 updated 再判 created，业务正常推进时 updated 会一直刷新。
+			if m.staleAfter > 0 && now.Sub(t.updated) >= m.staleAfter {
+				t.status = StatusFailed
+				t.errTot++
+				if len(t.errors) < m.maxErrors {
+					t.errors = append(t.errors, Entry{Message: StaleMessage})
+				}
+				t.updated = now
+			}
 			continue
 		}
 		if now.Sub(t.updated) >= m.ttl {
@@ -252,11 +279,17 @@ func (m *Manager) Len() int {
 }
 
 func (t *task) snapshot() Snapshot {
+	// 空列表也返回 []Stat{} / []Entry{}，JSON 里是 [] 而不是 null：
+	// 进度接口的契约是数组，外部前端不该为 null 单独写分支。
+	stats := make([]Stat, len(t.stats))
+	copy(stats, t.stats)
+	entries := make([]Entry, len(t.errors))
+	copy(entries, t.errors)
 	return Snapshot{
 		ID: t.id, Module: t.module, Status: t.status,
 		Total: t.total, Done: t.done,
-		Stats:      append([]Stat(nil), t.stats...),
-		Errors:     append([]Entry(nil), t.errors...),
+		Stats:      stats,
+		Errors:     entries,
 		ErrorTotal: t.errTot,
 		CreatedAt:  t.created,
 		UpdatedAt:  t.updated,

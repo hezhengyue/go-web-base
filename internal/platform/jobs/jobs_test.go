@@ -1,6 +1,8 @@
 package jobs
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -142,6 +144,72 @@ func TestRunningTaskNeverPurged(t *testing.T) {
 	}
 	if _, ok := m.Lookup(id, 1); !ok {
 		t.Fatal("running task disappeared")
+	}
+}
+
+func TestStaleRunningTaskIsFailed(t *testing.T) {
+	m, clock := newTestManager(Options{MaxRunning: 1, StaleAfter: time.Minute, TTL: time.Hour})
+	id, err := m.Start("persons", 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start("persons", 1, 10); !errors.Is(err, ErrTooManyRunning) {
+		t.Fatalf("second task = %v, want ErrTooManyRunning", err)
+	}
+	// 持续更新就不会被误判。
+	clock.Advance(59 * time.Second)
+	if err := m.Progress(id, 1); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(59 * time.Second)
+	if _, err := m.Start("persons", 1, 10); !errors.Is(err, ErrTooManyRunning) {
+		t.Fatalf("task marked stale too early: %v", err)
+	}
+	// 再过一个超时周期没有任何更新，自动判失败并释放名额。
+	clock.Advance(2 * time.Second)
+	snap, ok := m.Lookup(id, 1)
+	if !ok {
+		t.Fatal("stale task disappeared instead of failing")
+	}
+	if snap.Status != StatusFailed {
+		t.Fatalf("status = %s, want failed", snap.Status)
+	}
+	if snap.ErrorTotal != 1 || len(snap.Errors) != 1 || snap.Errors[0].Message != StaleMessage {
+		t.Fatalf("stale errors = %+v", snap.Errors)
+	}
+	if _, err := m.Start("persons", 1, 10); err != nil {
+		t.Fatalf("slot not released: %v", err)
+	}
+}
+
+func TestStaleDetectionCanBeDisabled(t *testing.T) {
+	m, clock := newTestManager(Options{StaleAfter: -1})
+	id, _ := m.Start("persons", 1, 10)
+	clock.Advance(24 * time.Hour)
+	if snap, ok := m.Lookup(id, 1); !ok || snap.Status != StatusRunning {
+		t.Fatalf("disabled stale detection changed task: %+v ok=%v", snap, ok)
+	}
+}
+
+func TestSnapshotEmptyListsAreArrays(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	id, err := m.Start("persons", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, ok := m.Lookup(id, 1)
+	if !ok {
+		t.Fatal("lookup failed")
+	}
+	if snap.Stats == nil || snap.Errors == nil {
+		t.Fatalf("empty lists must not be nil: %+v", snap)
+	}
+	body, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(body, []byte(`"stats":[]`)) || !bytes.Contains(body, []byte(`"errors":[]`)) {
+		t.Fatalf("json = %s, want empty arrays", body)
 	}
 }
 
