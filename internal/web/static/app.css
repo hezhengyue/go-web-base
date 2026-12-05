@@ -200,8 +200,9 @@ body:has(header.top nav) header.top .nav-sep {
   margin: 6px 4px;
   background: rgba(203, 213, 225, .5);
 }
+/* 桌面端账号区在右上角顶栏；侧栏底部不再放，窄屏由下面的媒体查询恢复。 */
 body:has(header.top nav) header.top .user {
-  display: flex;
+  display: none;
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
@@ -285,17 +286,31 @@ body:has(header.top nav) header.top .user button.secondary:hover {
 }
 .appbar-logo { display: block; max-width: 156px; max-height: 30px; object-fit: contain; }
 .appbar-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.appbar-right { display: flex; align-items: center; gap: 14px; margin-left: auto; }
-.appbar-user {
+.appbar-right { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.appbar-right form { margin: 0; }
+.appbar-right > a {
   max-width: 180px;
   overflow: hidden;
-  padding-left: 14px;
+  padding: 6px 10px;
+  border-radius: 7px;
   color: #344054;
-  border-left: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.appbar-right > a:hover { color: var(--primary); background: var(--primary-soft); text-decoration: none; }
+.appbar-right > a.active { color: var(--primary); background: var(--primary-soft); }
+.appbar-right button.secondary {
+  min-height: 32px;
+  padding: 6px 11px;
+  color: #475467;
+  background: #fff;
+  border-color: var(--line);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.appbar-right button.secondary:hover { color: var(--text); background: var(--surface-soft); border-color: var(--line-strong); }
 
 /* 折叠只隐藏侧栏，顶栏保持可见。 */
 body:has(header.top nav).nav-collapsed header.top {
@@ -906,6 +921,7 @@ ul { padding-left: 20px; }
   body:has(header.top nav) header.top nav a { min-height: 36px; padding: 7px 11px; }
   body:has(header.top nav) header.top .nav-sep { flex: 0 0 1px; width: 1px; height: 20px; margin: 0 5px; }
   body:has(header.top nav) header.top .user {
+    display: flex;
     flex: 0 0 auto;
     flex-direction: row;
     align-items: center;

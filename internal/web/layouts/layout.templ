@@ -54,7 +54,12 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 						</span>
 					</div>
 					<div class="appbar-right">
-						<span class="appbar-user">{ s.DisplayName }</span>
+						<!-- 个人中心与退出放在右上角；侧栏底部不再保留账号区。 -->
+						<a href="/account" class={ navClass(currentPath, "/account") } title="个人中心">{ s.DisplayName }</a>
+						<form method="post" action="/logout">
+							<input type="hidden" name="_csrf" value={ s.CSRF }/>
+							<button type="submit" class="secondary sm">退出</button>
+						</form>
 					</div>
 				</div>
 			}
@@ -87,6 +92,7 @@ templ Layout(title string, currentPath string, s session.SessionInfo, content te
 							}
 						}
 					</nav>
+					<!-- 窄屏下顶栏工作条隐藏，账号与退出由这条横向导航承载；桌面端由 CSS 隐藏。 -->
 					<div class="user">
 						<a href="/account" class={ navClass(currentPath, "/account") } title="个人中心">{ s.DisplayName }</a>
 						<form method="post" action="/logout">
