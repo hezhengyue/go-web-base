@@ -45,7 +45,8 @@ for {
     rec, err := reader.Read()
     if err == io.EOF { break }
     if err != nil {
-        // encoding/csv 的解析错误：引号不配对、列数不一致等
+        // encoding/csv 的解析错误：引号不配对、列数不一致等。
+        // 整个文件已经不可信，应当 Fail 任务并返回，不要继续导后面的行。
         break
     }
     line := reader.Line()               // 物理行号，可直接回给用户
@@ -62,6 +63,10 @@ for {
 - 解析是 `encoding/csv` 的严格模式（`LazyQuotes=false`）。列数不齐会直接
   报错，而不是静默丢半列。
 - 表头归一化只做去空白、去 BOM；大小写不敏感匹配用 `csvx.ColumnIndex`。
+- 选 GBK 但文件实际不是 GBK 时，`Read` 会返回 `encoding` 错误。不要把底层
+  错误直接丢给用户，统一提示"文件编码不是 GBK，请另存为 CSV (UTF-8) 或重新选择编码"。
+- `encoding/csv` 不限制单字段长度，32 MiB 的文件理论上可以是一行。业务校验里
+  要限制字段长度（例如姓名 ≤64 字符），否则一个畸形文件就能占住内存。
 
 ### 写出
 
@@ -84,9 +89,11 @@ if err := cw.Flush(); err != nil { /* 记日志，此时响应已经开始，不
 
 - **UTF-8 BOM 自动写**（惰性：只有真的写了记录才补，空导出不会留下 3 字节
   文件）。Excel 双击才不乱码。
-- **`Write` 会自动做 `SafeCell`**：以 `=` `+` `-` `@`、制表符、回车、换行
-  开头的单元格前加单引号，防止 Excel 当成公式执行。`WriteRaw` 跳过处理，
-  只用于程序自己生成的时间戳、计数。
+- **`Write` 会自动做 `SafeCell`**：以 `=` `+` `@`、制表符、回车、换行开头的
+  单元格前加单引号，防止 Excel 当成公式执行；减号开头且整串是合法数值的
+  （`-5`、`-1.5`）原样保留，否则导出的数值列会变成文本、排序求和失效，
+  `-2+3` 这类混运算符的仍然转义。`WriteRaw` 跳过处理，只用于程序自己生成的
+  时间戳、计数。
 - 中文、逗号、引号、换行的转义交给 `encoding/csv`，不要自己写替换逻辑。
 - 文件名走 `SanitiseFilename`，把中文和引号压成 ASCII，避免
   `Content-Disposition` 解析出意外文件名。
@@ -112,11 +119,20 @@ if err := cw.Flush(); err != nil { /* 记日志，此时响应已经开始，不
 
 ```go
 // 1) 接收上传：只做"存文件 + 建任务"，立刻返回，不在这里跑循环
+// total 是总行数，未知时传 0（进度页改为只显示已处理条数）。
 id, err := h.jobs.Start("persons", ownerID, total)
 if errors.Is(err, jobs.ErrTooManyRunning) { /* 429 或提示稍后再试 */ }
 
 // 2) 起 goroutine 跑真正的导入
 go func() {
+    // 必须 recover：goroutine 里未捕获的 panic 会直接杀掉整个进程，
+    // 不只是这个任务失败。recover 之后记得把任务标失败。
+    defer func() {
+        if rec := recover(); rec != nil {
+            _ = h.jobs.Fail(id, fmt.Sprintf("导入异常：%v", rec))
+            h.log.Error("persons import panic", "error", rec)
+        }
+    }()
     stats := []jobs.Stat{
         {Key: "created", Label: "新增"},
         {Key: "updated", Label: "更新"},
@@ -133,8 +149,11 @@ go func() {
             stats[0].Value++
         }
         _ = h.jobs.Progress(id, i+1)
-        _ = h.jobs.SetStats(id, stats) // 每 100 行刷一次即可，不必每行
+        if (i+1)%100 == 0 { // 统计每 100 行刷一次，不必每行复制切片
+            _ = h.jobs.SetStats(id, stats)
+        }
     }
+    _ = h.jobs.SetStats(id, stats)
     _ = h.jobs.Finish(id)
 }()
 ```
@@ -205,8 +224,9 @@ components.TaskProgress(components.TaskProgressData{
 <script src={ static.Asset("task-progress.js") } defer></script>
 ```
 
-如果页面已经在 `layouts.Layout` 里，不加也行——但**只在实际使用组件的页面加**，
-避免全站多一个 4KB 请求。
+`layouts.Layout` 只加载全站通用脚本，**不会**自动引入 `task-progress.js`；
+使用组件的页面必须自己加这一行，且只在实际使用组件的页面加，避免全站多一个
+4 KB 请求。漏了这行不会报错，但进度条会永远停在 0%。
 
 脚本行为：
 
@@ -214,7 +234,12 @@ components.TaskProgress(components.TaskProgressData{
 - 网络失败指数退避（最长 10 秒一次），不弹错误打扰用户。
 - `404` / `403` 一律显示"任务状态已失效"，不区分过期还是无权限。
 - 页面切到后台时放慢到 2 秒一次，回到前台立刻补一次。
-- `status` 离开 `running` 后停止轮询。
+- `status` 离开 `running` 后停止轮询；切回前台时不会叠出第二条轮询链
+  （请求在途时 `resume()` 直接跳过）。
+
+脚本只在加载时扫描一次 `[data-task-progress]`，所以进度卡片必须**整页渲染**。
+如果用 htmx 局部替换把卡片换进 DOM，新卡片不会被初始化，需要业务自己在
+`htmx:afterSwap` 后重新触发（当前没有提供手动初始化 API，建议直接整页跳转）。
 
 组件只认 `status/total/done/stats/errors/error_total`，不认识 `created`、
 `updated`、`skipped` 这些业务字段——换业务不用改组件。
@@ -281,6 +306,10 @@ func (h *Handler) importJob(w http.ResponseWriter, r *http.Request) {
   `WriteTimeout` 截断，而且用户看不到进度。
 - 单文件大小还要在 handler 里再校验一次（`http.MaxBytesReader` 只是第一道
   闸，`FormFile` 之后仍应检查 `header.Size`）。
+- **32 MiB 是上限，不是目标**。上传窗口 30 秒、`http.Server.ReadTimeout` 60 秒，
+  32 MiB 只有在客户端上行 ≥1.1 MB/s 时才传得完；一万行人员表通常 1–2 MiB，
+  不受影响。真要支持更大的文件，必须同时调大 `RequestTimeoutWithUpload` 的
+  upload 参数和 `ReadTimeout`，只改 `ImportBodyBytes` 没用。
 
 ### 审计怎么写
 

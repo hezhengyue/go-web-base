@@ -97,7 +97,7 @@
   const start = (root) => {
     const url = root.dataset.stateUrl;
     if (!url) return;
-    const state = { timer: null, delay: 1000, finished: false };
+    const state = { timer: null, delay: 1000, finished: false, inflight: false };
 
     const schedule = (ms) => {
       if (state.finished) return;
@@ -105,12 +105,14 @@
     };
 
     const tick = async () => {
-      if (state.finished) return;
+      // inflight 防止切回前台时 resume() 与正在进行的请求叠成两条轮询链。
+      if (state.finished || state.inflight) return;
       if (document.hidden) {
         // 页面在后台时放慢，回到前台立刻补一次，避免无意义的请求。
         schedule(2000);
         return;
       }
+      state.inflight = true;
       try {
         const res = await fetch(url, {
           headers: { Accept: "application/json" },
@@ -128,15 +130,16 @@
         render(root, data);
         if (data.status && data.status !== "running") {
           state.finished = true;
-          if (state.timer) window.clearTimeout(state.timer);
           return;
         }
         state.delay = 1000;
-        schedule(state.delay);
       } catch (err) {
         // 网络抖动按指数退避重试，最长 10 秒一次，不打扰用户。
         state.delay = Math.min(state.delay * 2, 10000);
-        schedule(state.delay);
+      } finally {
+        state.inflight = false;
+        // 统一在 finally 里续期，避免成功/失败两条路径各自 schedule 出双链。
+        if (!state.finished) schedule(state.delay);
       }
     };
 
