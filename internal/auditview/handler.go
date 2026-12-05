@@ -3,7 +3,6 @@ package auditview
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"goweb/internal/platform/csvx"
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/store"
 	"goweb/internal/web/components"
@@ -165,22 +165,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// csvSafe 防止 Excel 公式注入：以 = + - @ 开头（含制表符/回车）的单元格
-// 前加单引号，让 Excel 当作文本而不是公式执行。审计里的操作者、目标名、
-// 明细都可能来自用户输入，必须过一遍。
-func csvSafe(s string) string {
-	if s == "" {
-		return s
-	}
-	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + s
-	}
-	return s
-}
-
 // export 按页面当前的筛选条件导出 CSV，格式含 UTF-8 BOM，Excel 直接打开
-// 不会乱码。权限与列表页一致，只读即可导出。
+// 不会乱码。权限与列表页一致，只读即可导出。CSV 的 BOM、转义与公式注入
+// 防护统一由 csvx 负责，这里只关心列的含义。
 func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	q, eventType, outcome := values.Get("q"), values.Get("event_type"), values.Get("outcome")
@@ -201,11 +188,12 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition",
 		`attachment; filename="audit-`+time.Now().Format("20060102-150405")+`.csv"`)
 	w.Header().Set("Cache-Control", "no-store")
-	// BOM 必须在 csv.Writer 之前直接写入，否则会落在第一个引号字段里面。
-	if _, err := w.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
+	cw, err := csvx.NewWriter(w, csvx.WriterOptions{})
+	if err != nil {
+		h.log.Error("audit export writer", "error", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		return
 	}
-	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{"时间", "事件类型", "模块", "动作", "结果", "操作者", "来源IP", "目标类型", "目标", "明细"})
 	for _, row := range rows {
 		target := ""
@@ -221,15 +209,14 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 			labels.ModuleFor(row.EventType, row.Module),
 			labels.Action(row.Action),
 			labels.Outcome(row.Outcome),
-			csvSafe(row.ActorName),
-			csvSafe(row.Ip),
-			csvSafe(labels.TargetType(row.TargetType)),
-			csvSafe(target),
-			csvSafe(labels.Detail(row.Detail)),
+			row.ActorName,
+			row.Ip,
+			labels.TargetType(row.TargetType),
+			target,
+			labels.Detail(row.Detail),
 		})
 	}
-	cw.Flush()
-	if err := cw.Error(); err != nil {
+	if err := cw.Flush(); err != nil {
 		h.log.Error("audit export write", "error", err)
 	}
 }

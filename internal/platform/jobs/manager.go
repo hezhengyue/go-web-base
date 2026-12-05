@@ -1,0 +1,272 @@
+package jobs
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"sync"
+	"time"
+)
+
+// Defaults 是没显式配置时的取值：完成的任务留半小时，同时最多跑 8 个，
+// 每个任务保留最近 100 条错误。
+const (
+	DefaultTTL        = 30 * time.Minute
+	DefaultMaxRunning = 8
+	DefaultMaxErrors  = 100
+
+	maxTotalClamp = 10_000_000
+)
+
+// Options 配置管理器。零值可用，缺省项按 Defaults 补齐。
+type Options struct {
+	// TTL 是任务结束后保留多久，过期后从内存删除。
+	TTL time.Duration
+	// MaxRunning 是同时处于 running 的任务数上限，防止一次导入把 CPU 和
+	// 数据库连接占满。
+	MaxRunning int
+	// MaxErrors 是单个任务保留的错误条数上限，超出只累计 ErrorTotal，
+	// 避免一个全是坏行的文件把内存吃光。
+	MaxErrors int
+	// Now 仅测试使用，留空取 time.Now。
+	Now func() time.Time
+}
+
+type task struct {
+	id      string
+	module  string
+	ownerID int64
+	status  Status
+	total   int
+	done    int
+	stats   []Stat
+	errors  []Entry
+	errTot  int
+	created time.Time
+	updated time.Time
+}
+
+// Manager 是并发安全的任务表。
+type Manager struct {
+	mu         sync.RWMutex
+	tasks      map[string]*task
+	ttl        time.Duration
+	maxRunning int
+	maxErrors  int
+	now        func() time.Time
+}
+
+// New 创建管理器。
+func New(opt Options) *Manager {
+	m := &Manager{
+		tasks:      make(map[string]*task),
+		ttl:        opt.TTL,
+		maxRunning: opt.MaxRunning,
+		maxErrors:  opt.MaxErrors,
+		now:        opt.Now,
+	}
+	if m.ttl <= 0 {
+		m.ttl = DefaultTTL
+	}
+	if m.maxRunning <= 0 {
+		m.maxRunning = DefaultMaxRunning
+	}
+	if m.maxErrors <= 0 {
+		m.maxErrors = DefaultMaxErrors
+	}
+	if m.now == nil {
+		m.now = time.Now
+	}
+	return m
+}
+
+// Start 登记一个新任务并返回 ID。module 由调用方给（例如 "persons"），
+// ownerID 是发起人，二者都会在 Lookup 时校验。
+func (m *Manager) Start(module string, ownerID int64, total int) (string, error) {
+	if total < 0 {
+		total = 0
+	}
+	if total > maxTotalClamp {
+		total = maxTotalClamp
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.purgeLocked(m.now())
+	running := 0
+	for _, t := range m.tasks {
+		if t.status == StatusRunning {
+			running++
+		}
+	}
+	if running >= m.maxRunning {
+		return "", ErrTooManyRunning
+	}
+	id, err := newID()
+	if err != nil {
+		return "", err
+	}
+	now := m.now()
+	m.tasks[id] = &task{
+		id: id, module: module, ownerID: ownerID,
+		status: StatusRunning, total: total,
+		stats: []Stat{}, errors: []Entry{},
+		created: now, updated: now,
+	}
+	return id, nil
+}
+
+// Progress 更新已处理条数。done 会被夹在 0..total 之间，避免回调里算错
+// 让进度条倒着走。
+func (m *Manager) Progress(id string, done int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tasks[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if t.status != StatusRunning {
+		return ErrFinished
+	}
+	if done < 0 {
+		done = 0
+	}
+	if done > t.total {
+		done = t.total
+	}
+	t.done = done
+	t.updated = m.now()
+	return nil
+}
+
+// SetStats 整体替换统计项。业务每批处理完算一次新的统计值即可，不需要
+// 递增接口，避免并发累加写出半截数据。
+func (m *Manager) SetStats(id string, stats []Stat) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tasks[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if t.status != StatusRunning {
+		return ErrFinished
+	}
+	t.stats = append([]Stat(nil), stats...)
+	t.updated = m.now()
+	return nil
+}
+
+// AddError 记录一条错误。超过 MaxErrors 后只累计总数，不再保存明细。
+func (m *Manager) AddError(id string, line int, message string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tasks[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if t.status != StatusRunning {
+		return ErrFinished
+	}
+	t.errTot++
+	if len(t.errors) < m.maxErrors {
+		t.errors = append(t.errors, Entry{Line: line, Message: message})
+	}
+	t.updated = m.now()
+	return nil
+}
+
+// Finish 标记任务成功结束。
+func (m *Manager) Finish(id string) error {
+	return m.close(id, StatusSucceeded, "")
+}
+
+// Fail 标记任务整体失败，并把原因写进错误列表。
+func (m *Manager) Fail(id, message string) error {
+	return m.close(id, StatusFailed, message)
+}
+
+func (m *Manager) close(id string, status Status, message string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tasks[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if t.status != StatusRunning {
+		return ErrFinished
+	}
+	t.status = status
+	if message != "" {
+		t.errTot++
+		if len(t.errors) < m.maxErrors {
+			t.errors = append(t.errors, Entry{Message: message})
+		}
+	}
+	t.updated = m.now()
+	return nil
+}
+
+// Lookup 返回快照。任务不存在、已过期、或被别人发起时一律返回
+// ErrNotFound 语义的 false——调用方不能仅凭 ID 读别人的任务。
+// 模块级权限（例如该用户能否查看 persons 模块）由 HTTP 层按快照的
+// Module 再判一次。
+//
+// 查询前先清理过期任务，所以"刚过 TTL"的请求不会读到陈旧结果；
+// 用写锁是因为顺带删除，查询频率只有每秒一次，可以接受。
+func (m *Manager) Lookup(id string, ownerID int64) (Snapshot, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.purgeLocked(m.now())
+	t, ok := m.tasks[id]
+	if !ok || t.ownerID != ownerID {
+		return Snapshot{}, false
+	}
+	return t.snapshot(), true
+}
+
+// Purge 删除已结束且超过 TTL 的任务，返回删除数量。可以定时调用，
+// 也可以依赖 Lookup/Start 里的顺带清理。
+func (m *Manager) Purge() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.purgeLocked(m.now())
+}
+
+func (m *Manager) purgeLocked(now time.Time) int {
+	removed := 0
+	for id, t := range m.tasks {
+		if t.status == StatusRunning {
+			continue
+		}
+		if now.Sub(t.updated) >= m.ttl {
+			delete(m.tasks, id)
+			removed++
+		}
+	}
+	return removed
+}
+
+// Len 返回当前内存中的任务数，供运维指标与测试使用。
+func (m *Manager) Len() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return len(m.tasks)
+}
+
+func (t *task) snapshot() Snapshot {
+	return Snapshot{
+		ID: t.id, Module: t.module, Status: t.status,
+		Total: t.total, Done: t.done,
+		Stats:      append([]Stat(nil), t.stats...),
+		Errors:     append([]Entry(nil), t.errors...),
+		ErrorTotal: t.errTot,
+		CreatedAt:  t.created,
+		UpdatedAt:  t.updated,
+	}
+}
+
+func newID() (string, error) {
+	var buf [12]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf[:]), nil
+}

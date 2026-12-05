@@ -963,3 +963,59 @@ ul { padding-left: 20px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* 通用任务进度：组件只管展示，业务含义全部来自 stats 的 label。 */
+.task-progress {
+  margin: 0 0 18px;
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.task-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.task-head h2 { margin: 0; font-size: 15px; }
+.task-status { flex: 0 0 auto; }
+.task-status-running { color: var(--primary); background: var(--primary-soft); }
+.task-status-succeeded { color: var(--success); background: var(--success-soft); }
+.task-status-failed { color: var(--danger); background: var(--danger-soft); }
+.task-bar {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  background: #eef2f8;
+  border-radius: 999px;
+}
+.task-bar-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--primary);
+  border-radius: inherit;
+  transition: width .35s ease;
+}
+.task-meta { display: flex; align-items: baseline; gap: 10px; margin: 9px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.task-stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.task-stats li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+.task-stat-label { color: var(--muted); }
+.task-errors { margin-top: 14px; padding: 12px 14px; background: var(--danger-soft); border: 1px solid #fbd5d5; border-radius: var(--radius-sm); }
+.task-errors-title { display: block; margin-bottom: 6px; color: #912018; font-size: 13px; }
+.task-error-list { margin: 0; padding-left: 18px; color: #7f1d1d; font-size: 12.5px; }
+.task-error-list li + li { margin-top: 3px; }
+.task-hint, .task-expired { margin: 10px 0 0; font-size: 12.5px; }
+.task-expired { color: var(--warning); }
+
+@media (max-width: 520px) {
+  .task-progress { padding: 14px; }
+  .task-stats li { padding: 3px 8px; }
+}
+

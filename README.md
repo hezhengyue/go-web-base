@@ -247,3 +247,4 @@ go build -o .\dist\goweb-linux-arm64 .\cmd\server
 - [CONFIG.md](CONFIG.md)：配置来源、校验规则、目录解析与固定参数。
 - [TLS.md](TLS.md)：证书生成、SAN、重签、信任与反向代理。
 - [SERVICE.md](SERVICE.md)：Windows 服务与 Linux systemd 的安装、权限、日志与卸载。
+- [docs/import-export.md](docs/import-export.md)：CSV 导入导出与后台任务的基础能力、接线清单。

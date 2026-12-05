@@ -1,0 +1,249 @@
+package jobs
+
+import (
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+func newTestManager(opt Options) (*Manager, *fakeClock) {
+	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
+	opt.Now = clock.Now
+	return New(opt), clock
+}
+
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func TestTaskLifecycle(t *testing.T) {
+	m, clock := newTestManager(Options{})
+	id, err := m.Start("persons", 7, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Progress(id, 40); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetStats(id, []Stat{{Key: "created", Label: "新增", Value: 30}, {Key: "updated", Label: "更新", Value: 10}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddError(id, 12, "手机号格式不正确"); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Minute)
+
+	snap, ok := m.Lookup(id, 7)
+	if !ok {
+		t.Fatal("lookup own task failed")
+	}
+	if snap.Status != StatusRunning || snap.Done != 40 || snap.Total != 100 {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	if snap.Percent() != 40 {
+		t.Fatalf("percent = %d, want 40", snap.Percent())
+	}
+	if len(snap.Stats) != 2 || snap.Stats[0].Label != "新增" {
+		t.Fatalf("stats = %+v", snap.Stats)
+	}
+	if len(snap.Errors) != 1 || snap.Errors[0].Line != 12 || snap.ErrorTotal != 1 {
+		t.Fatalf("errors = %+v total=%d", snap.Errors, snap.ErrorTotal)
+	}
+
+	if err := m.Finish(id); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = m.Lookup(id, 7)
+	if snap.Status != StatusSucceeded {
+		t.Fatalf("status = %s, want succeeded", snap.Status)
+	}
+	if err := m.Progress(id, 50); !errors.Is(err, ErrFinished) {
+		t.Fatalf("progress after finish = %v, want ErrFinished", err)
+	}
+}
+
+func TestLookupRejectsOtherOwners(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	id, err := m.Start("persons", 7, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Lookup(id, 8); ok {
+		t.Fatal("another user can read the task")
+	}
+	if _, ok := m.Lookup("missing", 7); ok {
+		t.Fatal("unknown task id returned a snapshot")
+	}
+}
+
+func TestRunningLimit(t *testing.T) {
+	m, _ := newTestManager(Options{MaxRunning: 2})
+	if _, err := m.Start("persons", 1, 10); err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.Start("persons", 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start("persons", 1, 10); !errors.Is(err, ErrTooManyRunning) {
+		t.Fatalf("third task = %v, want ErrTooManyRunning", err)
+	}
+	// 结束一个之后名额释放。
+	if err := m.Finish(second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start("persons", 1, 10); err != nil {
+		t.Fatalf("start after finish = %v", err)
+	}
+}
+
+func TestExpiredTasksArePurged(t *testing.T) {
+	m, clock := newTestManager(Options{TTL: time.Minute})
+	id, err := m.Start("persons", 1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Finish(id); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(30 * time.Second)
+	if _, ok := m.Lookup(id, 1); !ok {
+		t.Fatal("task purged before TTL")
+	}
+	clock.Advance(31 * time.Second)
+	if _, ok := m.Lookup(id, 1); ok {
+		t.Fatal("task survived past TTL")
+	}
+	if n := m.Purge(); n != 0 {
+		t.Fatalf("purge removed %d after lookup already cleaned", n)
+	}
+}
+
+func TestRunningTaskNeverPurged(t *testing.T) {
+	m, clock := newTestManager(Options{TTL: time.Minute})
+	id, _ := m.Start("persons", 1, 10)
+	clock.Advance(time.Hour)
+	if removed := m.Purge(); removed != 0 {
+		t.Fatalf("purge removed %d running tasks", removed)
+	}
+	if _, ok := m.Lookup(id, 1); !ok {
+		t.Fatal("running task disappeared")
+	}
+}
+
+func TestErrorsAreCapped(t *testing.T) {
+	m, _ := newTestManager(Options{MaxErrors: 3})
+	id, _ := m.Start("persons", 1, 10)
+	for i := 0; i < 6; i++ {
+		if err := m.AddError(id, i+1, "坏行"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, _ := m.Lookup(id, 1)
+	if len(snap.Errors) != 3 {
+		t.Fatalf("kept %d errors, want 3", len(snap.Errors))
+	}
+	if snap.ErrorTotal != 6 {
+		t.Fatalf("error total = %d, want 6", snap.ErrorTotal)
+	}
+}
+
+func TestProgressIsClamped(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	id, _ := m.Start("persons", 1, 10)
+	if err := m.Progress(id, -5); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ := m.Lookup(id, 1); snap.Done != 0 {
+		t.Fatalf("done = %d, want 0", snap.Done)
+	}
+	if err := m.Progress(id, 999); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ := m.Lookup(id, 1); snap.Done != 10 || snap.Percent() != 100 {
+		t.Fatalf("done = %d percent = %d, want 10/100", snap.Done, snap.Percent())
+	}
+}
+
+func TestSnapshotIsDetached(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	id, _ := m.Start("persons", 1, 10)
+	stats := []Stat{{Key: "created", Label: "新增", Value: 1}}
+	if err := m.SetStats(id, stats); err != nil {
+		t.Fatal(err)
+	}
+	stats[0].Value = 99 // 调用方改自己的切片
+	snap, _ := m.Lookup(id, 1)
+	if snap.Stats[0].Value != 1 {
+		t.Fatalf("internal stats mutated: %+v", snap.Stats)
+	}
+	snap.Stats[0].Value = 42 // 改快照
+	again, _ := m.Lookup(id, 1)
+	if again.Stats[0].Value != 1 {
+		t.Fatal("snapshot aliases internal state")
+	}
+}
+
+func TestFailRecordsReason(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	id, _ := m.Start("persons", 1, 10)
+	if err := m.Fail(id, "数据库连接已断开"); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := m.Lookup(id, 1)
+	if snap.Status != StatusFailed {
+		t.Fatalf("status = %s, want failed", snap.Status)
+	}
+	if len(snap.Errors) != 1 || snap.Errors[0].Message == "" {
+		t.Fatalf("fail reason missing: %+v", snap.Errors)
+	}
+}
+
+// 并发更新不能 panic、不能丢任务：每个 goroutine 改自己的任务。
+func TestConcurrentUpdates(t *testing.T) {
+	m, _ := newTestManager(Options{MaxRunning: 32})
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			id, err := m.Start("persons", int64(n), 100)
+			if err != nil {
+				t.Errorf("start: %v", err)
+				return
+			}
+			for step := 1; step <= 20; step++ {
+				if err := m.Progress(id, step*5); err != nil {
+					t.Errorf("progress: %v", err)
+					return
+				}
+				if err := m.AddError(id, step, "并发写入"); err != nil {
+					t.Errorf("add error: %v", err)
+					return
+				}
+			}
+			if err := m.Finish(id); err != nil {
+				t.Errorf("finish: %v", err)
+			}
+			snap, ok := m.Lookup(id, int64(n))
+			if !ok || snap.Status != StatusSucceeded || snap.ErrorTotal != 20 {
+				t.Errorf("snapshot after finish = %+v ok=%v", snap, ok)
+			}
+		}(i)
+	}
+	wg.Wait()
+}

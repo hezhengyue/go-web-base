@@ -1,0 +1,67 @@
+package components
+
+import (
+	"strconv"
+
+	templpkg "github.com/a-h/templ"
+
+	"goweb/internal/platform/jobs"
+)
+
+// TaskProgressData 是通用任务进度卡片的入参。组件不认识统计项的业务含义，
+// 只按 Stats 的顺序渲染；Key 给程序用，Label 直接显示。
+type TaskProgressData struct {
+	// Title 是卡片标题，例如「人员导入」。
+	Title string
+	// TaskID 与 StateURL 指向一个返回 jobs.Snapshot JSON 的状态接口。
+	// 该接口必须校验登录身份、模块权限与任务归属。
+	TaskID   string
+	StateURL string
+	// Total 是任务总量，用于首屏占位；状态接口返回后以接口为准。
+	Total int
+	// Stats 是首屏占位统计，留空则先不显示统计区。
+	Stats []jobs.Stat
+	// Hint 是进度条下方的说明，例如「可以关闭页面，任务会继续执行」。
+	Hint string
+}
+
+// TaskProgress 渲染任务进度：状态徽标、进度条、计数、统计项与错误列表。
+// 交互由 static/task-progress.js 负责轮询 state URL 并就地更新，
+// 页面不需要为每个业务模块再写一套轮询脚本。
+templ TaskProgress(d TaskProgressData) {
+	<section class="task-progress" data-task-progress="1" data-task-id={ d.TaskID } data-state-url={ templpkg.URL(d.StateURL) } data-task-total={ strconv.Itoa(d.Total) }>
+		<header class="task-head">
+			<h2>{ d.Title }</h2>
+			<span class="pill task-status" data-task-status="1" aria-live="polite">进行中</span>
+		</header>
+		<div class="task-bar" data-task-bar="1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="任务进度">
+			<span class="task-bar-fill" data-task-fill="1"></span>
+		</div>
+		<p class="task-meta">
+			<span data-task-count>0 / { strconv.Itoa(d.Total) }</span>
+			<span class="muted" data-task-percent>0%</span>
+		</p>
+		if len(d.Stats) > 0 {
+			<ul class="task-stats" data-task-stats>
+				for _, s := range d.Stats {
+					<li>
+						<span class="task-stat-label">{ s.Label }</span>
+						<strong>{ strconv.Itoa(s.Value) }</strong>
+					</li>
+				}
+			</ul>
+		} else {
+			<ul class="task-stats" data-task-stats hidden></ul>
+		}
+		<div class="task-errors" data-task-errors hidden>
+			<strong class="task-errors-title" data-task-errors-title>错误明细</strong>
+			<ul class="task-error-list" data-task-error-list></ul>
+		</div>
+		if d.Hint != "" {
+			<p class="muted task-hint">{ d.Hint }</p>
+		}
+		<p class="muted task-expired" data-task-expired hidden>
+			任务状态已失效（可能已过期或服务已重启），请刷新页面查看结果。
+		</p>
+	</section>
+}

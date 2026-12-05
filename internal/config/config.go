@@ -46,7 +46,13 @@ const (
 	DefaultRateLimitBurst      = 40
 	DefaultLoginRateLimitRPS   = 1
 	DefaultLoginRateLimitBurst = 5
-	DefaultMaxBodyBytes        = 1 << 20 // 1 MiB
+	DefaultMaxBodyBytes        = 1 << 20 // 1 MiB，普通表单
+	// DefaultUploadBodyBytes 供设置页这类"图片 + 表单"的上传路由使用：
+	// 两三兆的 Logo 加 multipart 框架，1 MiB 装不下。
+	DefaultUploadBodyBytes = 3 << 20
+	// DefaultImportBodyBytes 供 CSV 导入路由使用：一万行的人员表通常
+	// 在 2–8 MB，留到 32 MiB 足够，又不至于让一次请求吃掉整个进程内存。
+	DefaultImportBodyBytes = 32 << 20
 
 	DefaultTrustedProxyCIDRs = "127.0.0.1/32,::1/128"
 )
@@ -91,6 +97,10 @@ type Config struct {
 	LoginRateLimitRPS   float64
 	LoginRateLimitBurst int
 	MaxBodyBytes        int64
+	// UploadBodyBytes 是上传类路由（图片、附件）的请求体上限。
+	UploadBodyBytes int64
+	// ImportBodyBytes 是导入类路由（CSV）的请求体上限，明显大于上传。
+	ImportBodyBytes int64
 
 	TrustedOrigins    []string
 	TrustedProxyCIDRs []*net.IPNet
@@ -231,6 +241,8 @@ func LoadFrom(get func(string) string) (Config, error) {
 	c.LoginRateLimitRPS = DefaultLoginRateLimitRPS
 	c.LoginRateLimitBurst = DefaultLoginRateLimitBurst
 	c.MaxBodyBytes = DefaultMaxBodyBytes
+	c.UploadBodyBytes = DefaultUploadBodyBytes
+	c.ImportBodyBytes = DefaultImportBodyBytes
 	c.TrustedOrigins = nil
 
 	// Same-origin deployment is the default. Only loopback peers may supply

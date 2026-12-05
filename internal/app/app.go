@@ -491,18 +491,24 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	// ID, and only THEN install the access logger so it can read both values
 	// from the context. RequestLogger stays outside Recover so the recovery
 	// middleware still sees the shared statusRecorder.
-	// 上传路由由这里显式声明，body 上限和超时都据此放宽；新增上传入口
-	// 必须同时加到这个列表，不能靠中间件猜路径。设置页把图片和文字合并成
-	// 一张 multipart 表单，因此需要在这里放宽 /admin/settings。
+	// 上传与导入路由在这里显式登记请求体上限：设置页是图片（3 MiB），
+	// CSV 导入大一个数量级（32 MiB）。新增导入路由时把自己的路径和
+	// cfg.ImportBodyBytes 加进来，同时保持"只有 POST + multipart 才放宽"，
+	// 否则任意已登录账号都能用不存在的路径触发大请求体解析。
 	const settingsUploadPath = "/admin/settings"
-	uploadPaths := []string{settingsUploadPath}
+	bodyLimits := map[string]int64{
+		settingsUploadPath: cfg.UploadBodyBytes,
+		// 例：导入入口登记后拿 ImportBodyBytes，这里不预先占用路径，
+		// 以免未注册的路由也能放宽。详见 docs/import-export.md。
+	}
+	uploadPaths := middleware.UploadPaths(bodyLimits)
 	chain := middleware.Chain(business,
 		middleware.ClientIP(isTrusted),
 		middleware.RequestID(log, isTrusted),
 		middleware.RequestLogger(log),
 		middleware.Recover(log),
 		middleware.SecurityHeaders(cfg.CookieSecure),
-		middleware.MaxBody(cfg.MaxBodyBytes, uploadPaths...),
+		middleware.MaxBody(cfg.MaxBodyBytes, bodyLimits),
 		middleware.RequestTimeoutWithUpload(cfg.RequestTimeout, 30*time.Second, uploadPaths...),
 		middleware.CrossOrigin(cop),
 		middleware.RateLimit(limiter),

@@ -18,7 +18,7 @@ const (
 	HTMXSRI     = "sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg"
 )
 
-//go:embed htmx.min.js app.css confirm.js dialog.js toast.js submit.js nav.js settings.js menu.js
+//go:embed htmx.min.js app.css confirm.js dialog.js toast.js submit.js nav.js settings.js menu.js task-progress.js
 var FS embed.FS
 
 // 嵌入资源运行期不可变，指纹只需在第一次渲染时算一遍；之后直接查表，

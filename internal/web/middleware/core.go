@@ -95,12 +95,42 @@ func timeoutFor(d time.Duration) func(http.Handler) http.Handler {
 	}
 }
 
-// UploadBodyLimit bounds requests that carry a file. The general limit (1 MiB)
-// is sized for ordinary forms; a 2 MiB logo plus multipart framing needs a bit
-// more. Keeping it well below the old 32 MiB avoids a slow upload being cut by
-// the request/response timeout before the last byte arrives.
-// Handlers still enforce their own smaller, per-file limits.
+// UploadBodyLimit 是旧的上传默认值，保留给没有显式配置的场景引用。
+// 新代码走 config.UploadBodyBytes / ImportBodyBytes，按路由登记，不再一刀切。
 const UploadBodyLimit = 3 << 20
+
+// MaxBody wraps the request body with a hard size limit. 普通请求用 limit，
+// 在 overrides 里登记过的 POST 路由用它自己的上限（图片上传、CSV 导入
+// 的需求差一个数量级，不能共用同一个数字）。handlers 仍然要自校验单文件
+// 大小，这里只是第一道闸。
+func MaxBody(limit int64, overrides map[string]int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := limit
+			if r.Method == http.MethodPost {
+				if own, ok := overrides[r.URL.Path]; ok && own > 0 {
+					if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+						n = own
+					}
+				}
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, n)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// UploadPaths 把 MaxBody 的登记表转成路径列表，供 RequestTimeoutWithUpload
+// 使用。两个中间件的路径集合必须一致，所以让调用方只维护一份映射。
+func UploadPaths(overrides map[string]int64) []string {
+	paths := make([]string, 0, len(overrides))
+	for path := range overrides {
+		if path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
 
 // uploadPathSet 把路由层传入的上传路径做成精确匹配集合。不要把「所有
 // multipart 请求」都放宽：CSRF 中间件会在 RBAC 之前解析 multipart，任意已
@@ -113,23 +143,6 @@ func uploadPathSet(paths []string) map[string]bool {
 		}
 	}
 	return set
-}
-
-// MaxBody wraps the request body with a hard size limit. Requests to the
-// declared upload routes get UploadBodyLimit; handlers still enforce their own
-// smaller, per-file limits.
-func MaxBody(limit int64, uploadPaths ...string) func(http.Handler) http.Handler {
-	paths := uploadPathSet(uploadPaths)
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			n := limit
-			if isUploadRequest(r, paths) {
-				n = UploadBodyLimit
-			}
-			r.Body = http.MaxBytesReader(w, r.Body, n)
-			next.ServeHTTP(w, r)
-		})
-	}
 }
 
 // isUploadRequest decides whether this request targets a declared upload
