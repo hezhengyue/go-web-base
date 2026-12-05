@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -74,9 +75,9 @@ func TestDirRejectsJunctionAsParent(t *testing.T) {
 	}
 }
 
-// OpenFile 必须拒绝"最终文件本身是目录联接"。这里直接把文件位置指向一个
-// 已存在的 junction：句柄级检查要在打开后仍能识别出 Reparse Point。
-func TestOpenFileRejectsJunction(t *testing.T) {
+// OpenFile 拒绝"父目录是目录联接"的路径。注意这条走的是 File() 的逐级检查，
+// 不是句柄级检查；句柄级由下面直接调 openFile 的用例覆盖。
+func TestOpenFileRejectsJunctionParent(t *testing.T) {
 	requireJunction(t)
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -86,7 +87,7 @@ func TestOpenFileRejectsJunction(t *testing.T) {
 	}
 	link := filepath.Join(root, "linkdir")
 	if err := createJunction(link, outside); err != nil {
-		t.Skipf("cannot create junction here: %v", err)
+		t.Fatalf("create junction: %v", err)
 	}
 
 	if f, err := OpenFile(filepath.Join(link, "secret.txt"), os.O_RDONLY, 0, "日志文件"); err == nil {
@@ -94,6 +95,119 @@ func TestOpenFileRejectsJunction(t *testing.T) {
 		t.Fatal("OpenFile read through a junction parent")
 	}
 }
+
+// 直接调底层 openFile，绕过 File() 的预检查：这条才真正验证 CreateFile +
+// GetFileInformationByHandle。硬链接不需要任何特权，所以它在所有机器上都能跑，
+// 也正好覆盖句柄属性里 NumberOfLinks 这个分支。
+func TestOpenFileHandleRejectsHardlink(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	target := filepath.Join(outside, "shared.log")
+	if err := os.WriteFile(target, []byte("shared"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "app.log")
+	if err := os.Link(target, link); err != nil {
+		t.Skipf("hardlink not supported here: %v", err)
+	}
+	f, err := openFile(link, os.O_RDONLY, 0)
+	if err == nil {
+		f.Close()
+		t.Fatal("openFile accepted a hardlinked file (handle check missing)")
+	}
+	if !strings.Contains(err.Error(), "硬链接") {
+		t.Fatalf("want a hardlink rejection from the handle check, got %v", err)
+	}
+}
+
+// 直接调 openFile 打开最终文件本身是符号链接的路径：FILE_FLAG_OPEN_REPARSE_POINT
+// 会把链接本身交出来，句柄属性里带 Reparse Point，必须拒绝。
+// 建符号链接需要开发者模式或相应特权，没有就跳过。
+func TestOpenFileHandleRejectsSymlink(t *testing.T) {
+	requireSymlink(t)
+	root := t.TempDir()
+	outside := t.TempDir()
+	target := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(target, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "app.log")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+	f, err := openFile(link, os.O_RDONLY, 0)
+	if err == nil {
+		f.Close()
+		t.Fatal("openFile followed a symlink (handle check missing)")
+	}
+	if !strings.Contains(err.Error(), "Reparse Point") {
+		t.Fatalf("want a Reparse Point rejection, got %v", err)
+	}
+}
+
+// 普通文件走同一套句柄检查必须照常打开，且 O_APPEND 要真的追加：
+// CreateFile 用 GENERIC_WRITE 打开时文件指针从 0 开始，会把日志开头覆盖掉。
+func TestOpenFileHandleAcceptsRegularFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+
+	f, err := openFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatalf("create log: %v", err)
+	}
+	if _, err := f.WriteString("first\n"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	f, err = openFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatalf("reopen log: %v", err)
+	}
+	if _, err := f.WriteString("second\n"); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "first\nsecond\n" {
+		t.Fatalf("append overwrote the file: %q", got)
+	}
+}
+
+// requireSymlink 与 requireJunction 同理：建链接失败一次就记住，避免每个
+// 用例都卡一遍。
+func requireSymlink(t *testing.T) {
+	t.Helper()
+	symlinkProbe.Do(func() {
+		root, err := os.MkdirTemp("", "symlink-probe")
+		if err != nil {
+			symlinkProbeErr = err
+			return
+		}
+		defer os.RemoveAll(root)
+		target := filepath.Join(root, "target.txt")
+		if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
+			symlinkProbeErr = err
+			return
+		}
+		symlinkProbeErr = os.Symlink(target, filepath.Join(root, "link.txt"))
+	})
+	if symlinkProbeErr != nil {
+		t.Skipf("symlink creation not permitted here: %v", symlinkProbeErr)
+	}
+}
+
+var (
+	symlinkProbe    sync.Once
+	symlinkProbeErr error
+)
 
 // createJunction 用 FSCTL_SET_REPARSE_POINT 直接建目录联接，不依赖 cmd 的
 // mklink：子进程在部分机器上会被安全软件拖到几十秒甚至直接失败。

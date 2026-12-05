@@ -5,6 +5,7 @@ package safepath
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -97,9 +98,17 @@ func TestOpenFileRejectsSymlink(t *testing.T) {
 	if _, err := OpenFile(link, os.O_RDONLY, 0, "日志文件"); err == nil {
 		t.Fatal("OpenFile followed a symlinked file")
 	}
+	// 直接调底层 openFile，绕过 File() 的 Lstat 预检查：这条才真正验证
+	// O_NOFOLLOW，而不是验证"预检查发现最终文件是链接"。
+	if f, err := openFile(link, os.O_RDONLY, 0); err == nil {
+		f.Close()
+		t.Fatal("openFile followed a symlinked file (O_NOFOLLOW missing)")
+	}
 }
 
 // OpenFile 拒绝带 ".." 的路径，即便目标本身真实存在。
+// filepath.Join 会自己 Clean 掉 ".."，这里必须保留原始路径，否则测的是一条
+// 不含 ".." 的正常路径，用例会以"OpenFile 成功"的形式失败。
 func TestOpenFileRejectsDotDot(t *testing.T) {
 	root := t.TempDir()
 	real := filepath.Join(root, "data", "log.txt")
@@ -109,9 +118,16 @@ func TestOpenFileRejectsDotDot(t *testing.T) {
 	if err := os.WriteFile(real, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(root, "data", "..", "data", "log.txt")
+	sep := string(filepath.Separator)
+	path := root + sep + "data" + sep + ".." + sep + "data" + sep + "log.txt"
+	// 目标本身是可读的普通文件，拒绝只能来自 ".." 这个组件。
+	if _, err := OpenFile(real, os.O_RDONLY, 0, "日志文件"); err != nil {
+		t.Fatalf("control case failed: %v", err)
+	}
 	if _, err := OpenFile(path, os.O_RDONLY, 0, "日志文件"); err == nil {
 		t.Fatal("OpenFile accepted a .. component")
+	} else if !strings.Contains(err.Error(), "..") {
+		t.Fatalf("want a .. rejection, got %v", err)
 	}
 }
 
