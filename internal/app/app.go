@@ -202,7 +202,11 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 		ReadTimeout:  60 * time.Second,
 		WriteTimeout: 40 * time.Second,
 		IdleTimeout:  60 * time.Second,
-		BaseContext:  func(net.Listener) context.Context { return runCtx },
+		// 请求上下文必须独立于 runCtx：收到停止信号时父 ctx 立刻 Done，
+		// 若把它作为 BaseContext，所有在途请求（尤其是写事务）会在
+		// Shutdown 之前就被取消并报 5xx。Shutdown 本身负责等待在途请求
+		// 自然结束，超时再由 shutdownCtx + srv.Close 兜底。
+		BaseContext: func(net.Listener) context.Context { return context.Background() },
 	}
 
 	errCh := make(chan error, 1)
@@ -235,11 +239,17 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 	case <-runCtx.Done():
 		r.log.Info("shutting down", "reason", "context canceled")
 	case err := <-errCh:
+		// Serve 失败时不会走下面的 Shutdown，必须自己关掉已建立的连接，
+		// 否则 Run 返回后这些请求会打到即将被关闭的数据库上。
+		_ = srv.Close()
 		return fmt.Errorf("listen and serve: %w", err)
 	}
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), r.cfg.ShutdownTimeout)
 	defer cancelShutdown()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
+		// 超时说明仍有在途请求，强制断开，避免 Run 返回、数据库关闭后
+		// 请求继续读写已释放的连接。
+		_ = srv.Close()
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
 	return nil

@@ -62,7 +62,10 @@ func CSRF(sm *session.Manager) func(http.Handler) http.Handler {
 			}
 			s := ctxutil.Session(r.Context())
 			if !s.Authenticated() {
-				http.Error(w, "拒绝访问：会话已失效", http.StatusForbidden)
+				// 会话过期/被撤销时不能只回一个纯文本 403：htmx-config 把 4xx
+				// 设为不 swap，用户提交后会「毫无反应」。HTMX 走 HX-Redirect，
+				// 普通表单走 303 回登录页。
+				redirectToLogin(w, r)
 				return
 			}
 			token := r.Header.Get("X-CSRF-Token")
@@ -161,7 +164,7 @@ func RequireAdmin(sm *session.Manager, rec *audit.Recorder) func(http.Handler) h
 						TargetType: "route", TargetID: r.URL.Path, UserAgent: r.UserAgent(),
 					})
 				}
-				httpx.Error(w, r, http.StatusForbidden, "该功能仅超级管理员可用")
+				denyForbidden(w, r, "该功能仅超级管理员可用")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -201,7 +204,7 @@ func Require(sm *session.Manager, rec *audit.Recorder, permission string) func(h
 						TargetType: "route", TargetID: r.URL.Path, UserAgent: r.UserAgent(),
 					})
 				}
-				httpx.Error(w, r, http.StatusForbidden, "无权访问该页面")
+				denyForbidden(w, r, "无权访问该页面")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -219,6 +222,17 @@ func passwordChangeAllowed(path string) bool {
 	default:
 		return false
 	}
+}
+
+// denyForbidden 写权限不足的 403。htmx-config 把 4xx 设为不 swap，光靠
+// httpx.Error 返回的错误片段永远进不了 DOM；HX-Trigger 在 responseHandling
+// 之前处理，所以补一条 Toast 让 HTMX 请求也能看到失败原因，不切换页面。
+func denyForbidden(w http.ResponseWriter, r *http.Request, message string) {
+	if httpx.IsHTMX(r) {
+		// 越权属于需要人工处理的错误，提示常驻不自动消失。
+		httpx.Toast(w, message, "error", 0)
+	}
+	httpx.Error(w, r, http.StatusForbidden, message)
 }
 
 func redirectToLogin(w http.ResponseWriter, r *http.Request) {
