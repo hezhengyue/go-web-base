@@ -99,32 +99,6 @@ header.top nav a.active {
   font-weight: 650;
 }
 header.top .nav-sep { width: 1px; height: 20px; margin: 0 8px; background: var(--line-strong); }
-header.top .user {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin-left: auto;
-}
-header.top .user > a {
-  max-width: 190px;
-  overflow: hidden;
-  padding: 7px 10px;
-  border-radius: 8px;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-header.top .user > a:hover { background: var(--surface-soft); text-decoration: none; }
-header.top .user form { margin: 0; }
-header.top button.secondary {
-  padding: 7px 12px;
-  color: var(--muted);
-  background: #fff;
-  border: 1px solid var(--line);
-}
-header.top button.secondary:hover { color: var(--text); background: var(--surface-soft); border-color: var(--line-strong); }
 
 /* 登录后使用侧栏导航。:has 与现有表单 :has 选择器一致，现代浏览器均支持。 */
 body:has(header.top nav) header.top {
@@ -200,39 +174,7 @@ body:has(header.top nav) header.top .nav-sep {
   margin: 6px 4px;
   background: rgba(203, 213, 225, .5);
 }
-/* 桌面端账号区在右上角顶栏；侧栏底部不再放，窄屏由下面的媒体查询恢复。 */
-body:has(header.top nav) header.top .user {
-  display: none;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  margin: auto 0 0;
-  padding: 13px 2px 0;
-  border-top: 1px solid var(--line);
-}
-body:has(header.top nav) header.top .user > a {
-  max-width: none;
-  min-height: 36px;
-  padding: 7px 11px;
-  color: var(--sidebar-text);
-}
-body:has(header.top nav) header.top .user > a:hover,
-body:has(header.top nav) header.top .user > a.active { color: var(--primary); background: var(--sidebar-hover); }
-body:has(header.top nav) header.top .user form { width: 100%; }
-body:has(header.top nav) header.top .user button.secondary {
-  width: 100%;
-  min-height: 36px;
-  color: var(--muted);
-  background: #fff;
-  border-color: var(--line-strong);
-}
-body:has(header.top nav) header.top .user button.secondary:hover {
-  color: var(--text);
-  background: #fbfcff;
-  border-color: #cbd5e1;
-}
-
-/* 顶部工作栏：参考 1Panel 的白色顶栏，左侧承载品牌与折叠入口。 */
+/* 顶部工作栏：参考 1Panel 的白色顶栏，左侧承载品牌与折叠入口，右侧是账号区。 */
 .appbar {
   position: fixed;
   inset: 0 0 auto 0;
@@ -884,17 +826,29 @@ form.inline { display: inline; }
 ul { padding-left: 20px; }
 
 @media (max-width: 980px) {
-  .appbar { display: none; }
-  body:has(header.top nav) header.top {
+  /* 顶栏工作条在窄屏同样保留：账号与退出只有这一处入口，不能跟着侧栏一起消失。
+     fixed 改为 sticky，让它和下面的横向导航一起参与文档流，避免内容被盖住。 */
+  .appbar {
     position: sticky;
     top: 0;
+    height: 56px;
+    padding-right: 12px;
+  }
+  .appbar-left { flex: 0 1 auto; min-width: 0; padding: 0 10px; border-right: 0; }
+  /* 窄屏导航常驻，不需要折叠入口。 */
+  .appbar-toggle { display: none; }
+  .appbar-brand { font-size: 16px; }
+  .appbar-logo { max-width: 130px; max-height: 28px; }
+  body:has(header.top nav) header.top {
+    position: sticky;
+    top: 56px;
     inset: auto;
     width: 100%;
     min-height: 0;
     flex-direction: row;
     align-items: center;
     gap: 8px 14px;
-    padding: 11px 16px 9px;
+    padding: 7px 16px 6px;
     overflow: visible;
     color: var(--text);
     background: #fff;
@@ -904,9 +858,9 @@ ul { padding-left: 20px; }
     transform: none;
     pointer-events: auto;
   }
-  body:has(header.top nav) header.top .brand { display: flex; flex: 1 1 180px; min-height: 34px; margin: 0; color: #1d4ed8; font-size: 17px; }
+  /* 品牌已经在顶栏工作条里，横向导航不再重复一次。 */
+  body:has(header.top nav) header.top .brand { display: none; }
   body:has(header.top nav) header.top nav {
-    order: 3;
     flex: 1 1 100%;
     flex-direction: row;
     gap: 4px;
@@ -920,20 +874,7 @@ ul { padding-left: 20px; }
   body:has(header.top nav) header.top nav .nav-ico { display: none; }
   body:has(header.top nav) header.top nav a { min-height: 36px; padding: 7px 11px; }
   body:has(header.top nav) header.top .nav-sep { flex: 0 0 1px; width: 1px; height: 20px; margin: 0 5px; }
-  body:has(header.top nav) header.top .user {
-    display: flex;
-    flex: 0 0 auto;
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-  body:has(header.top nav) header.top .user > a { min-height: 34px; padding: 7px 9px; }
-  body:has(header.top nav) header.top .user form { width: auto; }
-  body:has(header.top nav) header.top .user button.secondary { width: auto; min-height: 34px; padding: 6px 10px; }
-  body:has(header.top nav) .wrap { width: 100%; margin: 0; padding: 25px 22px 42px; }
+  body:has(header.top nav) .wrap { width: 100%; margin: 0; padding: 20px 22px 42px; }
   .settings-shell { grid-template-columns: 1fr; gap: 0; }
   .settings-nav { position: static; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; padding: 9px 11px; }
   .settings-nav-title { display: none; }
@@ -970,11 +911,10 @@ ul { padding-left: 20px; }
 
 @media (max-width: 520px) {
   header.top { padding: 10px 14px; }
-  body:has(header.top nav) header.top { gap: 5px 8px; padding: 9px 12px 7px; }
-  body:has(header.top nav) header.top .brand { flex-basis: 105px; font-size: 16px; }
-  body:has(header.top nav) header.top .user > a { max-width: 112px; font-size: 12px; }
-  body:has(header.top nav) header.top .user button.secondary { min-height: 32px; padding: 5px 8px; font-size: 12px; }
+  body:has(header.top nav) header.top { gap: 5px 8px; padding: 7px 12px 6px; }
   body:has(header.top nav) header.top nav a { min-height: 34px; padding: 6px 9px; font-size: 12.5px; }
+  .appbar-right > a { max-width: 108px; font-size: 12px; }
+  .appbar-right button.secondary { padding: 6px 9px; font-size: 12px; }
   .wrap { width: calc(100% - 22px); }
   body:has(header.top nav) .wrap { padding: 17px 11px 28px; }
   .card { padding: 14px; }
