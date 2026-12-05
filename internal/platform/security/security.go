@@ -290,14 +290,45 @@ func IPAllowed(ip, whitelist string) (bool, error) {
 
 // Username and display-name rules are centralised here so Service validation
 // cannot drift from what the UI documents. Usernames are case-sensitive and
-// restricted to a conservative ASCII set to avoid homoglyph/normalisation
-// surprises; spaces are not allowed.
+// accept Chinese characters alongside ASCII letters, digits, '.', '_' and '-'.
+// Full-width forms, combining marks and non-whitelisted scripts are rejected:
+// 用一个西里尔字母冒充拉丁字母（「аdmin」里的 а）在列表里肉眼分不出来。
 var (
 	errUsernameEmpty = errors.New("请输入用户名")
-	errUsernameChars = errors.New("用户名只能包含字母、数字、点、下划线和连字符")
-	errUsernameLen   = errors.New("用户名长度需在 3-64 个字符之间")
+	errUsernameChars = errors.New("用户名只能包含汉字、字母、数字、点、下划线和连字符")
+	errUsernameLen   = errors.New("用户名长度需在 2-64 个字符之间")
 	errDisplayName   = errors.New("显示名长度需在 1-128 个字符之间")
 )
+
+// usernameScripts 是允许的书写系统。用白名单而不是只看 unicode.IsLetter，
+// 是为了把西里尔、希腊这类与拉丁字母同形的字符挡在外面；人名场景够用的
+// 拉丁、汉字、假名、谚文都已包含。
+var usernameScripts = []*unicode.RangeTable{
+	unicode.Latin, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
+}
+
+// usernameRuneAllowed 判断单个字符能否出现在用户名里。
+func usernameRuneAllowed(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	case r == '.', r == '_', r == '-':
+		return true
+	}
+	// 全角与半角变体（U+FF00–U+FFEF）和 ASCII 视觉等价，混用会让日志分不清。
+	if r >= 0xFF00 && r <= 0xFFEF {
+		return false
+	}
+	// 组合符号会让同一个名字有多种写法（é 与 e 加组合重音），入库后无法对齐。
+	if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r) || unicode.Is(unicode.Me, r) {
+		return false
+	}
+	// 非 ASCII 数字不要：中日韩都写阿拉伯数字，其他形式只会制造歧义。
+	if unicode.IsDigit(r) {
+		return false
+	}
+	return unicode.IsLetter(r) && unicode.In(r, usernameScripts...)
+}
 
 // NormaliseUsername returns the canonical form used for storage and lookup.
 // It does NOT change case: usernames are case-sensitive by design.
@@ -309,14 +340,11 @@ func ValidateUsername(username string) error {
 	if u == "" {
 		return errUsernameEmpty
 	}
-	if n := utf8.RuneCountInString(u); n < 3 || n > 64 {
+	if n := utf8.RuneCountInString(u); n < 2 || n > 64 {
 		return errUsernameLen
 	}
 	for _, r := range u {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == '.', r == '_', r == '-':
-		default:
+		if !usernameRuneAllowed(r) {
 			return errUsernameChars
 		}
 	}

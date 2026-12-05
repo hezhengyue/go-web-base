@@ -50,7 +50,7 @@ func TestLoginRejectsInvalidUsernameFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := []struct{ name, username string }{
-		{"too short", "ab"},
+		{"too short", "a"},
 		{"too long", strings.Repeat("a", 65)},
 		{"illegal char", "bad/name"},
 		{"space inside", "bad name"},

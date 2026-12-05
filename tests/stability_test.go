@@ -236,9 +236,10 @@ func TestServiceInputValidation(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(db)
 	bad := []users.CreateUserInput{
-		{Username: "ab", DisplayName: "OK", Password: testPassword, Actor: adminActor()},
+		{Username: "a", DisplayName: "OK", Password: testPassword, Actor: adminActor()},
 		{Username: "has space", DisplayName: "OK", Password: testPassword, Actor: adminActor()},
 		{Username: "bad/name", DisplayName: "OK", Password: testPassword, Actor: adminActor()},
+		{Username: "ａdmin", DisplayName: "OK", Password: testPassword, Actor: adminActor()},
 		{Username: "validname", DisplayName: "", Password: testPassword, Actor: adminActor()},
 	}
 	for _, in := range bad {

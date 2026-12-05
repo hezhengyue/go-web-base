@@ -166,6 +166,7 @@ templ NewUser(csrf string, roles []store.Role, message string) {
 				<input type="hidden" name="_csrf" value={ csrf }/>
 				<label for="username">用户名</label>
 				<input id="username" name="username" type="text" autocomplete="off" required/>
+				<p class="muted">2-64 个字符，可用汉字、字母、数字、点、下划线和连字符；不支持空格和全角字符。区分大小写。</p>
 				<label for="display_name">显示名</label>
 				<input id="display_name" name="display_name" type="text" autocomplete="off" required/>
 				<label for="password">初始密码</label>
