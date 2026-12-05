@@ -298,7 +298,8 @@ templ RoleDialog(csrf string, userID int64, username string, roles []store.Role,
 }
 
 // Account 是个人中心：当前账号信息 + 修改密码。
-templ Account(csrf string, username string, displayName string, status string, roleNames []string, logins []store.ListRecentLoginsByActorRow, mustChange bool, message string) {
+// 不展示账号状态：能打开这个页面就说明账号是启用的。
+templ Account(csrf string, username string, displayName string, roleNames []string, logins []store.ListRecentLoginsByActorRow, mustChange bool, message string) {
 	<div class="page-mid">
 		<h1>个人中心</h1>
 		if mustChange {
@@ -314,7 +315,6 @@ templ Account(csrf string, username string, displayName string, status string, r
 					<tbody>
 						<tr><th>用户名</th><td>{ username }</td></tr>
 						<tr><th>显示名</th><td>{ displayName }</td></tr>
-						<tr><th>状态</th><td><span class={ "pill " + status }>{ statusLabel(status) }</span></td></tr>
 						<tr>
 							<th>角色</th>
 							<td>

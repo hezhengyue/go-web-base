@@ -586,7 +586,7 @@ func (h *Handler) account(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.page(w, r, "个人中心", Account(
-		s.CSRF, s.Username, s.DisplayName, s.Status, roleNames, logins,
+		s.CSRF, s.Username, s.DisplayName, roleNames, logins,
 		s.MustChangePassword, "",
 	))
 }
