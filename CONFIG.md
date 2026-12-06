@@ -41,6 +41,7 @@ TLS_MODE=true
 - 只接受 IP，不接受 `example.com:24443`、`localhost:24443`。
 - 端口范围：1–65535。
 - 缺省：`0.0.0.0:24443`。
+- 监听范围是部署安全边界：`0.0.0.0` 会监听所有 IPv4 网卡，主机防火墙放行后同网段即可访问管理后台。只经本机反向代理访问时建议改成 `127.0.0.1:24443`；开启 HTTPS 不能替代主机防火墙和访问控制。
 - 端口小于 1024 在 Linux 需要额外权限；推荐保持 24443。
 
 ### TLS_MODE
@@ -72,6 +73,8 @@ TLS_MODE=true
 
 这些值不读取 `.env`。需要调整时改 `internal/config/config.go` 的常量并重新构建。
 
+可信代理只认回环地址：反向代理与程序同机时能拿到真实客户端 IP；代理在另一台机器时，需要把它的地址段加进 `DefaultTrustedProxyCIDRs` 后重新构建。程序不会信任任意请求自带的 `X-Forwarded-For`。
+
 ## 5. 路径
 
 `SetAppDir(dir)` 会设置：
@@ -84,10 +87,11 @@ CertFile = <dir>/data/certs/server.crt
 KeyFile  = <dir>/data/certs/server.key
 Media    = <dir>/data/media/                   # 全部媒体文件；新增类型建子目录
 Branding = <dir>/data/media/branding/          # 管理员上传的站点 Logo 与浏览器图标
+Backups  = <dir>/data/backups/                 # 页面创建的全站备份 ZIP（不参与再次打包）
 Logs     = <dir>/data/logs/app-YYYYMMDD.log（按天分割，保留 180 天）
 ```
 
-`.env` 留在应用目录根部，不放进 `data/`：它是部署配置且含密钥，与可备份的数据分开更安全。
+`.env` 留在应用目录根部，不放进 `data/`：它只保存 `APP_ENV`、`ADDR`、`TLS_MODE` 三项部署配置，**不保存业务凭据**。SMTP 密码等敏感设置存放在 `data/` 下的数据库里，备份 `data/` 时按敏感数据保护。
 
 SQLite DSN 对 Windows 路径和特殊字符做 URL 转义，并使用 `file:` URI。数据库只支持本地磁盘；WAL 不能放在 NFS/SMB，也不能多实例共享。启动时会检查数据目录所在文件系统：Linux 拒绝 NFS、CIFS/SMB、AFS、Ceph、9P、FUSE（含 SSHFS/rclone）等，并拒绝 `data/` 本身或嵌套挂载点；Windows 拒绝 UNC 路径和网络映射驱动器。
 

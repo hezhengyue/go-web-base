@@ -1,0 +1,323 @@
+// Package backupview serves the admin backup page and its create, download and
+// delete actions. Restore is intentionally manual: stop the service, unpack the
+// archive over data/, start again.
+package backupview
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+
+	"goweb/internal/platform/audit"
+	"goweb/internal/platform/backup"
+	"goweb/internal/platform/ctxutil"
+	"goweb/internal/platform/jobs"
+	"goweb/internal/platform/security"
+	"goweb/internal/web/components"
+	"goweb/internal/web/httpx"
+	"goweb/internal/web/layouts"
+)
+
+const moduleName = "backup"
+
+// WorkerRunner is the subset of app's worker group needed to run a backup
+// after the HTTP request has returned.
+type WorkerRunner interface {
+	Go(func(context.Context)) bool
+}
+
+// Handler serves /admin/backups.
+type Handler struct {
+	db      *sql.DB
+	store   *backup.Store
+	rec     *audit.Recorder
+	jobs    *jobs.Manager
+	workers WorkerRunner
+	log     *slog.Logger
+}
+
+// New builds the handler. jobs and workers may be nil in tests; the create
+// endpoint then reports that backups are not available instead of panicking.
+func New(store *backup.Store, db *sql.DB, rec *audit.Recorder,
+	jm *jobs.Manager, workers WorkerRunner, log *slog.Logger) *Handler {
+	return &Handler{db: db, store: store, rec: rec, jobs: jm, workers: workers, log: log}
+}
+
+// Routes returns the backup sub-router.
+func (h *Handler) Routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /admin/backups", h.page)
+	mux.HandleFunc("GET /admin/backups/state", h.state)
+	mux.HandleFunc("POST /admin/backups", h.create)
+	mux.HandleFunc("GET /admin/backups/{name}/download", h.download)
+	mux.HandleFunc("POST /admin/backups/{name}/delete", h.delete)
+	return mux
+}
+
+// FileView is one row of the backup table.
+type FileView struct {
+	Name    string
+	Size    string
+	Created string
+}
+
+// PageData is the whole page input.
+type PageData struct {
+	CSRF    string
+	Token   string
+	Job     *components.TaskProgressData
+	Files   []FileView
+	Message string
+}
+
+func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
+	s := ctxutil.Session(r.Context())
+	files, err := h.store.List()
+	if err != nil {
+		h.log.Error("list backups", "error", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "读取备份列表失败")
+		return
+	}
+	views := make([]FileView, 0, len(files))
+	for _, f := range files {
+		views = append(views, FileView{
+			Name:    f.Name,
+			Size:    humanSize(f.Size),
+			Created: f.ModTime.Format("2006-01-02 15:04:05"),
+		})
+	}
+	token, err := security.RandomToken(16)
+	if err != nil {
+		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
+		return
+	}
+	var job *components.TaskProgressData
+	if id := r.URL.Query().Get("job"); id != "" && h.jobs != nil {
+		if snap, ok := h.jobs.Lookup(id, s.UserID); ok && snap.Module == moduleName {
+			job = &components.TaskProgressData{
+				Title:    "创建备份",
+				TaskID:   snap.ID,
+				StateURL: "/admin/backups/state?job=" + url.QueryEscape(snap.ID),
+				Total:    snap.Total,
+				Done:     snap.Done,
+				Status:   string(snap.Status),
+				Stats:    snap.Stats,
+				Hint:     "备份文件写入 data/backups；完成后刷新本页可在下方下载。",
+			}
+		}
+	}
+	data := PageData{CSRF: s.CSRF, Token: token, Job: job, Files: views}
+	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("备份", r.URL.Path, s, Page(data))); err != nil {
+		h.log.Error("render backup page", "error", err)
+	}
+}
+
+func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
+	if h.jobs == nil {
+		httpx.Error(w, r, http.StatusNotFound, "任务不存在或已过期")
+		return
+	}
+	s := ctxutil.Session(r.Context())
+	snap, ok := h.jobs.Lookup(r.URL.Query().Get("job"), s.UserID)
+	if !ok || snap.Module != moduleName {
+		httpx.Error(w, r, http.StatusNotFound, "任务不存在或已过期")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(snap); err != nil {
+		h.log.Error("write backup state", "error", err)
+	}
+}
+
+func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	if h.jobs == nil || h.workers == nil || h.db == nil {
+		httpx.Error(w, r, http.StatusServiceUnavailable, "备份功能未启用")
+		return
+	}
+	s := ctxutil.Session(r.Context())
+	token := strings.TrimSpace(r.PostFormValue("token"))
+	if len(token) == 0 || len(token) > 64 {
+		httpx.Error(w, r, http.StatusBadRequest, "请求令牌不合法，请刷新页面后重试")
+		return
+	}
+	id, created, err := h.jobs.StartOnce(moduleName, s.UserID, "backup:"+token, 0)
+	if err != nil {
+		if errors.Is(err, jobs.ErrTooManyRunning) {
+			httpx.Error(w, r, http.StatusTooManyRequests, "已有备份任务在运行，请等它结束后再试")
+			return
+		}
+		h.log.Error("start backup job", "error", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
+		return
+	}
+	if created {
+		launch := func(ctx context.Context) { h.run(ctx, id, s.UserID, s.Username) }
+		if !h.workers.Go(launch) {
+			_ = h.jobs.Fail(id, "服务正在停止，无法启动备份")
+			httpx.Error(w, r, http.StatusServiceUnavailable, "服务正在停止，请稍后再试")
+			return
+		}
+	}
+	http.Redirect(w, r, "/admin/backups?job="+url.QueryEscape(id), http.StatusSeeOther)
+}
+
+// run writes the archive in a background worker. The job manager only keeps
+// status in memory; the archive itself is the durable result.
+func (h *Handler) run(ctx context.Context, id string, ownerID int64, actor string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			h.log.Error("backup panic", "job", id, "panic", rec)
+			_ = h.jobs.Fail(id, fmt.Sprintf("备份任务异常终止：%v", rec))
+		}
+	}()
+	var files int
+	var bytes int64
+	file, err := h.store.Create(ctx, h.db, func(done, total int, written int64) {
+		_ = h.jobs.Progress(id, done)
+		files = done
+		bytes = written
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			_ = h.jobs.Fail(id, "服务停止，备份未完成")
+			return
+		}
+		h.log.Error("create backup", "job", id, "error", err)
+		_ = h.jobs.Fail(id, "创建备份失败："+err.Error())
+		return
+	}
+	_ = h.jobs.SetStats(id, []jobs.Stat{
+		{Key: "files", Label: "文件数", Value: files},
+		{Key: "bytes", Label: "体积(MB)", Value: int(bytes / (1 << 20))},
+	})
+	_ = h.jobs.Finish(id)
+	if h.rec != nil {
+		if err := h.rec.Record(ctx, audit.Event{
+			EventType:  "system",
+			Module:     "backup",
+			Action:     "backup",
+			Outcome:    "success",
+			ActorID:    ownerID,
+			ActorName:  actor,
+			TargetType: "backup",
+			TargetID:   file.Name,
+			TargetName: file.Name,
+			Detail:     map[string]any{"target_name": file.Name, "size_bytes": file.Size},
+		}); err != nil {
+			h.log.Error("audit backup create", "error", err)
+		}
+	}
+}
+
+func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	path, err := h.store.Path(name)
+	if err != nil {
+		httpx.Error(w, r, http.StatusNotFound, "备份不存在")
+		return
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		httpx.Error(w, r, http.StatusNotFound, "备份不存在")
+		return
+	}
+	// 备份里含数据库、媒体和证书，下载等同于导出整站数据：先留痕，审计
+	// 写不进去就不发文件。
+	if h.rec != nil {
+		s := ctxutil.Session(r.Context())
+		if err := h.rec.Record(r.Context(), audit.Event{
+			EventType:  "authorization",
+			Module:     "backup",
+			Action:     "download",
+			Outcome:    "success",
+			ActorID:    s.UserID,
+			ActorName:  s.Username,
+			TargetType: "backup",
+			TargetID:   name,
+			TargetName: name,
+			IP:         ctxutil.ClientIP(r.Context()),
+			UserAgent:  r.UserAgent(),
+			RequestID:  ctxutil.RequestID(r.Context()),
+			Detail:     map[string]any{"target_name": name, "size_bytes": info.Size()},
+		}); err != nil {
+			h.log.Error("audit backup download", "error", err)
+			httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
+			return
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if _, err := h.store.Path(name); err != nil {
+		httpx.Error(w, r, http.StatusNotFound, "备份不存在")
+		return
+	}
+	if h.rec != nil {
+		s := ctxutil.Session(r.Context())
+		if err := h.rec.Record(r.Context(), audit.Event{
+			EventType:  "authorization",
+			Module:     "backup",
+			Action:     "delete",
+			Outcome:    "success",
+			ActorID:    s.UserID,
+			ActorName:  s.Username,
+			TargetType: "backup",
+			TargetID:   name,
+			TargetName: name,
+			IP:         ctxutil.ClientIP(r.Context()),
+			UserAgent:  r.UserAgent(),
+			RequestID:  ctxutil.RequestID(r.Context()),
+			Detail:     map[string]any{"target_name": name},
+		}); err != nil {
+			h.log.Error("audit backup delete", "error", err)
+			httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
+			return
+		}
+	}
+	if err := h.store.Delete(name); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			httpx.Error(w, r, http.StatusNotFound, "备份不存在")
+			return
+		}
+		h.log.Error("delete backup", "name", name, "error", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "删除备份失败")
+		return
+	}
+	http.Redirect(w, r, "/admin/backups", http.StatusSeeOther)
+}
+
+func humanSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return strconv.FormatInt(n, 10) + " B"
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit && exp < 3; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGT"[exp])
+}

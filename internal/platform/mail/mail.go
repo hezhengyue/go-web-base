@@ -155,7 +155,7 @@ func (s *SMTP) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("RCPT TO 被拒绝: %w", err)
 	}
 	// DATA 的正常响应是 354（中间态），不能用 2xx 判断。
-	if _, err := c.write("DATA", false); err != nil {
+	if _, err := c.write("DATA"); err != nil {
 		return fmt.Errorf("发送 DATA 失败: %w", err)
 	}
 	if code, text, err := c.read(); err != nil {
@@ -168,7 +168,7 @@ func (s *SMTP) Send(ctx context.Context, msg Message) error {
 	if _, err := c.conn.Write(dotStuff(raw)); err != nil {
 		return fmt.Errorf("写入邮件正文失败: %w", err)
 	}
-	if _, err := c.write(".", true); err != nil {
+	if _, err := c.write("."); err != nil {
 		// 结束标记可能已经送达，服务器可能把它当成一封完整邮件收下；这里
 		// 无法区分"完全没写出去"和"写出去但响应丢了"，统一定义为结果未知。
 		return fmt.Errorf("提交邮件结束标记失败: %w: %v", ErrDeliveryUnknown, err)
@@ -233,10 +233,7 @@ type client struct {
 	r    *bufio.Reader
 }
 
-func (c *client) write(line string, raw bool) (int, error) {
-	if raw {
-		return c.conn.Write([]byte(line + "\r\n"))
-	}
+func (c *client) write(line string) (int, error) {
 	return c.conn.Write([]byte(line + "\r\n"))
 }
 
@@ -271,7 +268,7 @@ func (c *client) read() (int, string, error) {
 }
 
 func (c *client) cmd(line string) error {
-	if _, err := c.write(line, false); err != nil {
+	if _, err := c.write(line); err != nil {
 		return err
 	}
 	code, text, err := c.read()
@@ -286,7 +283,7 @@ func (c *client) cmd(line string) error {
 
 // ehlo 发送 EHLO 并收集服务器能力，键统一大写。
 func (c *client) ehlo() (map[string]string, error) {
-	if _, err := c.write("EHLO localhost", false); err != nil {
+	if _, err := c.write("EHLO localhost"); err != nil {
 		return nil, err
 	}
 	caps := map[string]string{}
@@ -307,9 +304,22 @@ func (c *client) ehlo() (map[string]string, error) {
 		}
 		lastCode = code
 		if len(line) > 4 {
-			capText := line[4:]
+			capText := strings.TrimSpace(line[4:])
+			// 一些服务器把 AUTH 写成 AUTH=PLAIN 或 AUTH=PLAIN LOGIN。
+			// 统一规范成 AUTH 能力，机制列表放在值里，后面的 auth() 只认
+			// caps["AUTH"]。
+			upper := strings.ToUpper(capText)
+			if strings.HasPrefix(upper, "AUTH=") {
+				capText = "AUTH " + capText[len("AUTH="):]
+			}
 			name, value, _ := strings.Cut(capText, " ")
-			caps[strings.ToUpper(name)] = value
+			key := strings.ToUpper(name)
+			value = strings.TrimSpace(value)
+			// 少数服务器把机制拆成多行 250-AUTH；合并而不是覆盖。
+			if key == "AUTH" && caps[key] != "" && value != "" {
+				value = caps[key] + " " + value
+			}
+			caps[key] = value
 		}
 		if len(line) > 3 && line[3] == '-' {
 			continue
@@ -353,7 +363,7 @@ func (c *client) auth(user, pass string, caps map[string]string) error {
 	}
 	if has("PLAIN") {
 		token := base64.StdEncoding.EncodeToString([]byte("\x00" + user + "\x00" + pass))
-		if _, err := c.write("AUTH PLAIN "+token, false); err != nil {
+		if _, err := c.write("AUTH PLAIN " + token); err != nil {
 			return err
 		}
 		if code, text, err := c.read(); err != nil || code != 235 {
@@ -370,19 +380,19 @@ func (c *client) auth(user, pass string, caps map[string]string) error {
 // authLogin 走 AUTH LOGIN 的挑战-应答：AUTH LOGIN → 334 → 用户名 → 334 →
 // 密码 → 235。334 是正常的中间态，不能用只接受 2xx 的 cmd 读取。
 func (c *client) authLogin(user, pass string) error {
-	if _, err := c.write("AUTH LOGIN", false); err != nil {
+	if _, err := c.write("AUTH LOGIN"); err != nil {
 		return err
 	}
 	if code, text, err := c.read(); err != nil || code != 334 {
 		return fmt.Errorf("SMTP AUTH LOGIN 未进入挑战: %d %s", code, text)
 	}
-	if _, err := c.write(base64.StdEncoding.EncodeToString([]byte(user)), false); err != nil {
+	if _, err := c.write(base64.StdEncoding.EncodeToString([]byte(user))); err != nil {
 		return err
 	}
 	if code, text, err := c.read(); err != nil || code != 334 {
 		return fmt.Errorf("SMTP 用户名未被接受: %d %s", code, text)
 	}
-	if _, err := c.write(base64.StdEncoding.EncodeToString([]byte(pass)), false); err != nil {
+	if _, err := c.write(base64.StdEncoding.EncodeToString([]byte(pass))); err != nil {
 		return err
 	}
 	if code, text, err := c.read(); err != nil || code != 235 {

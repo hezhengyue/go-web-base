@@ -1,0 +1,90 @@
+package tests
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"goweb/internal/platform/jobs"
+)
+
+var backupName = regexp.MustCompile(`backup-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.zip`)
+
+// 备份从创建到下载、删除走一遍真实路由：任务在后台完成，页面只负责轮询。
+func TestBackupCreateDownloadDelete(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+
+	page := request(h, http.MethodGet, "/admin/backups", nil, cookie, "", false)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "创建备份") {
+		t.Fatalf("backup page status=%d body=%s", page.Code, page.Body.String())
+	}
+
+	form := url.Values{"token": {"test-backup-token"}, "_csrf": {csrf}}
+	create := request(h, http.MethodPost, "/admin/backups", strings.NewReader(form.Encode()), cookie, csrf, false)
+	if create.Code != http.StatusSeeOther {
+		t.Fatalf("create status=%d body=%s", create.Code, create.Body.String())
+	}
+	loc := create.Header().Get("Location")
+	if !strings.HasPrefix(loc, "/admin/backups?job=") {
+		t.Fatalf("create redirect=%q", loc)
+	}
+	jobID := strings.TrimPrefix(loc, "/admin/backups?job=")
+
+	deadline := time.Now().Add(20 * time.Second)
+	var snap jobs.Snapshot
+	for {
+		state := request(h, http.MethodGet, "/admin/backups/state?job="+url.QueryEscape(jobID), nil, cookie, "", false)
+		if state.Code != http.StatusOK {
+			t.Fatalf("state status=%d body=%s", state.Code, state.Body.String())
+		}
+		if err := json.Unmarshal(state.Body.Bytes(), &snap); err != nil {
+			t.Fatal(err)
+		}
+		if snap.Status != jobs.StatusRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("backup job did not finish in 20s")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if snap.Status != jobs.StatusSucceeded {
+		t.Fatalf("backup job status=%s errors=%+v", snap.Status, snap.Errors)
+	}
+
+	list := request(h, http.MethodGet, "/admin/backups", nil, cookie, "", false)
+	name := backupName.FindString(list.Body.String())
+	if name == "" {
+		t.Fatalf("backup list has no archive: %s", list.Body.String())
+	}
+
+	download := request(h, http.MethodGet, "/admin/backups/"+name+"/download", nil, cookie, "", false)
+	if download.Code != http.StatusOK {
+		t.Fatalf("download status=%d body=%s", download.Code, download.Body.String())
+	}
+	if got := download.Header().Get("Content-Type"); got != "application/zip" {
+		t.Fatalf("download content-type=%q", got)
+	}
+	if body := download.Body.Bytes(); len(body) < 2 || string(body[:2]) != "PK" {
+		t.Fatalf("download is not a zip: %x", body)
+	}
+
+	del := request(h, http.MethodPost, "/admin/backups/"+name+"/delete", nil, cookie, csrf, false)
+	if del.Code != http.StatusSeeOther {
+		t.Fatalf("delete status=%d body=%s", del.Code, del.Body.String())
+	}
+	gone := request(h, http.MethodGet, "/admin/backups/"+name+"/download", nil, cookie, "", false)
+	if gone.Code != http.StatusNotFound {
+		t.Fatalf("deleted backup download status=%d", gone.Code)
+	}
+}

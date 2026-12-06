@@ -38,6 +38,8 @@ func Module(v string) string {
 		return "设置"
 	case "audit":
 		return "审计"
+	case "backup":
+		return "备份"
 	case "security":
 		return "安全"
 	default:
@@ -76,6 +78,10 @@ func Action(v string) string {
 		return "清理"
 	case "export":
 		return "导出"
+	case "backup":
+		return "备份"
+	case "download":
+		return "下载"
 	case "assign_role", "set_role":
 		// set_role 是早期版本写入的历史动作名，老记录仍要能正常显示。
 		return "分配角色"

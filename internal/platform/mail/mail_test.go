@@ -293,6 +293,33 @@ func TestParseAuthMechs(t *testing.T) {
 	}
 }
 
+// 有些服务器把 AUTH 写成 AUTH=PLAIN 或 AUTH=PLAIN LOGIN，EHLO 解析要把
+// 它规范成 AUTH 能力，否则认证机制会被整体当成一个未知能力名。
+func TestAuthAcceptsEqualsForm(t *testing.T) {
+	for _, line := range []string{"AUTH=PLAIN", "AUTH=PLAIN LOGIN"} {
+		srv, err := mailtest.Start(mailtest.Options{
+			AuthLine: line, User: "mailer", Pass: "secret",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := NewSMTP(Config{
+			Host: "127.0.0.1", Port: srv.Port(),
+			Username: "mailer", Password: "secret",
+			From: "noreply@example.com",
+		})
+		if err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		err = s.Send(context.Background(), Message{To: "user@example.com", Subject: "s", Text: "t"})
+		srv.Close()
+		if err != nil {
+			t.Fatalf("EHLO %q: Send err = %v", line, err)
+		}
+	}
+}
+
 // 465 走隐式 TLS，其它端口走 STARTTLS：这个判断按端口做，单独测一遍。
 func TestImplicitTLSByPort(t *testing.T) {
 	cases := map[int]bool{465: true, 587: false, 25: false, 2525: false}

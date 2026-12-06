@@ -33,6 +33,7 @@ var navItems = []NavItem{
 	{Label: "角色与权限", Href: "/admin/roles", AdminOnly: true, Group: GroupAdmin},
 	{Label: "审计日志", Href: "/admin/audit", Permission: "audit:read", Group: GroupAdmin},
 	{Label: "系统设置", Href: "/admin/settings", Permission: "settings:read", Group: GroupAdmin},
+	{Label: "备份", Href: "/admin/backups", AdminOnly: true, Group: GroupAdmin},
 }
 
 // NavGroup 是渲染用的一组导航：标题 + 过滤后的可见项。
@@ -110,6 +111,8 @@ func NavIcon(href string) string {
 		return "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01"
 	case "/admin/settings":
 		return "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6"
+	case "/admin/backups":
+		return "M21 8v13H3V8 M1 3h22v5H1z M10 12h4"
 	default:
 		return "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z"
 	}

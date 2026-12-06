@@ -14,8 +14,10 @@ import (
 
 	"goweb/internal/auditview"
 	"goweb/internal/auth"
+	"goweb/internal/backupview"
 	"goweb/internal/config"
 	"goweb/internal/platform/audit"
+	"goweb/internal/platform/backup"
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/database"
 	"goweb/internal/platform/jobs"
@@ -503,6 +505,10 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 		WithSettings(settingsStore)
 	auditH := auditview.New(q, rec, log)
 	settingsH := settingsview.New(db, q, settingsStore, log, branding.Dir(cfg.AppDir))
+	// 备份是系统级数据导出：只允许超级管理员，不新增权限点。数据库快照
+	// 用 VACUUM INTO，媒体与证书从 data/ 复制，备份目录本身不递归打包。
+	backupH := backupview.New(backup.NewStore(cfg.DataDir), db, rec, jobMgr, workers, log)
+	backupRoutes := backupH.Routes()
 	// ServeMux instances are immutable once built; reuse them instead of
 	// constructing a fresh one for every route prefix.
 	authRoutes := authH.Routes()
@@ -571,6 +577,13 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	business.Handle("POST /admin/settings", need(rbac.PermSettingsWrite, settingsRoutes))
 	business.Handle("POST /admin/settings/reset", need(rbac.PermSettingsWrite, settingsRoutes))
 	business.Handle("POST /admin/settings/mail/test", need(rbac.PermSettingsWrite, settingsRoutes))
+
+	// 备份含全站数据库与证书，只有超级管理员可见、可下载、可删除。
+	business.Handle("GET /admin/backups", adminOnly(backupRoutes))
+	business.Handle("POST /admin/backups", adminOnly(backupRoutes))
+	business.Handle("GET /admin/backups/state", adminOnly(backupRoutes))
+	business.Handle("GET /admin/backups/{name}/download", adminOnly(backupRoutes))
+	business.Handle("POST /admin/backups/{name}/delete", adminOnly(backupRoutes))
 
 	isTrusted := cfg.IsTrustedProxy
 	// Order matters: resolve the client IP, then derive/validate the request

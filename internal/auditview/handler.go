@@ -211,6 +211,35 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	}
 	names := h.resolveTargets(r.Context(), rows)
 
+	// 先留痕再发数据：审计写失败时返回错误，不能让审计日志已经下载出去、
+	// 库里却没有这次导出记录。查询已完成，条数此时是确定的。
+	if h.rec != nil {
+		s := ctxutil.Session(r.Context())
+		if err := h.rec.Record(r.Context(), audit.Event{
+			EventType: "authorization",
+			Module:    "audit",
+			Action:    "export",
+			Outcome:   "success",
+			ActorID:   s.UserID,
+			ActorName: s.Username,
+			IP:        ctxutil.ClientIP(r.Context()),
+			UserAgent: r.UserAgent(),
+			RequestID: ctxutil.RequestID(r.Context()),
+			Detail: map[string]any{
+				"q":          q,
+				"event_type": eventType,
+				"outcome":    outcome,
+				"from":       values.Get("from"),
+				"to":         values.Get("to"),
+				"count":      len(rows),
+			},
+		}); err != nil {
+			h.log.Error("audit audit export", "error", err)
+			httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
+			return
+		}
+	}
+
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition",
 		`attachment; filename="audit-`+time.Now().Format("20060102-150405")+`.csv"`)
@@ -245,32 +274,5 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := cw.Flush(); err != nil {
 		h.log.Error("audit export write", "error", err)
-		return
-	}
-	// 审计日志本身包含操作者、来源 IP 和账号操作记录，批量导出同样要留痕，
-	// 标准与用户导出保持一致：筛选条件、条数、操作者和请求 ID。
-	if h.rec != nil {
-		s := ctxutil.Session(r.Context())
-		if err := h.rec.Record(r.Context(), audit.Event{
-			EventType: "authorization",
-			Module:    "audit",
-			Action:    "export",
-			Outcome:   "success",
-			ActorID:   s.UserID,
-			ActorName: s.Username,
-			IP:        ctxutil.ClientIP(r.Context()),
-			UserAgent: r.UserAgent(),
-			RequestID: ctxutil.RequestID(r.Context()),
-			Detail: map[string]any{
-				"q":          q,
-				"event_type": eventType,
-				"outcome":    outcome,
-				"from":       values.Get("from"),
-				"to":         values.Get("to"),
-				"count":      len(rows),
-			},
-		}); err != nil {
-			h.log.Error("audit audit export", "error", err)
-		}
 	}
 }

@@ -69,27 +69,8 @@ func (h *Handler) exportUsers(w http.ResponseWriter, r *http.Request) {
 		records = append(records, rec)
 	}
 
-	filename := csvx.SanitiseFilename("users-"+time.Now().Format("20060102-150405"), "csv")
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
-	w.Header().Set("Cache-Control", "no-store")
-	cw, err := csvx.NewWriter(w, csvx.WriterOptions{})
-	if err != nil {
-		h.log.Error("users export writer", "error", err)
-		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
-		return
-	}
-	_ = cw.Write(userSchema.ExportHeaders())
-	for _, rec := range records {
-		_ = cw.Write(rec)
-	}
-	if err := cw.Flush(); err != nil {
-		h.log.Error("users export write", "error", err)
-		return
-	}
-
-	// 导出是只读操作，但涉及批量账号信息外泄，仍需留一条审计：记录筛选条件和
-	// 导出数量，便于事后追溯"谁在什么时候按什么条件导出了多少账号"。
+	// 先写审计再发数据：审计失败时直接拒绝本次导出，避免"用户数据已经
+	// 下载、审计表里却没有记录"。查询已经完成，条数在写响应头之前就确定。
 	a := h.actor(r)
 	if err := h.rec.Record(r.Context(), audit.Event{
 		EventType:  "authorization",
@@ -108,6 +89,25 @@ func (h *Handler) exportUsers(w http.ResponseWriter, r *http.Request) {
 			"count":  len(rows),
 		},
 	}); err != nil {
-		h.log.Error("audit users export", "error", err)
+		h.backendError(w, r, fmt.Errorf("write users export audit: %w", err))
+		return
+	}
+
+	filename := csvx.SanitiseFilename("users-"+time.Now().Format("20060102-150405"), "csv")
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	cw, err := csvx.NewWriter(w, csvx.WriterOptions{})
+	if err != nil {
+		h.log.Error("users export writer", "error", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
+		return
+	}
+	_ = cw.Write(userSchema.ExportHeaders())
+	for _, rec := range records {
+		_ = cw.Write(rec)
+	}
+	if err := cw.Flush(); err != nil {
+		h.log.Error("users export write", "error", err)
 	}
 }

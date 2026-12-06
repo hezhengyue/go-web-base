@@ -594,6 +594,8 @@ var detailKeys = map[string]bool{
 	"role": true, "roles": true, "reason": true, "target": true,
 	"q": true, "page": true, "page_size": true, "field": true,
 	"count": true, "must_change_password": true, "error": true,
+	// 备份：记录文件名与体积，下载/创建/删除都能回溯。
+	"size_bytes": true,
 	// 审计导出：记录导出时的筛选条件，便于回溯"按什么范围导出的"。
 	"event_type": true, "outcome": true, "from": true, "to": true,
 	"failed_attempts": true, "locked_until": true,

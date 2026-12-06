@@ -22,7 +22,8 @@ try {
     $stageRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("goweb-release-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
 
-    $docs = @("README.md", "CONFIG.md", "TLS.md", "SERVICE.md", ".env.example")
+    $docs = @("README.md", "CONFIG.md", "TLS.md", "SERVICE.md", ".env.example",
+        "docs/import-export.md", "docs/csv-schema.md")
 
     function Build-Binary([string]$goos, [string]$goarch, [string]$output) {
         $env:CGO_ENABLED = "0"
@@ -37,7 +38,9 @@ try {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         Copy-Item -LiteralPath $binary -Destination (Join-Path $dir $targetName) -Force
         foreach ($doc in $docs) {
-            Copy-Item -LiteralPath (Join-Path $root $doc) -Destination (Join-Path $dir $doc) -Force
+            $dest = Join-Path $dir $doc
+            New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $root $doc) -Destination $dest -Force
         }
         # Never ship runtime state, especially the real .env. The template only
         # carries .env.example; config.Load creates .env on first run.

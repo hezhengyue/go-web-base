@@ -31,8 +31,11 @@ type Options struct {
 	// AuthMechs 是 EHLO 里声明的认证机制（例如 []string{"PLAIN", "LOGIN"}）。
 	// 为空表示不声明任何 AUTH；此时 User/Pass 也应为空。
 	AuthMechs []string
-	User      string
-	Pass      string
+	// AuthLine 非空时原样写进 EHLO 的能力行（不含 "250-" 前缀），用于模拟
+	// AUTH=PLAIN 这类非标准写法；为空时才使用 AuthMechs。
+	AuthLine string
+	User     string
+	Pass     string
 	// DropDataReply 为 true 时，读完 DATA 正文并保存后直接关闭连接，不返回
 	// 最终 250；用于模拟"服务器已收下邮件，但确认响应在网络上丢失"。
 	DropDataReply bool
@@ -167,7 +170,9 @@ func (s *Server) handle(conn net.Conn) {
 			if s.opts.StartTLS {
 				write("250-STARTTLS")
 			}
-			if len(s.opts.AuthMechs) > 0 {
+			if s.opts.AuthLine != "" {
+				write("250-" + s.opts.AuthLine)
+			} else if len(s.opts.AuthMechs) > 0 {
 				write("250-AUTH " + strings.Join(s.opts.AuthMechs, " "))
 			}
 			write("250 8BITMIME")
