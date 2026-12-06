@@ -23,7 +23,8 @@ try {
     New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
 
     $docs = @("README.md", "CONFIG.md", "TLS.md", "SERVICE.md", ".env.example",
-        "docs/import-export.md", "docs/csv-schema.md", "docs/development.md")
+        "docs/import-export.md", "docs/csv-schema.md", "docs/development.md",
+        "docs/backup-restore.md")
 
     function Build-Binary([string]$goos, [string]$goarch, [string]$output) {
         $env:CGO_ENABLED = "0"

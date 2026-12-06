@@ -189,6 +189,10 @@ func (h *Handler) run(ctx context.Context, id string, ownerID int64, actor strin
 			_ = h.jobs.Fail(id, "服务停止，备份未完成")
 			return
 		}
+		if errors.Is(err, backup.ErrBackupRunning) {
+			_ = h.jobs.Fail(id, "已有备份任务正在运行，请等它结束后再试")
+			return
+		}
 		h.log.Error("create backup", "job", id, "error", err)
 		_ = h.jobs.Fail(id, "创建备份失败："+err.Error())
 		return
@@ -197,7 +201,8 @@ func (h *Handler) run(ctx context.Context, id string, ownerID int64, actor strin
 		{Key: "files", Label: "文件数", Value: files},
 		{Key: "bytes", Label: "体积(MB)", Value: int(bytes / (1 << 20))},
 	})
-	_ = h.jobs.Finish(id)
+	// 备份文件已经落盘成功，审计失败不能把任务改成失败；把这条警告挂到
+	// 成功任务下，页面能看到“备份成功但审计缺失”，后台日志保留具体错误。
 	if h.rec != nil {
 		if err := h.rec.Record(ctx, audit.Event{
 			EventType:  audit.EventSystem,
@@ -211,9 +216,11 @@ func (h *Handler) run(ctx context.Context, id string, ownerID int64, actor strin
 			TargetName: file.Name,
 			Detail:     map[string]any{"target_name": file.Name, "size_bytes": file.Size},
 		}); err != nil {
-			h.log.Error("audit backup create", "error", err)
+			h.log.Error("audit backup create", "job", id, "error", err)
+			_ = h.jobs.AddError(id, 0, "备份已生成，但审计记录写入失败")
 		}
 	}
+	_ = h.jobs.Finish(id)
 }
 
 func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
@@ -270,13 +277,20 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusNotFound, "备份不存在")
 		return
 	}
-	if h.rec != nil {
-		s := ctxutil.Session(r.Context())
+	s := ctxutil.Session(r.Context())
+	record := func(outcome string, opErr error) {
+		if h.rec == nil {
+			return
+		}
+		detail := map[string]any{"target_name": name}
+		if opErr != nil {
+			detail["error"] = opErr.Error()
+		}
 		if err := h.rec.Record(r.Context(), audit.Event{
 			EventType:  audit.EventAuthorization,
 			Module:     "backup",
 			Action:     "delete",
-			Outcome:    audit.OutcomeSuccess,
+			Outcome:    outcome,
 			ActorID:    s.UserID,
 			ActorName:  s.Username,
 			TargetType: "backup",
@@ -285,14 +299,15 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 			IP:         ctxutil.ClientIP(r.Context()),
 			UserAgent:  r.UserAgent(),
 			RequestID:  ctxutil.RequestID(r.Context()),
-			Detail:     map[string]any{"target_name": name},
+			Detail:     detail,
 		}); err != nil {
-			h.log.Error("audit backup delete", "error", err)
-			httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
-			return
+			// 删除已经成功时不能因为审计失败回滚；删除失败时也要把真实结果
+			// 返回给用户，审计缺失只留在日志里。
+			h.log.Error("audit backup delete", "name", name, "outcome", outcome, "error", err)
 		}
 	}
 	if err := h.store.Delete(name); err != nil {
+		record(audit.OutcomeFailure, err)
 		if errors.Is(err, os.ErrNotExist) {
 			httpx.Error(w, r, http.StatusNotFound, "备份不存在")
 			return
@@ -301,6 +316,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusInternalServerError, "删除备份失败")
 		return
 	}
+	record(audit.OutcomeSuccess, nil)
 	http.Redirect(w, r, "/admin/backups", http.StatusSeeOther)
 }
 

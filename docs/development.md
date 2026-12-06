@@ -65,6 +65,25 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 - 已有历史 SVG 文件仍按 `image/svg+xml` 提供，并保留 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`，但这不是新上传的入口。
 - 文件内容必须按魔数/解码检查，不能只信扩展名或客户端 MIME。
 
+## 媒体文件与备份一致性
+
+`internal/platform/media.Coordinator` 是 `data/media` 变更与备份快照的进程级协调器。`app` 只创建一次，同时注入 `settingsview` 和 `platform/backup`；新增会写 `data/media` 的业务模块（例如以后的人脸照片）必须复用同一个实例，不能自己建锁或直接删文件。
+
+媒体文件按不可变对象处理，更新顺序固定：
+
+1. 在 `Coordinator.Mutate` 独占区内写入新文件（随机名 + `O_EXCL`，不覆盖旧文件）。
+2. 更新数据库中的文件引用。
+3. 删除旧文件。
+4. 任一步失败时删除刚写入的新文件，保留旧文件和旧引用。
+
+备份在 `Coordinator.Snapshot` 共享区内完成 `VACUUM INTO` 和媒体/证书暂存，之后才压缩。这样不会出现“数据库指向旧 Logo、ZIP 里只有新 Logo”的组合。不要在原文件上原地改写；需要替换时写新文件再切换引用。
+
+备份是单任务操作：`Store.Create` 用 `TryLock` 拒绝并发，数据库快照和媒体暂存放在系统临时目录下的随机 staging 目录内（不在 `data/` 内，避免服务预检查看到临时硬链接），最终 ZIP 先写同目录随机临时文件再原子改名；结束后整体删除。媒体/证书目录里的符号链接、junction 或特殊文件会让备份失败，不能静默跳过；缺失的 `media/`、`certs/` 目录允许为空。
+
+恢复步骤见 `docs/backup-restore.md`，尤其是必须清理 SQLite 的 `goweb.db-wal`、`goweb.db-shm`、`goweb.db-journal`。
+
+备份审计跟随实际结果：创建成功并落盘后才写 `system/backup` 成功审计，审计失败只把警告挂到已完成任务上，不把备份改判为失败；删除先执行，再按实际结果写 `authorization/delete` 的成功或失败审计，审计失败不回滚已完成的删除，只保留日志。
+
 ## 不要放进 Base
 
 百度人脸 API、人员档案表、人脸库清理、`source_image_url` 的特定来源白名单、照片命名和生命周期都属于业务项目。Base 只提供 `safepath`、上传限额、审计、任务状态、worker 生命周期等通用底座。

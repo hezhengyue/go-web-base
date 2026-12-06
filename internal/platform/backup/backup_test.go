@@ -5,12 +5,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+
+	"goweb/internal/platform/media"
 
 	_ "modernc.org/sqlite"
 )
@@ -45,14 +49,6 @@ func TestCreateArchivesConsistentSnapshot(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(data, "logs", "app.log"), []byte("secret-log"), 0600); err != nil {
 		t.Fatal(err)
-	}
-	// A symlink must not be followed into the archive. Windows needs an
-	// elevated privilege to create one, so this part is Unix-only.
-	if runtime.GOOS != "windows" {
-		if err := os.Symlink(filepath.Join(data, "logs", "app.log"),
-			filepath.Join(media, "link.log")); err != nil {
-			t.Fatal(err)
-		}
 	}
 
 	store := NewStore(data)
@@ -143,11 +139,186 @@ func TestCreateArchivesConsistentSnapshot(t *testing.T) {
 	if err != nil || len(files) != 1 || files[0].Name != file.Name {
 		t.Fatalf("List = %v, %v", files, err)
 	}
+	// The unique staging directory must be removed after the archive is
+	// published; a leaked .backup-* directory could hold hardlinked media.
+	entries, err := os.ReadDir(store.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			t.Fatalf("staging directory leaked: %s", e.Name())
+		}
+	}
 	if err := store.Delete(file.Name); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(store.Dir(), file.Name)); !os.IsNotExist(err) {
 		t.Fatalf("delete left file: %v", err)
+	}
+}
+
+func TestCreateSnapshotStaysConsistentDuringMediaMutation(t *testing.T) {
+	data := t.TempDir()
+	dbPath := filepath.Join(data, "db", "goweb.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('logo', 'old.png')`); err != nil {
+		t.Fatal(err)
+	}
+	brand := filepath.Join(data, "media", "branding")
+	if err := os.MkdirAll(brand, 0700); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join(brand, "old.png")
+	if err := os.WriteFile(oldPath, []byte("old-bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	coord := media.NewCoordinator()
+	store := NewStore(data, coord)
+	var mutateErr error
+	var once sync.Once
+	file, err := store.Create(ctx, db, func(done, total int, _ int64) {
+		if done != 1 {
+			return
+		}
+		once.Do(func() {
+			mutateErr = coord.Mutate(func() error {
+				if err := os.WriteFile(filepath.Join(brand, "new.png"), []byte("new-bytes"), 0600); err != nil {
+					return err
+				}
+				if _, err := db.ExecContext(ctx, `UPDATE meta SET value = 'new.png' WHERE key = 'logo'`); err != nil {
+					return err
+				}
+				return os.Remove(oldPath)
+			})
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mutateErr != nil {
+		t.Fatalf("mutate during backup: %v", mutateErr)
+	}
+
+	archive, err := zip.OpenReader(filepath.Join(store.Dir(), file.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	got := map[string]bool{}
+	var snapshot []byte
+	for _, f := range archive.File {
+		got[f.Name] = true
+		if f.Name == "db/goweb.db" {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err = io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !got["media/branding/old.png"] || got["media/branding/new.png"] {
+		t.Fatalf("archive media set = %v, want old only", got)
+	}
+	snapPath := filepath.Join(t.TempDir(), "snap.db")
+	if err := os.WriteFile(snapPath, snapshot, 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := sql.Open("sqlite", snapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snap.Close()
+	var value string
+	if err := snap.QueryRow(`SELECT value FROM meta WHERE key = 'logo'`).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	if value != "old.png" {
+		t.Fatalf("snapshot logo = %q, want old.png", value)
+	}
+}
+
+func TestCreateRejectsConcurrentBackup(t *testing.T) {
+	store := NewStore(t.TempDir())
+	store.createMu.Lock()
+	defer store.createMu.Unlock()
+	if _, err := store.Create(context.Background(), nil, nil); !errors.Is(err, ErrBackupRunning) {
+		t.Fatalf("Create error = %v, want ErrBackupRunning", err)
+	}
+}
+
+func TestCollectRejectsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs extra privilege on Windows")
+	}
+	data := t.TempDir()
+	media := filepath.Join(data, "media")
+	if err := os.MkdirAll(media, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(media, "link")); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(data)
+	if _, err := store.collect(context.Background(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "不支持的条目") {
+		t.Fatalf("collect symlink error = %v", err)
+	}
+}
+
+func TestCopyContextStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	n, err := copyContext(ctx, io.Discard, strings.NewReader("payload"))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("copy error = %v, want context.Canceled", err)
+	}
+	if n != 0 {
+		t.Fatalf("copied %d bytes after cancellation", n)
+	}
+}
+
+func TestEnsureTightensExistingDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows permissions are ACLs, not Unix mode bits")
+	}
+	data := t.TempDir()
+	dir := filepath.Join(data, DirName)
+	if err := os.MkdirAll(dir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(data)
+	if err := store.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0700 {
+		t.Fatalf("backup dir mode = %o, want 700", got)
 	}
 }
 

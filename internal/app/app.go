@@ -21,6 +21,7 @@ import (
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/database"
 	"goweb/internal/platform/jobs"
+	"goweb/internal/platform/media"
 	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/session"
@@ -521,10 +522,14 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 		WithWorkers(workers).
 		WithSettings(settingsStore)
 	auditH := auditview.New(q, rec, log)
-	settingsH := settingsview.New(db, q, settingsStore, log, branding.Dir(cfg.AppDir))
+	// 媒体变更（Logo/favicon，以后的人脸照片）和备份快照共用一把协调锁：
+	// 上传先落新文件、再改库、最后删旧文件；备份在同一把共享锁内拍数据库
+	// 快照并暂存媒体集合，避免归档里出现“库指向旧图、媒体只有新图”。
+	mediaCoord := media.NewCoordinator()
+	settingsH := settingsview.New(db, q, settingsStore, log, branding.Dir(cfg.AppDir), mediaCoord)
 	// 备份是系统级数据导出：只允许超级管理员，不新增权限点。数据库快照
-	// 用 VACUUM INTO，媒体与证书从 data/ 复制，备份目录本身不递归打包。
-	backupH := backupview.New(backup.NewStore(cfg.DataDir), db, rec, jobMgr, workers, log)
+	// 用 VACUUM INTO，媒体与证书从 data/ 暂存，备份目录本身不递归打包。
+	backupH := backupview.New(backup.NewStore(cfg.DataDir, mediaCoord), db, rec, jobMgr, workers, log)
 	backupRoutes := backupH.Routes()
 	// ServeMux instances are immutable once built; reuse them instead of
 	// constructing a fresh one for every route prefix.

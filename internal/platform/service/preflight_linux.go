@@ -62,12 +62,7 @@ func PreflightInstallPath(appDir string) error {
 	if err != nil {
 		return err
 	}
-	for _, dir := range []string{
-		filepath.Join(clean, "data"),
-		filepath.Join(clean, "data", "certs"),
-		filepath.Join(clean, "data", "db"),
-		filepath.Join(clean, "data", "media"),
-	} {
+	for _, dir := range managedDataDirs(clean) {
 		if err := checkExistingDataDir(dir, uid); err != nil {
 			return err
 		}

@@ -28,13 +28,7 @@ func Prepare(cfg config.Config) error {
 	if err := rejectReparse(cfg.AppDir); err != nil {
 		return err
 	}
-	for _, path := range []string{
-		filepath.Join(cfg.AppDir, "data"),
-		filepath.Join(cfg.AppDir, "data", "certs"),
-		filepath.Join(cfg.AppDir, "data", "db"),
-		filepath.Join(cfg.AppDir, "data", "media"),
-		filepath.Join(cfg.AppDir, ".env"),
-	} {
+	for _, path := range append(managedDataDirs(cfg.AppDir), filepath.Join(cfg.AppDir, ".env")) {
 		if err := rejectReparse(path); err != nil {
 			return err
 		}
@@ -49,12 +43,7 @@ func Prepare(cfg config.Config) error {
 	if err := icacls(cfg.AppDir, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-19:(OI)(CI)RX"); err != nil {
 		return fmt.Errorf("设置应用目录 ACL: %w", err)
 	}
-	for _, dir := range []string{
-		filepath.Join(cfg.AppDir, "data"),
-		filepath.Join(cfg.AppDir, "data", "certs"),
-		filepath.Join(cfg.AppDir, "data", "db"),
-		filepath.Join(cfg.AppDir, "data", "media"),
-	} {
+	for _, dir := range managedDataDirs(cfg.AppDir) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
 		}

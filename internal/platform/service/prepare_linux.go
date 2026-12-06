@@ -53,12 +53,7 @@ func Prepare(cfg config.Config) error {
 	if err := database.CheckDataMounts(dataRoot); err != nil {
 		return err
 	}
-	for _, dir := range []string{
-		filepath.Join(cfg.AppDir, "data"),
-		filepath.Join(cfg.AppDir, "data", "certs"),
-		filepath.Join(cfg.AppDir, "data", "db"),
-		filepath.Join(cfg.AppDir, "data", "media"),
-	} {
+	for _, dir := range managedDataDirs(cfg.AppDir) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
 		}

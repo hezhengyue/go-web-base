@@ -124,7 +124,7 @@ if (Test-Path data\branding) { Move-Item data\branding data\media\branding }
 - 编译后的程序：`AppDir` 是 `os.Executable()` 解析软链接后的所在目录。
 - `go run`：如果可执行文件位于临时 `go-build` 目录且当前目录有 `go.mod`，`AppDir` 使用项目根目录，避免把数据写进临时目录。
 
-备份：超级管理员可在「系统管理 → 备份」点「立即备份」，后台在 `data/backups/` 生成 `backup-YYYYMMDD-HHMMSS.zip`（SQLite `VACUUM INTO` 一致性快照 + `media/` + `certs/`，不含日志与历史备份），可下载、删除。恢复第一版仍是停服务后手工解压覆盖 `data/`；停服务直接复制整个 `data/` 也仍然可用。SQLite 只适用于**单机单实例、本地磁盘**，不要把 `data/` 放到 NFS/SMB 或多实例共享。
+备份：超级管理员可在「系统管理 → 备份」点「立即备份」，后台在 `data/backups/` 生成 `backup-YYYYMMDD-HHMMSS.zip`（SQLite `VACUUM INTO` 一致性快照 + `media/` + `certs/`，不含日志与历史备份），可下载、删除。同一时间只允许一个备份任务；数据库快照和媒体集合在同一个媒体协调锁内完成。恢复第一版仍是停服务后手工解压，步骤见 [docs/backup-restore.md](docs/backup-restore.md)，不要直接把 ZIP 解压到应用根目录。SQLite 只适用于**单机单实例、本地磁盘**，不要把 `data/` 放到 NFS/SMB 或多实例共享。
 
 启动顺序是固定的：加载配置 → 检查 `data/`（真实目录、非挂载点、本地文件系统）→ 打开日志文件 → 初始化数据库 → 生成 TLS 证书 → 启动 HTTP。文件日志是启动过程中第一个落盘的东西，所以 `data/` 的挂载点与文件系统检查必须在它之前完成，否则放在 NFS/SMB 上的目录里已经多出一份日志了。
 
@@ -253,7 +253,7 @@ go build -o .\dist\goweb-linux-arm64 .\cmd\server
 - RBAC 仍是「用户 → 一个角色 → 模块权限（无/只读/管理）」；角色配置只对超级管理员开放。角色名称创建后不可修改；重名判断使用独立的 `name_key` + 唯一索引，键按 Unicode 简单折叠（与 `strings.EqualFold` 同一套规则）计算，`Å`/`å`、`Σ`/`ς` 这类变体在并发创建时也只会成功一个。升级旧库时先整体检测新的重名冲突；若旧数据里同时存在 `Σ` 和 `ς`，启动会指出冲突角色 ID/名称，Go 回填不改任何角色行，按提示直接改数据库中的角色名称再重启即可。
 - Logo 与浏览器图标在设置页选择文件或勾选清除后，随整张设置表单一起提交；文件存 `<AppDir>/data/media/branding/`，数据库只记文件名；保存成功后旧文件自动删除。新上传只接受 PNG / JPEG / WebP / ICO，SVG 不再接收（历史 SVG 文件仍可正常显示）；媒体文件统一放在 `data/media/` 下，以后新增图片类型按用途建子目录。
 - 后台任务统一通过 `internal/platform/worker` 的 `Runner` 注入：服务停止后 `Go` 返回 false，运行中的任务收到取消 context，`Stop` 后 `Wait` 等全部退出再关数据库。`platform/jobs.Manager` 只保存进程内进度/结果，不是持久化队列；进程重启后任务状态会丢失，需要崩溃恢复的业务必须自建数据库任务表或 Outbox。
-- 「系统管理 → 备份」只对超级管理员开放：点「立即备份」后后台生成 `data/backups/backup-*.zip`（SQLite `VACUUM INTO` 一致性快照、`media/`、`certs/`，不含日志与历史备份），页面可看进度、下载、删除；创建/下载/删除都写审计。恢复仍是停服务后手工解压覆盖 `data/`，不在页面提供一键恢复。
+- 「系统管理 → 备份」只对超级管理员开放：点「立即备份」后后台生成 `data/backups/backup-*.zip`（SQLite `VACUUM INTO` 一致性快照、`media/`、`certs/`，不含日志与历史备份），页面可看进度、下载、删除；创建/下载/删除都写审计。备份单任务运行，临时文件放在独立 staging 目录；恢复步骤见 [docs/backup-restore.md](docs/backup-restore.md)。
 - `/healthz`、`/readyz`、`/static/` 不进入业务限流；`/readyz` 会 Ping 数据库。
 
 ## 文档
@@ -264,3 +264,4 @@ go build -o .\dist\goweb-linux-arm64 .\cmd\server
 - [docs/csv-schema.md](docs/csv-schema.md)：CSV 数据交换规范（字段定义、表头与别名、方向、模板），新增导入导出必须遵守。
 - [docs/import-export.md](docs/import-export.md)：CSV 导入导出与后台任务的基础能力、接线清单。
 - [docs/development.md](docs/development.md)：Base 开发规范（Worker 注入、jobs 边界、审计常量、导出两段式、上传策略）。
+- [docs/backup-restore.md](docs/backup-restore.md)：备份 ZIP 结构、停服务恢复步骤与 SQLite WAL 清理。

@@ -17,8 +17,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"goweb/internal/platform/media"
 	"goweb/internal/platform/safepath"
 )
 
@@ -51,15 +53,31 @@ type Manifest struct {
 	Includes  []string  `json:"includes"`
 }
 
+// ErrBackupRunning means another Create is already writing an archive. Backups
+// are deliberately single-flight: the files are large and the temporary staging
+// directory must never be shared between two jobs.
+var ErrBackupRunning = errors.New("另一个备份任务正在运行")
+
 // Store owns the backup directory. All names coming from HTTP must pass
 // Path, which rejects separators, "..", and anything not produced by Create.
 type Store struct {
-	dir string
+	dir      string
+	media    *media.Coordinator
+	createMu sync.Mutex
 }
 
-// NewStore anchors backups under <data>/backups.
-func NewStore(dataDir string) *Store {
-	return &Store{dir: filepath.Join(dataDir, DirName)}
+// NewStore anchors backups under <data>/backups. The coordinator must be the
+// same instance injected into every module that mutates data/media; omitting it
+// creates a private one, which is only appropriate for isolated tests.
+func NewStore(dataDir string, coord ...*media.Coordinator) *Store {
+	var c *media.Coordinator
+	if len(coord) > 0 {
+		c = coord[0]
+	}
+	if c == nil {
+		c = media.NewCoordinator()
+	}
+	return &Store{dir: filepath.Join(dataDir, DirName), media: c}
 }
 
 // Dir returns the backup directory.
@@ -75,6 +93,12 @@ func (s *Store) Ensure() error {
 	}
 	if err := os.MkdirAll(clean, 0700); err != nil {
 		return fmt.Errorf("create backup directory: %w", err)
+	}
+	// MkdirAll does not tighten a directory that already exists with broader
+	// permissions. chmod is a no-op for Windows ACLs (handled by service
+	// Prepare), but it matters on Unix and for directories created by hand.
+	if err := os.Chmod(clean, 0700); err != nil {
+		return fmt.Errorf("tighten backup directory permissions: %w", err)
 	}
 	return nil
 }
@@ -154,6 +178,13 @@ func (s *Store) Create(ctx context.Context, db *sql.DB, report Progress) (File, 
 	if err := s.Ensure(); err != nil {
 		return File{}, err
 	}
+	// Single-flight: a failed TryLock must not touch any file. This also makes
+	// the final-name check below safe from another backup in this process.
+	if !s.createMu.TryLock() {
+		return File{}, ErrBackupRunning
+	}
+	defer s.createMu.Unlock()
+
 	now := time.Now()
 	name := "backup-" + now.Format("20060102-150405") + ".zip"
 	for i := 2; ; i++ {
@@ -170,32 +201,51 @@ func (s *Store) Create(ctx context.Context, db *sql.DB, report Progress) (File, 
 	if err != nil {
 		return File{}, err
 	}
-	tmp := filepath.Join(s.dir, "."+name+".tmp")
-	snapshot := filepath.Join(s.dir, "."+name+".db")
-	_ = os.Remove(tmp)
-	_ = os.Remove(snapshot)
-	defer os.Remove(snapshot)
-	defer os.Remove(tmp)
-
-	if err := s.snapshotDB(ctx, db, snapshot); err != nil {
-		return File{}, err
+	// Every intermediate media/DB file lives in this unique staging directory.
+	// It is outside data/ so service preflight never sees a temporary hardlink,
+	// and a second job cannot delete or reuse another job's files. The archive
+	// temp file is created separately inside data/backups, so publishing is a
+	// same-directory rename.
+	stage, err := os.MkdirTemp("", "goweb-backup-")
+	if err != nil {
+		return File{}, fmt.Errorf("create backup staging directory: %w", err)
 	}
-	entries, err := s.collect(ctx, snapshot)
+	defer os.RemoveAll(stage)
+	snapshot := filepath.Join(stage, "db", "goweb.db")
+	if err := os.MkdirAll(filepath.Dir(snapshot), 0700); err != nil {
+		return File{}, fmt.Errorf("create snapshot directory: %w", err)
+	}
+
+	// Hold the shared media lock while the database snapshot and the media tree
+	// are staged. Media mutations (save new file → update DB → delete old file)
+	// take the exclusive side of the same lock, so the archive cannot pair a
+	// database pointing at old.png with a media tree containing only new.png.
+	var entries []entry
+	err = s.media.Snapshot(func() error {
+		if err := s.snapshotDB(ctx, db, snapshot); err != nil {
+			return err
+		}
+		var collectErr error
+		entries, collectErr = s.collect(ctx, stage)
+		return collectErr
+	})
 	if err != nil {
 		return File{}, err
 	}
 
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	tmpFile, err := os.CreateTemp(s.dir, "."+name+"-*.zip")
 	if err != nil {
 		return File{}, fmt.Errorf("create backup archive: %w", err)
 	}
+	tmp := tmpFile.Name()
 	ok := false
 	defer func() {
 		if !ok {
-			_ = f.Close()
+			_ = tmpFile.Close()
 			_ = os.Remove(tmp)
 		}
 	}()
+	f := tmpFile
 
 	zw := zip.NewWriter(f)
 	done := 0
@@ -214,7 +264,7 @@ func (s *Store) Create(ctx context.Context, db *sql.DB, report Progress) (File, 
 			_ = zw.Close()
 			return File{}, err
 		}
-		n, err := writeFile(zw, entry.source, entry.name)
+		n, err := writeFile(ctx, zw, entry.source, entry.name)
 		if err != nil {
 			_ = zw.Close()
 			return File{}, err
@@ -262,10 +312,13 @@ type entry struct {
 	name   string
 }
 
-// collect lists regular files in a deterministic order. Symlinks and special
-// files are skipped: a backup should copy bytes, not follow links outside data/.
-func (s *Store) collect(ctx context.Context, snapshot string) ([]entry, error) {
-	out := []entry{{source: snapshot, name: "db/goweb.db"}}
+// collect stages every regular file under media/ and certs/ into stage, then
+// returns archive entries pointing at the staged copies. Symlinks, junction-like
+// entries and special files are errors: silently skipping them would produce an
+// incomplete backup that still looks successful. A missing media/ or certs/
+// directory is allowed because a fresh instance may not have created it yet.
+func (s *Store) collect(ctx context.Context, stage string) ([]entry, error) {
+	out := []entry{{source: filepath.Join(stage, "db", "goweb.db"), name: "db/goweb.db"}}
 	dataDir := filepath.Dir(s.dir)
 	for _, sub := range []string{"media", "certs"} {
 		root := filepath.Join(dataDir, sub)
@@ -279,17 +332,27 @@ func (s *Store) collect(ctx context.Context, snapshot string) ([]entry, error) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if path == root && !d.IsDir() {
+				return fmt.Errorf("备份目录 %s 不是目录（%s）", root, d.Type())
+			}
 			if d.IsDir() {
 				return nil
 			}
 			if d.Type()&fs.ModeSymlink != 0 || !d.Type().IsRegular() {
-				return nil
+				return fmt.Errorf("备份目录 %s 包含不支持的条目 %s（%s）；请先清理后再备份", sub, path, d.Type())
 			}
 			rel, err := filepath.Rel(dataDir, path)
 			if err != nil {
 				return err
 			}
-			out = append(out, entry{source: path, name: filepath.ToSlash(rel)})
+			dest := filepath.Join(stage, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+				return fmt.Errorf("create staging directory for %s: %w", rel, err)
+			}
+			if err := stageFile(ctx, path, dest); err != nil {
+				return fmt.Errorf("stage %s: %w", rel, err)
+			}
+			out = append(out, entry{source: dest, name: filepath.ToSlash(rel)})
 			return nil
 		})
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -297,6 +360,68 @@ func (s *Store) collect(ctx context.Context, snapshot string) ([]entry, error) {
 		}
 	}
 	return out, nil
+}
+
+// stageFile prefers a hard link: media files are immutable, and the link keeps
+// the bytes alive after a later mutation deletes the original path. Filesystems
+// without hard-link support (or cross-device links) fall back to a context-aware
+// copy while the media snapshot lock is still held.
+func stageFile(ctx context.Context, source, dest string) error {
+	if err := os.Link(source, dest); err == nil {
+		return nil
+	}
+	return copyFile(ctx, source, dest)
+}
+
+func copyFile(ctx context.Context, source, dest string) error {
+	info, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		_ = out.Close()
+		if !ok {
+			_ = os.Remove(dest)
+		}
+	}()
+	if _, err := copyContext(ctx, out, in); err != nil {
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+// contextReader stops a copy at chunk boundaries once the worker is cancelled.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+func copyContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, error) {
+	return io.CopyBuffer(dst, contextReader{ctx: ctx, r: src}, make([]byte, 256<<10))
 }
 
 func writeManifest(zw *zip.Writer, now time.Time) error {
@@ -316,7 +441,7 @@ func writeManifest(zw *zip.Writer, now time.Time) error {
 	return err
 }
 
-func writeFile(zw *zip.Writer, source, name string) (int64, error) {
+func writeFile(ctx context.Context, zw *zip.Writer, source, name string) (int64, error) {
 	info, err := os.Stat(source)
 	if err != nil {
 		return 0, fmt.Errorf("stat %s: %w", name, err)
@@ -336,7 +461,7 @@ func writeFile(zw *zip.Writer, source, name string) (int64, error) {
 		return 0, fmt.Errorf("open %s: %w", name, err)
 	}
 	defer f.Close()
-	n, err := io.Copy(w, f)
+	n, err := copyContext(ctx, w, f)
 	if err != nil {
 		return n, fmt.Errorf("write %s: %w", name, err)
 	}

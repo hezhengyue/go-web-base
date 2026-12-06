@@ -63,7 +63,7 @@ cd C:\GoWeb
 
 - 应用目录：所有者设为 Administrators；先重置已有 DACL，再授予 SYSTEM / Administrators 完全控制，LocalService 读与执行。
 - 可执行文件：预检查阶段（`app.Open()` 之前）先检查重解析点和硬链接，然后立即设置 SYSTEM / Administrators 完全控制、LocalService 读取和执行；`Prepare()` 再做一次最终确认。
-- `data/`、`data/certs/`、`data/db/`、`data/media/`：递归把所有者设为 Administrators、重置已有 ACL 后，授予 SYSTEM / Administrators 完全控制，LocalService 修改（SQLite 需要写 WAL）。安装会在读取 `.env` 和数据库之前先收紧它们的 ACL，避免高权限进程先读取不可信文件。
+- `data/`、`data/certs/`、`data/db/`、`data/media/`、`data/backups/`：递归把所有者设为 Administrators、重置已有 ACL 后，授予 SYSTEM / Administrators 完全控制，LocalService 修改（SQLite 需要写 WAL，备份目录需要创建 ZIP 和临时 staging）。安装会在读取 `.env` 和数据库之前先收紧它们的 ACL，避免高权限进程先读取不可信文件。
 - 安装前会递归检查整个 `data/`：拒绝符号链接、Junction/重解析点、非普通文件和多硬链接文件；拒绝 UNC 路径和网络映射驱动器；同时检查上级目录所有者和 DACL，包括可继承到应用目录的危险 inherit-only ACE。普通用户或自定义组拥有删除/替换/改 ACL/改所有者等危险权限时拒绝安装；无法识别的允许 ACE 类型也会拒绝安装（不默认视为安全）。建议把应用目录放在 `C:\GoWeb` 这类由管理员控制的位置。
 - `.env`：SYSTEM / Administrators 完全控制，LocalService 只读。
 - `server.key`：SYSTEM / Administrators 完全控制，LocalService 可读写，生成者可读。
@@ -121,10 +121,10 @@ sudo /opt/goweb/server service install
 
 安装程序会：
 
-1. 预检查安装目录（在初始化数据库和证书之前）：拒绝 `/home/**`、`/root/**`，拒绝应用目录、`data/`、`data/certs/`、`data/db/`、`data/media/`、`.env`、数据库文件、WAL/SHM/JOURNAL、证书、私钥和可执行文件的符号链接；可执行文件必须是普通文件且硬链接数为 1，并在这一步即设为 `root:root 0755`；`.env` 必须是普通文件，FIFO、设备文件等特殊文件会被拒绝；`data/` 必须与应用目录在同一本地文件系统，`data/` 本身及其下都不允许出现挂载点或 bind mount（需要独立数据盘时把整个应用目录放到该盘），安装前会读取 `/proc/self/mountinfo` 拒绝挂载，并检查数据目录不是 NFS/SMB/CIFS/SSHFS 等网络或 FUSE 文件系统；`chownTree` 递归拒绝 `data/` 内的符号链接、非普通文件和任何多硬链接文件，并在递归前再次检查挂载点；要求所有上级目录属于 `root:root` 且不允许组或其他用户写入，并先把应用目录设为 `root:root`。
+1. 预检查安装目录（在初始化数据库和证书之前）：拒绝 `/home/**`、`/root/**`，拒绝应用目录、`data/`、`data/certs/`、`data/db/`、`data/media/`、`data/backups/`、`.env`、数据库文件、WAL/SHM/JOURNAL、证书、私钥和可执行文件的符号链接；可执行文件必须是普通文件且硬链接数为 1，并在这一步即设为 `root:root 0755`；`.env` 必须是普通文件，FIFO、设备文件等特殊文件会被拒绝；`data/` 必须与应用目录在同一本地文件系统，`data/` 本身及其下都不允许出现挂载点或 bind mount（需要独立数据盘时把整个应用目录放到该盘），安装前会读取 `/proc/self/mountinfo` 拒绝挂载，并检查数据目录不是 NFS/SMB/CIFS/SSHFS 等网络或 FUSE 文件系统；`chownTree` 递归拒绝 `data/` 内的符号链接、非普通文件和任何多硬链接文件，并在递归前再次检查挂载点；要求所有上级目录属于 `root:root` 且不允许组或其他用户写入，并先把应用目录设为 `root:root`。
 2. 检查 root，并创建 `goweb` 系统组/用户（`nologin` 或 `/bin/false`，无家目录）。如果系统已有 `goweb` 账号，会检查其 Shell 是否为非登录 Shell、密码状态是否已锁定或无密码、主组是否为专用 `goweb` 组、是否加入其他附加组；普通登录账号、共享组或 `docker`/`sudo`/`wheel` 等附加组会被拒绝，不会静默复用。
 3. 初始化数据库和证书；`database.Open()` 会在创建或修改数据目录前检查 `data/` 本身及嵌套挂载点，并拒绝网络文件系统；随后再次执行上述文件检查，避免 `chown`/`chmod` 跟随链接改到外部文件，也避免挂载点变化后写入外部卷。管理员账号只在证书和 Handler 初始化成功后才创建，避免失败时留下无人知道密码的管理员。
-4. 创建并收紧 `data/`、`data/certs/`、`data/db/`、`data/media/`（`goweb:goweb`，0700）；每次创建后、改权限前都会再次确认 `data/` 本身不是挂载点，且其下没有嵌套挂载。
+4. 创建并收紧 `data/`、`data/certs/`、`data/db/`、`data/media/`、`data/backups/`（`goweb:goweb`，0700）；每次创建后、改权限前都会再次确认 `data/` 本身不是挂载点，且其下没有嵌套挂载。
 5. 把 `data/` 下已有文件（数据库、WAL、证书）改为 `goweb` 所有，文件 0600。
 6. `.env` 设为 `root:goweb`、0640；二进制再次确认 `root:root`、0755；应用目录 `root:root`、0755。
 7. 安装 unit 并启动；启动过程会等待端口真正监听成功，`service install/start/restart` 还会请求 `/readyz` 确认 HTTP 与数据库就绪。

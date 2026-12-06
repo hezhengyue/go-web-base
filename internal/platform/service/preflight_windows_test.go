@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -143,6 +144,54 @@ func TestIcaclsTreeSetsChildOwner(t *testing.T) {
 	if owner != "S-1-5-32-544" {
 		t.Fatalf("child owner = %s, want S-1-5-32-544", owner)
 	}
+}
+
+// Windows 服务以 LocalService 运行；备份目录必须真的拿到修改权限，而不是
+// 只在代码里列了目录名。
+func TestIcaclsTreeGrantsLocalServiceModify(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data", "backups")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatalf("mkdir backups: %v", err)
+	}
+	if err := icaclsTree(dir, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-19:(OI)(CI)M"); err != nil {
+		t.Fatalf("icaclsTree: %v", err)
+	}
+	ok, err := allowACEHasWrite(dir, windows.WinLocalServiceSid)
+	if err != nil {
+		t.Fatalf("read DACL: %v", err)
+	}
+	if !ok {
+		t.Fatal("LocalService has no write ACE on data/backups")
+	}
+}
+
+func allowACEHasWrite(path string, sidType windows.WELL_KNOWN_SID_TYPE) (bool, error) {
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return false, err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return false, err
+	}
+	if dacl == nil {
+		return false, nil
+	}
+	target, err := windows.CreateWellKnownSid(sidType)
+	if err != nil {
+		return false, err
+	}
+	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil {
+			return false, err
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if sid.Equals(target) && ace.Mask&windows.FILE_GENERIC_WRITE != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func ownerSID(path string) (string, error) {

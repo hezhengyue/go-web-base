@@ -1,9 +1,12 @@
 package tests
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -61,6 +64,9 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	if snap.Status != jobs.StatusSucceeded {
 		t.Fatalf("backup job status=%s errors=%+v", snap.Status, snap.Errors)
 	}
+	if got := latestAuditOutcome(t, db, "backup", "backup"); got != "success" {
+		t.Fatalf("backup create audit outcome=%q, want success", got)
+	}
 
 	list := request(h, http.MethodGet, "/admin/backups", nil, cookie, "", false)
 	name := backupName.FindString(list.Body.String())
@@ -87,4 +93,44 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	if gone.Code != http.StatusNotFound {
 		t.Fatalf("deleted backup download status=%d", gone.Code)
 	}
+	if got := latestAuditOutcome(t, db, "backup", "delete"); got != "success" {
+		t.Fatalf("backup delete audit outcome=%q, want success", got)
+	}
+}
+
+// 删除失败也要留下真实结果，不能先写成功审计。
+func TestBackupDeleteFailureAudit(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+
+	name := "backup-20260101-000000.zip"
+	dir := filepath.Join(cfg.DataDir, "backups", name)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	del := request(h, http.MethodPost, "/admin/backups/"+name+"/delete", nil, cookie, csrf, false)
+	if del.Code != http.StatusInternalServerError {
+		t.Fatalf("delete directory status=%d, want 500", del.Code)
+	}
+	if got := latestAuditOutcome(t, db, "backup", "delete"); got != "failure" {
+		t.Fatalf("backup delete failure audit outcome=%q, want failure", got)
+	}
+}
+
+func latestAuditOutcome(t *testing.T, db *sql.DB, module, action string) string {
+	t.Helper()
+	var outcome string
+	err := db.QueryRow(
+		`SELECT outcome FROM audit_logs WHERE module = ? AND action = ? ORDER BY id DESC LIMIT 1`,
+		module, action,
+	).Scan(&outcome)
+	if err != nil {
+		t.Fatalf("read audit %s/%s: %v", module, action, err)
+	}
+	return outcome
 }

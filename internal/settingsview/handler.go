@@ -15,6 +15,7 @@ import (
 
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/mail"
+	"goweb/internal/platform/media"
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/settings"
 	"goweb/internal/store"
@@ -30,6 +31,9 @@ import (
 // 否则发信成功了响应也写不出去。
 const mailTestTimeout = 30 * time.Second
 
+// errBrandingSave 区分“文件落盘失败”和“设置写库失败”，两者给用户的提示不同。
+var errBrandingSave = errors.New("save branding file")
+
 // Handler 提供系统设置的读取、保存与品牌图片上传。
 type Handler struct {
 	db       *sql.DB
@@ -37,11 +41,15 @@ type Handler struct {
 	st       *settings.Store
 	log      *slog.Logger
 	brandDir string
+	media    *media.Coordinator
 }
 
 // New 构建设置页处理器。brandDir 是 <应用目录>/data/media/branding。
-func New(db *sql.DB, q *store.Queries, st *settings.Store, log *slog.Logger, brandDir string) *Handler {
-	return &Handler{db: db, q: q, st: st, log: log, brandDir: brandDir}
+func New(db *sql.DB, q *store.Queries, st *settings.Store, log *slog.Logger, brandDir string, coord *media.Coordinator) *Handler {
+	if coord == nil {
+		coord = media.NewCoordinator()
+	}
+	return &Handler{db: db, q: q, st: st, log: log, brandDir: brandDir, media: coord}
 }
 
 // Routes 返回设置子路由。
@@ -236,33 +244,60 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		changes = append(changes, change)
 	}
 
-	saved := make([]string, 0, len(changes))
-	for i := range changes {
-		if changes[i].clear {
-			continue
-		}
-		prefix := "logo"
-		if changes[i].key == "site_favicon" {
-			prefix = "favicon"
-		}
-		name, err := branding.Save(h.brandDir, prefix, changes[i].ext, changes[i].data)
-		if err != nil {
+	// 文件落盘、数据库引用更新、旧文件删除必须在同一个媒体独占锁内完成：
+	// 备份持共享锁期间看不到“数据库已指向新图但旧图已删”的中间状态。
+	err := h.media.Mutate(func() error {
+		saved := make([]string, 0, len(changes))
+		cleanup := func() {
 			for _, savedName := range saved {
 				branding.Remove(h.brandDir, savedName)
 			}
-			h.log.Error("save branding file", "kind", changes[i].key, "error", err)
+		}
+		// 旧文件名以锁内的数据库值为准，不能用请求开始时读到的缓存：
+		// 两个管理员并发保存时，否则可能删掉别人刚换上的文件。
+		current, err := h.currentImageNames(r.Context())
+		if err != nil {
+			return err
+		}
+		for i := range changes {
+			changes[i].old = current[changes[i].key]
+		}
+		for i := range changes {
+			if changes[i].clear {
+				continue
+			}
+			prefix := "logo"
+			if changes[i].key == "site_favicon" {
+				prefix = "favicon"
+			}
+			name, err := branding.Save(h.brandDir, prefix, changes[i].ext, changes[i].data)
+			if err != nil {
+				cleanup()
+				return fmt.Errorf("%w: %v", errBrandingSave, err)
+			}
+			changes[i].newName = name
+			values[changes[i].key] = name
+			saved = append(saved, name)
+		}
+
+		if _, err := settings.Update(r.Context(), h.db, h.q, h.log, values, h.actor(r)); err != nil {
+			// 设置没写进去就把刚落的文件删掉，别留下孤儿文件。
+			cleanup()
+			return err
+		}
+		// 只有设置写成功后才删旧文件；新图先落盘，任何一步失败都还能用旧图。
+		for _, change := range changes {
+			if change.old != "" && change.old != change.newName {
+				branding.Remove(h.brandDir, change.old)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errBrandingSave) {
+			h.log.Error("save branding file", "error", err)
 			httpx.Error(w, r, http.StatusServiceUnavailable, "图片保存失败，请检查 data 目录写权限")
 			return
-		}
-		changes[i].newName = name
-		values[changes[i].key] = name
-		saved = append(saved, name)
-	}
-
-	if _, err := settings.Update(r.Context(), h.db, h.q, h.log, values, h.actor(r)); err != nil {
-		// 设置没写进去就把刚落的文件删掉，别留下孤儿文件。
-		for _, savedName := range saved {
-			branding.Remove(h.brandDir, savedName)
 		}
 		if errors.Is(err, settings.ErrInvalidSetting) {
 			h.renderForm(w, r, http.StatusBadRequest, submittedItems(h.st.Items(), r.PostForm), "", err.Error())
@@ -271,12 +306,6 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("save settings", "error", err)
 		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 		return
-	}
-	// 只有设置写成功后才删旧文件；新图先落盘，任何一步失败都还能用旧图。
-	for _, change := range changes {
-		if change.old != "" && change.old != change.newName {
-			branding.Remove(h.brandDir, change.old)
-		}
 	}
 	h.applySettings(r.Context())
 	flash.Set(w, "settings_saved", ctxutil.Session(r.Context()).SecureCookie)
@@ -295,18 +324,44 @@ func (h *Handler) reset(w http.ResponseWriter, r *http.Request) {
 	}
 	s := ctxutil.Session(r.Context())
 	// 恢复默认会清掉图标配置，磁盘上的文件也要一起删，避免留下永远找不到
-	// 引用的孤儿文件。
-	oldLogo, oldFavicon := h.st.Get("site_logo"), h.st.Get("site_favicon")
-	if _, err := settings.ResetDefaults(r.Context(), h.db, h.q, h.log, h.actor(r)); err != nil {
+	// 引用的孤儿文件。和上传一样放在媒体独占锁里，备份不会看到半套状态。
+	err := h.media.Mutate(func() error {
+		current, err := h.currentImageNames(r.Context())
+		if err != nil {
+			return err
+		}
+		oldLogo, oldFavicon := current["site_logo"], current["site_favicon"]
+		if _, err := settings.ResetDefaults(r.Context(), h.db, h.q, h.log, h.actor(r)); err != nil {
+			return err
+		}
+		branding.Remove(h.brandDir, oldLogo)
+		branding.Remove(h.brandDir, oldFavicon)
+		return nil
+	})
+	if err != nil {
 		h.log.Error("reset settings", "error", err)
 		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 		return
 	}
-	branding.Remove(h.brandDir, oldLogo)
-	branding.Remove(h.brandDir, oldFavicon)
 	h.applySettings(r.Context())
 	flash.Set(w, "settings_reset", s.SecureCookie)
 	http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)
+}
+
+// currentImageNames 读取数据库中的当前图片文件名。调用方必须已经持有媒体
+// 独占锁，否则并发保存仍会交错。
+func (h *Handler) currentImageNames(ctx context.Context) (map[string]string, error) {
+	rows, err := h.q.ListSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, 2)
+	for _, row := range rows {
+		if row.Key == "site_logo" || row.Key == "site_favicon" {
+			out[row.Key] = row.Value
+		}
+	}
+	return out, nil
 }
 
 // applySettings 刷新设置缓存。布局等订阅方由 settings.Store 的 notify 统一
