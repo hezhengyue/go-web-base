@@ -254,6 +254,101 @@ func TestCreateSnapshotStaysConsistentDuringMediaMutation(t *testing.T) {
 	}
 }
 
+func TestRestoreArchiveContents(t *testing.T) {
+	data := t.TempDir()
+	dbPath := filepath.Join(data, "db", "goweb.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('logo', 'old.png')`); err != nil {
+		t.Fatal(err)
+	}
+	mediaDir := filepath.Join(data, "media", "branding")
+	if err := os.MkdirAll(mediaDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mediaDir, "old.png"), []byte("old-bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	certsDir := filepath.Join(data, "certs")
+	if err := os.MkdirAll(certsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(certsDir, "server.crt"), []byte("cert"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewStore(data)
+	file, err := store.Create(ctx, db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.OpenReader(filepath.Join(store.Dir(), file.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+
+	restore := t.TempDir()
+	for _, f := range archive.File {
+		if strings.HasSuffix(f.Name, "/") {
+			if err := os.MkdirAll(filepath.Join(restore, filepath.FromSlash(f.Name)), 0700); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		dest := filepath.Join(restore, filepath.FromSlash(f.Name))
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			t.Fatal(err)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, readErr := io.ReadAll(rc)
+		rc.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if err := os.WriteFile(dest, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(restore, "db", "goweb.db")); err != nil {
+		t.Fatalf("restored database missing: %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(restore, "media", "branding", "old.png")); err != nil || string(body) != "old-bytes" {
+		t.Fatalf("restored media=%q err=%v", body, err)
+	}
+	if body, err := os.ReadFile(filepath.Join(restore, "certs", "server.crt")); err != nil || string(body) != "cert" {
+		t.Fatalf("restored cert=%q err=%v", body, err)
+	}
+	if _, err := os.Stat(filepath.Join(restore, "data")); !os.IsNotExist(err) {
+		t.Fatalf("archive unexpectedly contains data/ prefix: %v", err)
+	}
+	restored, err := sql.Open("sqlite", filepath.Join(restore, "db", "goweb.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	var value string
+	if err := restored.QueryRow(`SELECT value FROM meta WHERE key = 'logo'`).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	if value != "old.png" {
+		t.Fatalf("restored metadata logo=%q, want old.png", value)
+	}
+}
+
 func TestCreateRejectsConcurrentBackup(t *testing.T) {
 	store := NewStore(t.TempDir())
 	store.createMu.Lock()

@@ -84,6 +84,18 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	if body := download.Body.Bytes(); len(body) < 2 || string(body[:2]) != "PK" {
 		t.Fatalf("download is not a zip: %x", body)
 	}
+	if got := latestAuditOutcome(t, db, "backup", "download"); got != "success" {
+		t.Fatalf("backup download audit outcome=%q, want success", got)
+	}
+	var downloadDetail string
+	if err := db.QueryRow(
+		`SELECT detail FROM audit_logs WHERE module = 'backup' AND action = 'download' ORDER BY id DESC LIMIT 1`,
+	).Scan(&downloadDetail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(downloadDetail, `"phase":"started"`) {
+		t.Fatalf("backup download audit detail=%s, want phase=started", downloadDetail)
+	}
 
 	del := request(h, http.MethodPost, "/admin/backups/"+name+"/delete", nil, cookie, csrf, false)
 	if del.Code != http.StatusSeeOther {

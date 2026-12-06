@@ -9,7 +9,10 @@ import "sync"
 
 // Coordinator is a process-wide read/write lock for media mutations and backup
 // snapshots. Multiple backups may snapshot concurrently; a media mutation is
-// exclusive. The zero value is not usable; call NewCoordinator.
+// exclusive. The zero value is not usable; call NewCoordinator once in app and
+// inject that same pointer into every module that writes data/media. Business
+// modules must never create a private Coordinator, or their writes will race a
+// backup snapshot.
 type Coordinator struct {
 	mu sync.RWMutex
 }

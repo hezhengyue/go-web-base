@@ -235,40 +235,67 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusNotFound, "备份不存在")
 		return
 	}
-	// 备份里含数据库、媒体和证书，下载等同于导出整站数据：先留痕，审计
-	// 写不进去就不发文件。
-	if h.rec != nil {
-		s := ctxutil.Session(r.Context())
-		if err := h.rec.Record(r.Context(), audit.Event{
-			EventType:  audit.EventAuthorization,
-			Module:     "backup",
-			Action:     "download",
-			Outcome:    audit.OutcomeSuccess,
-			ActorID:    s.UserID,
-			ActorName:  s.Username,
-			TargetType: "backup",
-			TargetID:   name,
-			TargetName: name,
-			IP:         ctxutil.ClientIP(r.Context()),
-			UserAgent:  r.UserAgent(),
-			RequestID:  ctxutil.RequestID(r.Context()),
-			Detail:     map[string]any{"target_name": name, "size_bytes": info.Size()},
-		}); err != nil {
-			h.log.Error("audit backup download", "error", err)
-			httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
-			return
-		}
-	}
+	// Open before writing the audit record. Another administrator can delete the
+	// file between Lstat and Open; if that happens, no file is sent and no
+	// success audit may be written.
 	f, err := os.Open(path)
 	if err != nil {
+		_ = h.recordDownload(r, name, 0, audit.OutcomeFailure, "open_failed", err)
 		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		return
 	}
 	defer f.Close()
+	current, err := f.Stat()
+	if err != nil || !current.Mode().IsRegular() || !os.SameFile(info, current) {
+		if err == nil {
+			err = errors.New("备份文件在下载前被替换")
+		}
+		_ = h.recordDownload(r, name, 0, audit.OutcomeFailure, "changed", err)
+		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
+		return
+	}
+	// A successful download event means "the server passed the audit check and
+	// started sending this already-open file"; HTTP cannot prove the client
+	// stored every byte. Audit failure refuses to send a backup containing the
+	// whole database, media and certificates.
+	if err := h.recordDownload(r, name, current.Size(), audit.OutcomeSuccess, "started", nil); err != nil {
+		h.log.Error("audit backup download", "error", err)
+		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
+		return
+	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, name, info.ModTime(), f)
+	http.ServeContent(w, r, name, current.ModTime(), f)
+}
+
+func (h *Handler) recordDownload(r *http.Request, name string, size int64, outcome, phase string, opErr error) error {
+	if h.rec == nil {
+		return nil
+	}
+	s := ctxutil.Session(r.Context())
+	detail := map[string]any{"target_name": name, "phase": phase}
+	if size > 0 {
+		detail["size_bytes"] = size
+	}
+	if opErr != nil {
+		detail["error"] = opErr.Error()
+	}
+	return h.rec.Record(r.Context(), audit.Event{
+		EventType:  audit.EventAuthorization,
+		Module:     "backup",
+		Action:     "download",
+		Outcome:    outcome,
+		ActorID:    s.UserID,
+		ActorName:  s.Username,
+		TargetType: "backup",
+		TargetID:   name,
+		TargetName: name,
+		IP:         ctxutil.ClientIP(r.Context()),
+		UserAgent:  r.UserAgent(),
+		RequestID:  ctxutil.RequestID(r.Context()),
+		Detail:     detail,
+	})
 }
 
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {

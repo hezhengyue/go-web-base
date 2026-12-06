@@ -67,7 +67,18 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 
 ## 媒体文件与备份一致性
 
-`internal/platform/media.Coordinator` 是 `data/media` 变更与备份快照的进程级协调器。`app` 只创建一次，同时注入 `settingsview` 和 `platform/backup`；新增会写 `data/media` 的业务模块（例如以后的人脸照片）必须复用同一个实例，不能自己建锁或直接删文件。
+### 公共契约（Face 等业务模块必须遵守）
+
+`internal/platform/media.Coordinator` 是 `data/media` 变更与备份快照的进程级协调器。`app` 只创建一次，同时注入 `settingsview` 和 `platform/backup`。所有会写 `data/media/` 的业务模块（包括以后 Face 的人脸照片）必须接收并复用这个**同一个** `*media.Coordinator`，不得在业务模块里调用 `media.NewCoordinator()`，也不得自己建文件锁或直接删除媒体文件。
+
+- 新文件先写入：随机名 + `O_EXCL`，不覆盖已有文件。
+- 再更新数据库中的文件引用。
+- 最后删除旧文件；失败时清理刚写入的新文件，保留旧文件和旧引用。
+- 不允许原地修改已有媒体文件；备份可能在共享锁内硬链接当前文件。
+- 备份持 `Snapshot` 共享锁期间，任何媒体写入都必须等待 `Mutate`，不能绕开协调器。
+- 该契约面向单进程、单实例部署；多进程共享 `data/` 不在支持范围。
+
+`settingsview` 是 Base 内的参考实现：保存 Logo/favicon 时在 `Mutate` 内完成写文件、写数据库、删旧文件。Face 接入时从 `app` 注入同一个 coordinator，不要复制这套锁。
 
 媒体文件按不可变对象处理，更新顺序固定：
 
@@ -82,7 +93,7 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 
 恢复步骤见 `docs/backup-restore.md`，尤其是必须清理 SQLite 的 `goweb.db-wal`、`goweb.db-shm`、`goweb.db-journal`。
 
-备份审计跟随实际结果：创建成功并落盘后才写 `system/backup` 成功审计，审计失败只把警告挂到已完成任务上，不把备份改判为失败；删除先执行，再按实际结果写 `authorization/delete` 的成功或失败审计，审计失败不回滚已完成的删除，只保留日志。
+备份审计跟随实际结果：创建成功并落盘后才写 `system/backup` 成功审计，审计失败只把警告挂到已完成任务上，不把备份改判为失败；删除先执行，再按实际结果写 `authorization/delete` 的成功或失败审计，审计失败不回滚已完成的删除，只保留日志。下载先打开文件，再写 `authorization/download` 的 `phase=started` 成功审计，审计失败不发送文件；打开失败写 `outcome=failure`、`phase=open_failed`。`download` 成功只表示服务端已通过审计并开始发送，不代表客户端已完整保存。
 
 ## 不要放进 Base
 
