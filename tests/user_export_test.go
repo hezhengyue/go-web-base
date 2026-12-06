@@ -72,6 +72,32 @@ func TestUserExportAuditCountMatchesRows(t *testing.T) {
 	if !strings.Contains(detail, fmt.Sprintf(`"count":%d`, len(lines)-1)) {
 		t.Fatalf("audit detail = %s, want count %d", detail, len(lines)-1)
 	}
+
+	// 发起与服务端写出结果必须分成两条，且都带 phase；不能把“开始写响应”
+	// 冒充成“导出完成”。
+	rows, err := db.Query(`SELECT action, outcome, detail FROM audit_logs
+		WHERE module = 'users' AND action IN ('export','export_result') ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var action, outcome, detail string
+		if err := rows.Scan(&action, &outcome, &detail); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, action+"|"+outcome+"|"+detail)
+	}
+	if len(got) != 2 {
+		t.Fatalf("export audit rows = %v, want start + result", got)
+	}
+	if !strings.Contains(got[0], "export|success|") || !strings.Contains(got[0], `"phase":"started"`) {
+		t.Fatalf("start audit = %s", got[0])
+	}
+	if !strings.Contains(got[1], "export_result|success|") || !strings.Contains(got[1], `"phase":"written"`) {
+		t.Fatalf("result audit = %s", got[1])
+	}
 }
 func TestUserExport(t *testing.T) {
 	db, cfg := newDB(t)

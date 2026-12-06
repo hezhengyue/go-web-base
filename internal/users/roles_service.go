@@ -76,7 +76,7 @@ func CreateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		return 0, err
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "roles", Action: "create", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "roles", Action: "create", Outcome: audit.OutcomeSuccess,
 		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
 		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
 		TargetType: "role", TargetID: fmt.Sprint(id), TargetName: name,
@@ -146,7 +146,7 @@ func UpdateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		return err
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "roles", Action: "update", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "roles", Action: "update", Outcome: audit.OutcomeSuccess,
 		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
 		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
 		TargetType: "role", TargetID: fmt.Sprint(roleID), TargetName: role.Name,
@@ -196,7 +196,7 @@ func DeleteRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		return fmt.Errorf("delete role: %w", err)
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "roles", Action: "delete", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "roles", Action: "delete", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "role", TargetID: fmt.Sprint(roleID), TargetName: role.Name,

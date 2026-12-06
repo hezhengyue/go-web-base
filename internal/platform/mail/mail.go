@@ -281,6 +281,24 @@ func (c *client) cmd(line string) error {
 	return nil
 }
 
+// addCapability 解析一行 EHLO 能力。重点是把 AUTH=PLAIN 这类非标准写法
+// 规范成 AUTH 能力，否则后续只查 caps["AUTH"] 会取不到机制；多行 AUTH
+// 需要合并而不是后一行覆盖前一行。
+func addCapability(caps map[string]string, capText string) {
+	capText = strings.TrimSpace(capText)
+	upper := strings.ToUpper(capText)
+	if strings.HasPrefix(upper, "AUTH=") {
+		capText = "AUTH " + capText[len("AUTH="):]
+	}
+	name, value, _ := strings.Cut(capText, " ")
+	key := strings.ToUpper(name)
+	value = strings.TrimSpace(value)
+	if key == "AUTH" && caps[key] != "" && value != "" {
+		value = caps[key] + " " + value
+	}
+	caps[key] = value
+}
+
 // ehlo 发送 EHLO 并收集服务器能力，键统一大写。
 func (c *client) ehlo() (map[string]string, error) {
 	if _, err := c.write("EHLO localhost"); err != nil {
@@ -304,22 +322,7 @@ func (c *client) ehlo() (map[string]string, error) {
 		}
 		lastCode = code
 		if len(line) > 4 {
-			capText := strings.TrimSpace(line[4:])
-			// 一些服务器把 AUTH 写成 AUTH=PLAIN 或 AUTH=PLAIN LOGIN。
-			// 统一规范成 AUTH 能力，机制列表放在值里，后面的 auth() 只认
-			// caps["AUTH"]。
-			upper := strings.ToUpper(capText)
-			if strings.HasPrefix(upper, "AUTH=") {
-				capText = "AUTH " + capText[len("AUTH="):]
-			}
-			name, value, _ := strings.Cut(capText, " ")
-			key := strings.ToUpper(name)
-			value = strings.TrimSpace(value)
-			// 少数服务器把机制拆成多行 250-AUTH；合并而不是覆盖。
-			if key == "AUTH" && caps[key] != "" && value != "" {
-				value = caps[key] + " " + value
-			}
-			caps[key] = value
+			addCapability(caps, line[4:])
 		}
 		if len(line) > 3 && line[3] == '-' {
 			continue
@@ -353,15 +356,8 @@ func (c *client) auth(user, pass string, caps map[string]string) error {
 	if len(mechs) == 0 {
 		return errors.New("邮件服务器未声明任何认证机制")
 	}
-	has := func(name string) bool {
-		for _, m := range mechs {
-			if m == name {
-				return true
-			}
-		}
-		return false
-	}
-	if has("PLAIN") {
+	switch chooseAuthMech(mechs) {
+	case "PLAIN":
 		token := base64.StdEncoding.EncodeToString([]byte("\x00" + user + "\x00" + pass))
 		if _, err := c.write("AUTH PLAIN " + token); err != nil {
 			return err
@@ -370,11 +366,23 @@ func (c *client) auth(user, pass string, caps map[string]string) error {
 			return fmt.Errorf("SMTP 认证失败: %d %s", code, text)
 		}
 		return nil
-	}
-	if has("LOGIN") {
+	case "LOGIN":
 		return c.authLogin(user, pass)
+	default:
+		return fmt.Errorf("邮件服务器支持的认证机制不受支持: %s", strings.Join(mechs, " "))
 	}
-	return fmt.Errorf("邮件服务器支持的认证机制不受支持: %s", strings.Join(mechs, " "))
+}
+
+// chooseAuthMech 固定选择顺序：PLAIN 优先，LOGIN 其次，其余机制不尝试。
+func chooseAuthMech(mechs []string) string {
+	for _, want := range []string{"PLAIN", "LOGIN"} {
+		for _, m := range mechs {
+			if m == want {
+				return want
+			}
+		}
+	}
+	return ""
 }
 
 // authLogin 走 AUTH LOGIN 的挑战-应答：AUTH LOGIN → 334 → 用户名 → 334 →

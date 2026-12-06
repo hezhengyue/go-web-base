@@ -63,3 +63,19 @@ func TestSaveFileWritesNewFile(t *testing.T) {
 		t.Fatalf("content = %q", data)
 	}
 }
+
+// 已有 SVG 仍要能按正确 MIME 提供，但上传入口不再把 .svg 规范化成可写类型。
+func TestNormalizeExtRejectsSVGButServesLegacy(t *testing.T) {
+	if got := NormalizeExt("logo.svg"); got != "" {
+		t.Fatalf("NormalizeExt(svg) = %q, want empty", got)
+	}
+	if got := ContentType("logo.svg"); got != "image/svg+xml" {
+		t.Fatalf("ContentType(svg) = %q", got)
+	}
+	if got := NormalizeExt("logo.PNG"); got != ".png" {
+		t.Fatalf("NormalizeExt(PNG) = %q", got)
+	}
+	if got := NormalizeExt("logo.jpeg"); got != ".jpg" {
+		t.Fatalf("NormalizeExt(jpeg) = %q", got)
+	}
+}

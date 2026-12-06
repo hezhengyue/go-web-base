@@ -142,6 +142,24 @@ func TestBrandingUploadFlow(t *testing.T) {
 		t.Fatalf("site_logo changed after rejected upload: %q", got)
 	}
 
+	// SVG 不再接受新上传：只检查开头 "<" 不能证明内容安全。
+	body, ctype = uploadForm(t, map[string]string{"_csrf": csrf}, "site_logo_file",
+		"logo.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>`))
+	req = httptest.NewRequest(http.MethodPost, "/admin/settings", body)
+	req.Header.Set("Content-Type", ctype)
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("SVG upload status = %d, want 400", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "不再支持 SVG") {
+		t.Fatalf("SVG rejection message = %s", rec.Body.String())
+	}
+	if got := settingsValue(t, db, "site_logo"); got != name {
+		t.Fatalf("site_logo changed after SVG rejection: %q", got)
+	}
+
 	// 清除图片和上传一样走主保存表单：勾选清除后必须点保存才生效。
 	clearForm := url.Values{
 		"site_logo_clear": {"1"}, "_csrf": {csrf},

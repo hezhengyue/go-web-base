@@ -26,6 +26,7 @@ import (
 	"goweb/internal/platform/session"
 	"goweb/internal/platform/settings"
 	"goweb/internal/platform/tlsutil"
+	"goweb/internal/platform/worker"
 	"goweb/internal/settingsview"
 	"goweb/internal/store"
 	"goweb/internal/users"
@@ -56,7 +57,7 @@ type Runtime struct {
 	log          *slog.Logger
 	db           *sql.DB
 	handler      http.Handler
-	workers      *workerGroup
+	workers      *worker.Group
 	bootstrapped bool
 	initialPass  string
 	ready        func(string)
@@ -103,7 +104,7 @@ func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, e
 			return nil, fmt.Errorf("ensure TLS certificate: %w", err)
 		}
 	}
-	workers := newWorkerGroup()
+	workers := worker.NewGroup()
 	handler, err := newHandler(cfg, db, log, workers)
 	if err != nil {
 		return nil, err
@@ -165,10 +166,16 @@ func (r *Runtime) signalReady(err error) {
 	})
 }
 
-// Close releases the database. It is safe to call more than once.
+// Close stops background workers, waits for them, then releases the database.
+// It is safe to call more than once. Run already performs the same sequence on
+// graceful shutdown; this covers callers that open and close without serving.
 func (r *Runtime) Close() error {
 	var err error
 	r.closeOnce.Do(func() {
+		if r.workers != nil {
+			r.workers.Stop()
+			r.workers.Wait()
+		}
 		if r.db != nil {
 			err = r.db.Close()
 		}
@@ -200,13 +207,19 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 		defer cleanupWG.Done()
 		purgeAuditLogs(runCtx, r.db, r.log)
 	}()
-	defer func() {
-		cancel()
-		cleanupWG.Wait()
-		// 后台导入 worker 也在访问数据库：先拒绝新任务并取消它们的 context，
-		// 等它们退出后 Run 才返回，调用方随后关闭数据库才安全。
+	stopWorkers := func() {
 		if r.workers != nil {
 			r.workers.Stop()
+		}
+	}
+	defer func() {
+		cancel()
+		// 关机顺序：停止接收新 worker → 取消运行中的 worker → 等它们退出，
+		// 最后才让 Run 返回、调用方关闭数据库。cleanup 协程也访问数据库，
+		// 同样在 Wait 之前收敛。
+		stopWorkers()
+		cleanupWG.Wait()
+		if r.workers != nil {
 			r.workers.Wait()
 		}
 	}()
@@ -268,6 +281,10 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 		_ = srv.Close()
 		return fmt.Errorf("listen and serve: %w", err)
 	}
+	// 先关闭后台任务入口，再让 HTTP 进入 Shutdown 排空在途请求：此时仍在
+	// 处理中的导入/备份请求若尝试再起 worker，会明确收到 false，而不是在
+	// 数据库即将关闭时又注册一个任务。
+	stopWorkers()
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), r.cfg.ShutdownTimeout)
 	defer cancelShutdown()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -373,7 +390,7 @@ func purgeAuditLogsOnce(ctx context.Context, db *sql.DB, log *slog.Logger, days 
 		return 0, nil
 	}
 	if err := audit.New(qtx, log).Record(ctx, audit.Event{
-		EventType: "system", Module: "audit", Action: "purge", Outcome: "success",
+		EventType: audit.EventSystem, Module: "audit", Action: "purge", Outcome: audit.OutcomeSuccess,
 		ActorName:  "system",
 		TargetType: "audit_log",
 		Detail:     map[string]any{"deleted": deleted, "retention_days": days},
@@ -433,12 +450,12 @@ func buildUploadPolicy(cfg config.Config) (*middleware.UploadPolicy, error) {
 
 // NewHandler builds the full HTTP handler tree. It is exported so tests can
 // exercise the exact production routing and middleware chain with httptest.
-// 测试路径不绑定进程级 worker 生命周期：这里建一个独立的 workerGroup 即可。
+// 测试路径不绑定进程级 worker 生命周期：这里建一个独立的 worker.Group 即可。
 func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, error) {
-	return newHandler(cfg, db, log, newWorkerGroup())
+	return newHandler(cfg, db, log, worker.NewGroup())
 }
 
-func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *workerGroup) (http.Handler, error) {
+func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker.Group) (http.Handler, error) {
 	q := store.New(db)
 	// Flash 提示 Cookie 也要按端口区分，否则同机多实例会互相读到并清掉提示。
 	flash.UseAddr(cfg.Addr)

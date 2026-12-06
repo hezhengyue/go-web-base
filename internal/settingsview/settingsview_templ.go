@@ -1072,9 +1072,9 @@ func previewClass(key string) string {
 
 func acceptFor(key string) string {
 	if key == "site_favicon" {
-		return "image/x-icon,image/png,image/svg+xml,.ico,.png,.svg"
+		return "image/x-icon,image/png,.ico,.png"
 	}
-	return "image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg"
+	return "image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
 }
 
 var _ = templruntime.GeneratedTemplate

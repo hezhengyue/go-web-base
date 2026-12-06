@@ -395,7 +395,7 @@ func seed(ctx context.Context, db *sql.DB, adminPassword string, log *slog.Logge
 			return fmt.Errorf("bootstrap admin role assignment: %w", err)
 		}
 		if err := audit.New(qt, log).Record(ctx, audit.Event{
-			EventType: "system", Module: "auth", Action: "create", Outcome: "success",
+			EventType: audit.EventSystem, Module: "auth", Action: "create", Outcome: audit.OutcomeSuccess,
 			ActorID: user.ID, ActorName: user.Username, TargetType: "user",
 			TargetID: fmt.Sprint(user.ID), Detail: map[string]any{"username": user.Username},
 		}); err != nil {

@@ -78,6 +78,8 @@ func Action(v string) string {
 		return "清理"
 	case "export":
 		return "导出"
+	case "export_result":
+		return "导出结果"
 	case "backup":
 		return "备份"
 	case "download":

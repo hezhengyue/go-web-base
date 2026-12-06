@@ -59,7 +59,7 @@ func TestRecorderPersistsTargetName(t *testing.T) {
 	db, _ := newDB(t)
 	rec := audit.New(store.New(db), nil)
 	err := rec.Record(context.Background(), audit.Event{
-		EventType: "data_change", Module: "users", Action: "delete", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "users", Action: "delete", Outcome: audit.OutcomeSuccess,
 		ActorID: 1, ActorName: "admin",
 		TargetType: "user", TargetID: "999", TargetName: "ghost",
 		IP: "203.0.113.12",

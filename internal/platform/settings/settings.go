@@ -722,7 +722,7 @@ func Update(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 		return changed, nil
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "settings", Action: "update", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "settings", Action: "update", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP, UserAgent: actor.UserAgent,
 		RequestID: actor.RequestID, TargetType: "setting", TargetID: strings.Join(changed, ","),
 		Detail: map[string]any{"changed": changed},
@@ -780,7 +780,7 @@ func ResetDefaults(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.
 		return changed, nil
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "settings", Action: "reset", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "settings", Action: "reset", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP, UserAgent: actor.UserAgent,
 		RequestID: actor.RequestID, TargetType: "setting", TargetID: strings.Join(changed, ","),
 		Detail: map[string]any{"changed": changed},

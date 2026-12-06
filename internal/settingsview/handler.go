@@ -1,7 +1,6 @@
 package settingsview
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -10,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -216,9 +216,15 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 			fail(fmt.Sprintf("%s不能超过 %s", d.Label, humanSize(d.MaxBytes)))
 			return
 		}
+		// SVG 只靠文件开头或后缀都无法证明内容安全，直接拒绝新上传；
+		// 单独给出提示，不要和“不认识的格式”混成一句。
+		if strings.EqualFold(filepath.Ext(header.Filename), ".svg") {
+			fail("不再支持 SVG 上传，请使用 PNG、JPEG、WebP 或 ICO 图片")
+			return
+		}
 		ext := branding.NormalizeExt(header.Filename)
 		if ext == "" {
-			fail("只支持 PNG / JPG / WebP / SVG / ICO 图片")
+			fail("只支持 PNG / JPG / WebP / ICO 图片")
 			return
 		}
 		if err := validateImageData(ext, data); err != nil {
@@ -311,18 +317,16 @@ func (h *Handler) applySettings(ctx context.Context) {
 	}
 }
 
-// validateImageData 按后缀做最基本的「文件内容对不对版」检查，挡住把改后缀
-// 的任意文件塞进 data/media/branding 的情况。SVG 是文本，单独判断开头。
+// validateImageData 按后缀做基本的「文件内容对不对版」检查，挡住把改后缀
+// 的任意文件塞进 data/media/branding 的情况。SVG 是主动放弃的格式：只检查
+// 文本开头无法证明安全，Base 不再接收新上传；已有 SVG 仍按原 MIME 提供。
 func validateImageData(ext string, data []byte) error {
 	if len(data) == 0 {
 		return errors.New("上传的文件是空的")
 	}
 	switch ext {
 	case ".svg":
-		trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
-		if !bytes.HasPrefix(trimmed, []byte("<")) {
-			return errors.New("SVG 文件内容无法识别")
-		}
+		return errors.New("不再支持 SVG 上传，请使用 PNG、JPEG 或 ICO")
 	case ".ico":
 		if len(data) < 4 || !(data[0] == 0 && data[1] == 0 && data[2] == 1 && data[3] == 0) {
 			return errors.New("ICO 文件内容无法识别")

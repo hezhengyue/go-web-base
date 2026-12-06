@@ -293,10 +293,51 @@ func TestParseAuthMechs(t *testing.T) {
 	}
 }
 
-// 有些服务器把 AUTH 写成 AUTH=PLAIN 或 AUTH=PLAIN LOGIN，EHLO 解析要把
-// 它规范成 AUTH 能力，否则认证机制会被整体当成一个未知能力名。
-func TestAuthAcceptsEqualsForm(t *testing.T) {
-	for _, line := range []string{"AUTH=PLAIN", "AUTH=PLAIN LOGIN"} {
+func TestAddCapabilityAUTHFormats(t *testing.T) {
+	cases := []struct{ line, want string }{
+		{"AUTH PLAIN LOGIN", "PLAIN LOGIN"},
+		{"AUTH=PLAIN", "PLAIN"},
+		{"AUTH=LOGIN", "LOGIN"},
+		{"AUTH=PLAIN LOGIN", "PLAIN LOGIN"},
+		{"auth=plain", "plain"},
+	}
+	for _, tc := range cases {
+		caps := map[string]string{}
+		addCapability(caps, tc.line)
+		if got := caps["AUTH"]; got != tc.want {
+			t.Fatalf("addCapability(%q)[AUTH] = %q, want %q; caps=%v", tc.line, got, tc.want, caps)
+		}
+		if _, ok := caps["AUTH=PLAIN"]; ok {
+			t.Fatalf("addCapability(%q) left an AUTH= key", tc.line)
+		}
+	}
+	// 少数服务器把机制拆成多行，必须合并而不是覆盖。
+	caps := map[string]string{}
+	addCapability(caps, "AUTH PLAIN")
+	addCapability(caps, "AUTH LOGIN")
+	if caps["AUTH"] != "PLAIN LOGIN" {
+		t.Fatalf("multi-line AUTH = %q", caps["AUTH"])
+	}
+}
+
+func TestChooseAuthMechPrefersPlain(t *testing.T) {
+	cases := []struct{ value, want string }{
+		{"PLAIN LOGIN", "PLAIN"},
+		{"LOGIN PLAIN", "PLAIN"},
+		{"LOGIN", "LOGIN"},
+		{"XOAUTH2", ""},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := chooseAuthMech(parseAuthMechs(tc.value)); got != tc.want {
+			t.Fatalf("chooseAuthMech(%q) = %q, want %q", tc.value, got, tc.want)
+		}
+	}
+}
+
+// 四种 EHLO 写法都必须能完成发信，且不会把 AUTH=PLAIN 整体当成未知能力。
+func TestAuthAcceptsAUTHFormats(t *testing.T) {
+	for _, line := range []string{"AUTH PLAIN LOGIN", "AUTH=PLAIN", "AUTH=LOGIN", "AUTH=PLAIN LOGIN"} {
 		srv, err := mailtest.Start(mailtest.Options{
 			AuthLine: line, User: "mailer", Pass: "secret",
 		})

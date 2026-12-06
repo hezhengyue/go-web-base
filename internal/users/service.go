@@ -265,7 +265,7 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		}
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "users", Action: "create", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "users", Action: "create", Outcome: audit.OutcomeSuccess,
 		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
 		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(user.ID), TargetName: user.Username,
@@ -325,7 +325,7 @@ func UpdateProfileTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 		return fmt.Errorf("update profile: %w", err)
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "users", Action: "update", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "users", Action: "update", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
@@ -383,7 +383,7 @@ func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Lo
 		action = "disable"
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "users", Action: action, Outcome: "success",
+		EventType: audit.EventDataChange, Module: "users", Action: action, Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
@@ -439,7 +439,7 @@ func DeleteUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		return ErrUserNotFound
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "users", Action: "delete", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "users", Action: "delete", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
@@ -480,7 +480,7 @@ func UnlockUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		return fmt.Errorf("unlock user: %w", err)
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "security", Module: "users", Action: "unlock", Outcome: "success",
+		EventType: audit.EventSecurity, Module: "users", Action: "unlock", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP, UserAgent: actor.UserAgent,
 		TargetType: "user", TargetID: strconv.FormatInt(userID, 10), TargetName: user.Username,
 		Detail: map[string]any{"username": user.Username},
@@ -558,7 +558,7 @@ func resetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 		return fmt.Errorf("revoke sessions: %w", err)
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "users", Action: "reset_password", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "users", Action: "reset_password", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
@@ -623,7 +623,7 @@ func SetRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logg
 		return err
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "data_change", Module: "users", Action: "assign_role", Outcome: "success",
+		EventType: audit.EventDataChange, Module: "users", Action: "assign_role", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
@@ -710,7 +710,7 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 		return "", "", err
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
-		EventType: "authentication", Module: "auth", Action: "change_password", Outcome: "success",
+		EventType: audit.EventAuthentication, Module: "auth", Action: "change_password", Outcome: audit.OutcomeSuccess,
 		ActorID: userID, ActorName: user.Username, IP: ip, UserAgent: ua,
 		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
 	}); err != nil {

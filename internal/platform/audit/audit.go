@@ -5,6 +5,7 @@ package audit
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -12,6 +13,54 @@ import (
 	"goweb/internal/platform/security"
 	"goweb/internal/store"
 )
+
+// 审计事件类型与结果使用统一常量。数据库的 CHECK 约束仍在，但错误应该在
+// 拼 SQL 之前就暴露：业务模块写错 "data" 时不能等到写库才报 constraint failed。
+const (
+	EventAuthentication = "authentication"
+	EventAuthorization  = "authorization"
+	EventDataChange     = "data_change"
+	EventSecurity       = "security"
+	EventSystem         = "system"
+
+	OutcomeSuccess = "success"
+	OutcomeFailure = "failure"
+
+	// 导出分两段写审计：发起（export）在响应开始前落库，服务端写出结果
+	// （export_result）在 Flush 之后尽力落库。两者不能混成一条"已完成"。
+	ActionExport       = "export"
+	ActionExportResult = "export_result"
+	ExportPhaseStarted = "started"
+	ExportPhaseWritten = "written"
+	ExportPhaseFailed  = "write_failed"
+)
+
+// ValidEventType 报告 v 是否是审计表允许的事件类型。
+func ValidEventType(v string) bool {
+	switch v {
+	case EventAuthentication, EventAuthorization, EventDataChange, EventSecurity, EventSystem:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidOutcome 报告 v 是否是审计表允许的结果。
+func ValidOutcome(v string) bool {
+	return v == OutcomeSuccess || v == OutcomeFailure
+}
+
+// Validate 在写库前校验受约束的枚举字段。它不改写非法值：调用方必须看到
+// 明确错误并修正，而不是让 Record 静默落一条被改过类型的记录。
+func (ev Event) Validate() error {
+	if !ValidEventType(ev.EventType) {
+		return fmt.Errorf("审计事件类型不合法: %q（允许 authentication/authorization/data_change/security/system）", ev.EventType)
+	}
+	if !ValidOutcome(ev.Outcome) {
+		return fmt.Errorf("审计结果不合法: %q（允许 success/failure）", ev.Outcome)
+	}
+	return nil
+}
 
 // Event is the canonical five-dimensional audit record.
 type Event struct {
@@ -67,6 +116,10 @@ const (
 // Record writes one audit event. Errors are returned so transactional
 // callers can roll back; non-transactional callers should log and continue.
 func (r *Recorder) Record(ctx context.Context, ev Event) error {
+	if err := ev.Validate(); err != nil {
+		r.log.Error("reject invalid audit event", "error", err, "event_type", ev.EventType, "outcome", ev.Outcome, "action", ev.Action)
+		return err
+	}
 	actor := sql.NullInt64{}
 	if ev.ActorID > 0 {
 		actor = sql.NullInt64{Int64: ev.ActorID, Valid: true}

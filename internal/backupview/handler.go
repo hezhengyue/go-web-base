@@ -21,6 +21,7 @@ import (
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/jobs"
 	"goweb/internal/platform/security"
+	"goweb/internal/platform/worker"
 	"goweb/internal/web/components"
 	"goweb/internal/web/httpx"
 	"goweb/internal/web/layouts"
@@ -28,26 +29,20 @@ import (
 
 const moduleName = "backup"
 
-// WorkerRunner is the subset of app's worker group needed to run a backup
-// after the HTTP request has returned.
-type WorkerRunner interface {
-	Go(func(context.Context)) bool
-}
-
 // Handler serves /admin/backups.
 type Handler struct {
 	db      *sql.DB
 	store   *backup.Store
 	rec     *audit.Recorder
 	jobs    *jobs.Manager
-	workers WorkerRunner
+	workers worker.Runner
 	log     *slog.Logger
 }
 
 // New builds the handler. jobs and workers may be nil in tests; the create
 // endpoint then reports that backups are not available instead of panicking.
 func New(store *backup.Store, db *sql.DB, rec *audit.Recorder,
-	jm *jobs.Manager, workers WorkerRunner, log *slog.Logger) *Handler {
+	jm *jobs.Manager, workers worker.Runner, log *slog.Logger) *Handler {
 	return &Handler{db: db, store: store, rec: rec, jobs: jm, workers: workers, log: log}
 }
 
@@ -205,10 +200,10 @@ func (h *Handler) run(ctx context.Context, id string, ownerID int64, actor strin
 	_ = h.jobs.Finish(id)
 	if h.rec != nil {
 		if err := h.rec.Record(ctx, audit.Event{
-			EventType:  "system",
+			EventType:  audit.EventSystem,
 			Module:     "backup",
 			Action:     "backup",
-			Outcome:    "success",
+			Outcome:    audit.OutcomeSuccess,
 			ActorID:    ownerID,
 			ActorName:  actor,
 			TargetType: "backup",
@@ -238,10 +233,10 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 	if h.rec != nil {
 		s := ctxutil.Session(r.Context())
 		if err := h.rec.Record(r.Context(), audit.Event{
-			EventType:  "authorization",
+			EventType:  audit.EventAuthorization,
 			Module:     "backup",
 			Action:     "download",
-			Outcome:    "success",
+			Outcome:    audit.OutcomeSuccess,
 			ActorID:    s.UserID,
 			ActorName:  s.Username,
 			TargetType: "backup",
@@ -278,10 +273,10 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	if h.rec != nil {
 		s := ctxutil.Session(r.Context())
 		if err := h.rec.Record(r.Context(), audit.Event{
-			EventType:  "authorization",
+			EventType:  audit.EventAuthorization,
 			Module:     "backup",
 			Action:     "delete",
-			Outcome:    "success",
+			Outcome:    audit.OutcomeSuccess,
 			ActorID:    s.UserID,
 			ActorName:  s.Username,
 			TargetType: "backup",

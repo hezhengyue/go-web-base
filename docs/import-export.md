@@ -275,7 +275,8 @@ if err := cw.Flush(); err != nil { /* 记日志，此时响应已经开始，不
 路径：`internal/platform/jobs/jobs.go`、`manager.go`。
 
 它不是任务中心，也不是调度器：没有历史查询、没有重试、没有持久化，只回答
-"这个任务跑到哪了、成了多少、错在哪几行"。
+"这个任务跑到哪了、成了多少、错在哪几行"。进程重启后进度会丢失；需要崩溃后
+恢复的业务必须自建数据库任务表或 Outbox，不能把 jobs 当持久化队列。
 
 ### 业务侧用法
 
@@ -285,10 +286,10 @@ if err := cw.Flush(); err != nil { /* 记日志，此时响应已经开始，不
 id, err := h.jobs.Start("persons", ownerID, total)
 if errors.Is(err, jobs.ErrTooManyRunning) { /* 429 或提示稍后再试 */ }
 
-// 2) 起 goroutine 跑真正的导入
-go func() {
-    // 必须 recover：goroutine 里未捕获的 panic 会直接杀掉整个进程，
-    // 不只是这个任务失败。recover 之后记得把任务标失败。
+// 2) 通过注入的 worker.Runner 起后台任务；不得用裸 go func 绕过生命周期。
+// 服务停止后 Go 返回 false，必须把任务标失败并拒绝本次操作。
+if !h.workers.Go(func(ctx context.Context) {
+    // 仍要 recover：worker 里未捕获的 panic 只影响当前任务，但必须把任务标失败。
     defer func() {
         if rec := recover(); rec != nil {
             _ = h.jobs.Fail(id, fmt.Sprintf("导入异常：%v", rec))
@@ -301,6 +302,9 @@ go func() {
         {Key: "skipped", Label: "跳过"},
     }
     for i, row := range rows {
+        if ctx.Err() != nil {
+            break
+        }
         if msg := validate(row); msg != "" {
             _ = h.jobs.AddError(id, row.Line, msg)
             stats[2].Value++
@@ -315,9 +319,15 @@ go func() {
             _ = h.jobs.SetStats(id, stats)
         }
     }
+    if ctx.Err() != nil {
+        _ = h.jobs.Fail(id, "服务停止，导入未完成")
+        return
+    }
     _ = h.jobs.SetStats(id, stats)
     _ = h.jobs.Finish(id)
-}()
+}) {
+    _ = h.jobs.Fail(id, "服务正在停止，无法启动导入")
+}
 ```
 
 ### 幂等创建：StartOnce
@@ -634,7 +644,9 @@ if err != nil {
    detail = {"total":5000,"created":4800,"failed":200}
    ```
 
-   导出一条审计带筛选条件与条数。
+   导出不要只写一条“已完成”：先写 `export`（`phase=started`，筛选条件和条数），
+   响应写完后写 `export_result`（成功 `phase=written` / 失败 `phase=write_failed`）。
+   发起审计失败时必须在写响应前拒绝导出。
 
 2. **逐条业务审计**：如果导入本身会触发真正的业务写库动作（用户批量导入的
    `CreateUserTx` / `DeleteUserTx` 会各写一条 `data_change` 审计），保留这些
@@ -642,10 +654,10 @@ if err != nil {
    可追溯的主体。批次汇总可以作为补充，但不掩盖具体账号的变更记录。
 
 用户模块当前采用第 2 种：逐用户 create/delete 审计保留，暂无额外的批次汇总
-审计；用户导出写一条 `authorization/users/export` 审计（含筛选条件与条数）。
-审计日志自身的导出同样写一条 `authorization/audit/export`，明细包含
-`q`、`event_type`、`outcome`、`from`、`to`、`count`，操作者与请求 ID 在标准
-审计字段里，标准与用户导出一致。
+审计；用户导出写 `authorization/users/export`（开始）和 `export_result`（服务端
+写出结果），明细包含筛选条件、条数、`phase`，操作者与请求 ID 在标准审计字段里。
+审计日志自身的导出同样写 `authorization/audit/export` 与 `export_result`，规则
+完全一致。不要写成“客户端已成功下载”：服务端 Flush 成功不等于客户端保存完成。
 
 ---
 
@@ -901,10 +913,10 @@ lisi,李四,lisi@example.com,
   再拦一次并提示去「系统设置 → 邮件服务」。
 - **SMTP 配置在任务启动前静态校验**：`mail.NewSMTP` 会拦住"有用户名没密码"等
   非法组合；任务开始时把配置做成 `InviteSender` 快照，运行期间改设置不影响本批。
-- **后台 worker 生命周期**：`app.workerGroup` 注册导入 worker，服务停止时先拒绝
-  新任务、再取消运行中任务的 context、等它们退出后才关闭数据库；`runImport`
-  自身带 `defer recover`（兜底建号事务内部的 panic），panic 只标记任务失败，
-  不会带崩整个进程。
+- **后台 worker 生命周期**：`internal/platform/worker.Group` 注册导入 worker，
+  服务停止时先拒绝新任务、再取消运行中任务的 context、等它们退出后才关闭数据库；
+  `runImport` 自身带 `defer recover`（兜底建号事务内部的 panic），panic 只标记
+  任务失败，不会带崩整个进程。
 
 #### 一个无法彻底消除的边界
 

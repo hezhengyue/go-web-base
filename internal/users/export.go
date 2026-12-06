@@ -69,14 +69,15 @@ func (h *Handler) exportUsers(w http.ResponseWriter, r *http.Request) {
 		records = append(records, rec)
 	}
 
-	// 先写审计再发数据：审计失败时直接拒绝本次导出，避免"用户数据已经
-	// 下载、审计表里却没有记录"。查询已经完成，条数在写响应头之前就确定。
+	// 导出分两段记审计：查询和字段格式化都完成后、写响应头之前先记“发起”，
+	// 审计失败就拒绝本次导出；响应写完后单独记“服务端写出结果”，不再把
+	// “已经开始写响应”误标成客户端已成功保存文件。
 	a := h.actor(r)
 	if err := h.rec.Record(r.Context(), audit.Event{
-		EventType:  "authorization",
+		EventType:  audit.EventAuthorization,
 		Module:     "users",
-		Action:     "export",
-		Outcome:    "success",
+		Action:     audit.ActionExport,
+		Outcome:    audit.OutcomeSuccess,
 		ActorID:    a.ID,
 		ActorName:  a.Name,
 		IP:         a.IP,
@@ -87,10 +88,37 @@ func (h *Handler) exportUsers(w http.ResponseWriter, r *http.Request) {
 			"q":      keyword,
 			"status": status,
 			"count":  len(rows),
+			"phase":  audit.ExportPhaseStarted,
 		},
 	}); err != nil {
 		h.backendError(w, r, fmt.Errorf("write users export audit: %w", err))
 		return
+	}
+	recordResult := func(outcome, phase string, writeErr error) {
+		detail := map[string]any{
+			"q":      keyword,
+			"status": status,
+			"count":  len(rows),
+			"phase":  phase,
+		}
+		if writeErr != nil {
+			detail["error"] = writeErr.Error()
+		}
+		if err := h.rec.Record(r.Context(), audit.Event{
+			EventType:  audit.EventAuthorization,
+			Module:     "users",
+			Action:     audit.ActionExportResult,
+			Outcome:    outcome,
+			ActorID:    a.ID,
+			ActorName:  a.Name,
+			IP:         a.IP,
+			UserAgent:  a.UserAgent,
+			RequestID:  a.RequestID,
+			TargetType: "users",
+			Detail:     detail,
+		}); err != nil {
+			h.log.Error("audit users export result", "error", err)
+		}
 	}
 
 	filename := csvx.SanitiseFilename("users-"+time.Now().Format("20060102-150405"), "csv")
@@ -100,14 +128,26 @@ func (h *Handler) exportUsers(w http.ResponseWriter, r *http.Request) {
 	cw, err := csvx.NewWriter(w, csvx.WriterOptions{})
 	if err != nil {
 		h.log.Error("users export writer", "error", err)
+		recordResult(audit.OutcomeFailure, audit.ExportPhaseFailed, err)
 		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		return
 	}
-	_ = cw.Write(userSchema.ExportHeaders())
+	var writeErr error
+	if err := cw.Write(userSchema.ExportHeaders()); err != nil {
+		writeErr = err
+	}
 	for _, rec := range records {
-		_ = cw.Write(rec)
+		if err := cw.Write(rec); err != nil && writeErr == nil {
+			writeErr = err
+		}
 	}
-	if err := cw.Flush(); err != nil {
-		h.log.Error("users export write", "error", err)
+	if err := cw.Flush(); err != nil && writeErr == nil {
+		writeErr = err
 	}
+	if writeErr != nil {
+		h.log.Error("users export write", "error", writeErr)
+		recordResult(audit.OutcomeFailure, audit.ExportPhaseFailed, writeErr)
+		return
+	}
+	recordResult(audit.OutcomeSuccess, audit.ExportPhaseWritten, nil)
 }

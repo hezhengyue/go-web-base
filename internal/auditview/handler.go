@@ -211,46 +211,10 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	}
 	names := h.resolveTargets(r.Context(), rows)
 
-	// 先留痕再发数据：审计写失败时返回错误，不能让审计日志已经下载出去、
-	// 库里却没有这次导出记录。查询已完成，条数此时是确定的。
-	if h.rec != nil {
-		s := ctxutil.Session(r.Context())
-		if err := h.rec.Record(r.Context(), audit.Event{
-			EventType: "authorization",
-			Module:    "audit",
-			Action:    "export",
-			Outcome:   "success",
-			ActorID:   s.UserID,
-			ActorName: s.Username,
-			IP:        ctxutil.ClientIP(r.Context()),
-			UserAgent: r.UserAgent(),
-			RequestID: ctxutil.RequestID(r.Context()),
-			Detail: map[string]any{
-				"q":          q,
-				"event_type": eventType,
-				"outcome":    outcome,
-				"from":       values.Get("from"),
-				"to":         values.Get("to"),
-				"count":      len(rows),
-			},
-		}); err != nil {
-			h.log.Error("audit audit export", "error", err)
-			httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
-			return
-		}
-	}
-
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition",
-		`attachment; filename="audit-`+time.Now().Format("20060102-150405")+`.csv"`)
-	w.Header().Set("Cache-Control", "no-store")
-	cw, err := csvx.NewWriter(w, csvx.WriterOptions{})
-	if err != nil {
-		h.log.Error("audit export writer", "error", err)
-		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
-		return
-	}
-	_ = cw.Write([]string{"时间", "事件类型", "模块", "动作", "结果", "操作者", "来源IP", "目标类型", "目标", "明细"})
+	// 先把整张表格式化完，再写“发起”审计，最后才发响应。这样格式错误不会
+	// 留下一条“已导出”的假记录，审计失败也能在响应开始前拒绝。
+	records := make([][]string, 0, len(rows)+1)
+	records = append(records, []string{"时间", "事件类型", "模块", "动作", "结果", "操作者", "来源IP", "目标类型", "目标", "明细"})
 	for _, row := range rows {
 		target := ""
 		if row.TargetType != "" {
@@ -259,7 +223,7 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 				target += " " + name
 			}
 		}
-		_ = cw.Write([]string{
+		records = append(records, []string{
 			time.Unix(row.CreatedAt, 0).Format("2006-01-02 15:04:05"),
 			labels.EventType(row.EventType),
 			labels.ModuleFor(row.EventType, row.Module),
@@ -272,7 +236,74 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 			labels.Detail(row.Detail),
 		})
 	}
-	if err := cw.Flush(); err != nil {
-		h.log.Error("audit export write", "error", err)
+
+	s := ctxutil.Session(r.Context())
+	outcomeFilter := outcome
+	record := func(action, outcome, phase string, writeErr error) error {
+		if h.rec == nil {
+			return nil
+		}
+		detail := map[string]any{
+			"q":          q,
+			"event_type": eventType,
+			"outcome":    outcomeFilter,
+			"from":       values.Get("from"),
+			"to":         values.Get("to"),
+			"count":      len(rows),
+			"phase":      phase,
+		}
+		if writeErr != nil {
+			detail["error"] = writeErr.Error()
+		}
+		return h.rec.Record(r.Context(), audit.Event{
+			EventType: audit.EventAuthorization,
+			Module:    "audit",
+			Action:    action,
+			Outcome:   outcome,
+			ActorID:   s.UserID,
+			ActorName: s.Username,
+			IP:        ctxutil.ClientIP(r.Context()),
+			UserAgent: r.UserAgent(),
+			RequestID: ctxutil.RequestID(r.Context()),
+			Detail:    detail,
+		})
+	}
+	if err := record(audit.ActionExport, audit.OutcomeSuccess, audit.ExportPhaseStarted, nil); err != nil {
+		h.log.Error("audit audit export", "error", err)
+		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition",
+		`attachment; filename="audit-`+time.Now().Format("20060102-150405")+`.csv"`)
+	w.Header().Set("Cache-Control", "no-store")
+	cw, err := csvx.NewWriter(w, csvx.WriterOptions{})
+	if err != nil {
+		h.log.Error("audit export writer", "error", err)
+		if err := record(audit.ActionExportResult, audit.OutcomeFailure, audit.ExportPhaseFailed, err); err != nil {
+			h.log.Error("audit audit export result", "error", err)
+		}
+		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
+		return
+	}
+	var writeErr error
+	for _, rec := range records {
+		if err := cw.Write(rec); err != nil && writeErr == nil {
+			writeErr = err
+		}
+	}
+	if err := cw.Flush(); err != nil && writeErr == nil {
+		writeErr = err
+	}
+	if writeErr != nil {
+		h.log.Error("audit export write", "error", writeErr)
+		if err := record(audit.ActionExportResult, audit.OutcomeFailure, audit.ExportPhaseFailed, writeErr); err != nil {
+			h.log.Error("audit audit export result", "error", err)
+		}
+		return
+	}
+	if err := record(audit.ActionExportResult, audit.OutcomeSuccess, audit.ExportPhaseWritten, nil); err != nil {
+		h.log.Error("audit audit export result", "error", err)
 	}
 }

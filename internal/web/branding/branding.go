@@ -64,10 +64,14 @@ func ContentType(name string) string {
 
 // NormalizeExt 把用户上传文件的后缀收敛成白名单里的写法，并给 .jpeg 存成
 // .jpg（两者 MIME 相同，统一后缀便于排障）。返回空串表示不支持该类型。
+// SVG 仍保留在 contentTypes 里用于兼容已有文件，但不再接受新上传。
 func NormalizeExt(filename string) string {
 	ext := strings.ToLower(filepath.Ext(filename))
 	if ext == ".jpeg" {
 		return ".jpg"
+	}
+	if ext == ".svg" {
+		return ""
 	}
 	if _, ok := contentTypes[ext]; ok {
 		return ext

@@ -19,6 +19,7 @@ import (
 	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/session"
 	"goweb/internal/platform/settings"
+	"goweb/internal/platform/worker"
 	"goweb/internal/store"
 	"goweb/internal/web/components"
 	"goweb/internal/web/flash"
@@ -40,7 +41,7 @@ type Handler struct {
 	// 批量导入依赖：任务管理器、邮件投递器、设置缓存、后台 worker 生命周期。
 	// 都由 app 注入，缺任意一个时导入入口会明确报错，而不是退化成"悄悄不工作"。
 	jobs     *jobs.Manager
-	workers  WorkerRunner
+	workers  worker.Runner
 	settings *settings.Store
 }
 

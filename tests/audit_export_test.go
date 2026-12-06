@@ -107,4 +107,14 @@ func TestAuditExportCSV(t *testing.T) {
 			t.Fatalf("detail = %q, want %s", detail, want)
 		}
 	}
+
+	var resultDetail, resultOutcome string
+	if err := db.QueryRowContext(ctx, `SELECT detail, outcome FROM audit_logs
+		WHERE event_type = 'authorization' AND module = 'audit' AND action = 'export_result'
+		ORDER BY id DESC LIMIT 1`).Scan(&resultDetail, &resultOutcome); err != nil {
+		t.Fatalf("audit export result row missing: %v", err)
+	}
+	if resultOutcome != "success" || !strings.Contains(resultDetail, `"phase":"written"`) {
+		t.Fatalf("result audit = outcome %q detail %q", resultOutcome, resultDetail)
+	}
 }

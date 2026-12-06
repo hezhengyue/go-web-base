@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"log/slog"
 	"net"
@@ -13,6 +14,7 @@ import (
 
 	"goweb/internal/config"
 	"goweb/internal/platform/database"
+	"goweb/internal/platform/worker"
 )
 
 // 收到停止信号时 runCtx 会立刻 Done。若 BaseContext 返回 runCtx，所有在途
@@ -126,5 +128,53 @@ func TestRunKeepsInflightRequestContextAlive(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return after shutdown")
+	}
+}
+
+// Close 必须先停 worker、等它退出，再关数据库；否则 worker 收尾时的最后一次
+// 查询会打到已经释放的连接上。
+func TestCloseWaitsForWorkersBeforeClosingDB(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	g := worker.NewGroup()
+	rt := &Runtime{db: db, workers: g}
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	release := make(chan struct{})
+	workerErr := make(chan error, 1)
+	if !g.Go(func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		<-release
+		workerErr <- db.Ping()
+	}) {
+		t.Fatal("worker was not accepted")
+	}
+	<-started
+
+	closed := make(chan error, 1)
+	go func() { closed <- rt.Close() }()
+	<-cancelled
+	select {
+	case <-closed:
+		t.Fatal("Close returned before the worker exited")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not return")
+	}
+	if err := <-workerErr; err != nil {
+		t.Fatalf("worker saw a closed database: %v", err)
 	}
 }

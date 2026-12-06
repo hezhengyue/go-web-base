@@ -22,6 +22,7 @@ import (
 	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/settings"
+	"goweb/internal/platform/worker"
 	"goweb/internal/store"
 	"goweb/internal/web/httpx"
 )
@@ -77,22 +78,16 @@ type Notifier interface {
 	SendInvite(ctx context.Context, in Invite) error
 }
 
-// WorkerRunner 是后台任务的启动入口。服务停止后 Go 返回 false，调用方应
-// 拒绝启动新任务，而不是用 `go` 直接绕过生命周期管理。
-type WorkerRunner interface {
-	Go(fn func(context.Context)) bool
+// WithWorkers 注入通用后台 worker 生命周期：服务停止时不再接收新导入，并
+// 等待正在跑的导入退出后再关闭数据库。业务模块不得自己起裸 goroutine 绕过它。
+func (h *Handler) WithWorkers(w worker.Runner) *Handler {
+	h.workers = w
+	return h
 }
 
 // WithJobs 注入任务管理器；没有任务管理器时批量导入直接报错，不静默退化。
 func (h *Handler) WithJobs(m *jobs.Manager) *Handler {
 	h.jobs = m
-	return h
-}
-
-// WithWorkers 注入后台 worker 生命周期：服务停止时不再接收新导入，并等待
-// 正在跑的导入退出后再关闭数据库。
-func (h *Handler) WithWorkers(w WorkerRunner) *Handler {
-	h.workers = w
 	return h
 }
 

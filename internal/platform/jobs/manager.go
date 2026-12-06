@@ -65,7 +65,9 @@ type task struct {
 	updated time.Time
 }
 
-// Manager 是并发安全的任务表。
+// Manager 是并发安全的任务表。它只保存进程内状态：进程重启或崩溃后进度、
+// 结果和幂等键都会丢失，不负责断点续跑、重试或调度。需要重启恢复的业务必须
+// 自建数据库任务表/Outbox，不要把它当持久化队列。
 type Manager struct {
 	mu         sync.RWMutex
 	tasks      map[string]*task

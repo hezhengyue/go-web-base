@@ -154,8 +154,8 @@ func RequireAdmin(sm *session.Manager, rec *audit.Recorder) func(http.Handler) h
 			if !s.IsAdmin() {
 				if rec != nil {
 					_ = rec.Record(r.Context(), audit.Event{
-						EventType: "authorization", Module: "auth", Action: "access",
-						Outcome: "failure", ActorID: s.UserID, ActorName: s.Username,
+						EventType: audit.EventAuthorization, Module: "auth", Action: "access",
+						Outcome: audit.OutcomeFailure, ActorID: s.UserID, ActorName: s.Username,
 						TargetType: "route", TargetID: r.URL.Path, UserAgent: r.UserAgent(),
 					})
 				}
@@ -194,8 +194,8 @@ func Require(sm *session.Manager, rec *audit.Recorder, permission string) func(h
 			if permission != "" && !s.HasPermission(permission) {
 				if rec != nil {
 					_ = rec.Record(r.Context(), audit.Event{
-						EventType: "authorization", Module: "auth", Action: "access",
-						Outcome: "failure", ActorID: s.UserID, ActorName: s.Username,
+						EventType: audit.EventAuthorization, Module: "auth", Action: "access",
+						Outcome: audit.OutcomeFailure, ActorID: s.UserID, ActorName: s.Username,
 						TargetType: "route", TargetID: r.URL.Path, UserAgent: r.UserAgent(),
 					})
 				}
