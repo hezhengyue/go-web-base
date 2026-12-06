@@ -21,6 +21,7 @@ import (
 // Sentinel errors map cleanly onto 4xx responses.
 var (
 	ErrDuplicateUsername = errors.New("用户名已存在")
+	ErrDuplicateEmail    = errors.New("邮箱已被其他账号使用")
 	ErrUnknownRole       = errors.New("所选角色不存在")
 	ErrInvalidPassword   = errors.New("当前密码不正确")
 	ErrPasswordMismatch  = errors.New("两次输入的新密码不一致")
@@ -169,7 +170,10 @@ func assignableRole(ctx context.Context, qt *store.Queries, actor Actor, roleID 
 type CreateUserInput struct {
 	Username    string
 	DisplayName string
-	Password    string
+	// Email 是收件地址，可为空；非空时全局唯一。批量导入要求必填，因为
+	// 初始密码只通过邮件下发。
+	Email    string
+	Password string
 	// RoleID 是建号时同时分配的角色主键，0 表示暂不分配。
 	RoleID int64
 	// SkipFirstLoginChange 为 true 表示这个账号拿到的是长期密码，不强制
@@ -193,12 +197,23 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if err := security.ValidateDisplayName(in.DisplayName); err != nil {
 		return 0, fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
+	if err := security.ValidateEmail(in.Email); err != nil {
+		return 0, fmt.Errorf("%w：%v", ErrInvalidInput, err)
+	}
 	in.Username = security.NormaliseUsername(in.Username)
 	in.DisplayName = strings.TrimSpace(in.DisplayName)
+	in.Email = security.NormaliseEmail(in.Email)
 	if _, err := q.GetUserByUsername(ctx, in.Username); err == nil {
 		return 0, ErrDuplicateUsername
 	} else if !dberr.IsNotFound(err) {
 		return 0, fmt.Errorf("check username: %w", err)
+	}
+	if in.Email != "" {
+		if _, err := q.GetUserByEmail(ctx, in.Email); err == nil {
+			return 0, ErrDuplicateEmail
+		} else if !dberr.IsNotFound(err) {
+			return 0, fmt.Errorf("check email: %w", err)
+		}
 	}
 	hash, err := security.HashPassword(in.Password)
 	if err != nil {
@@ -227,7 +242,7 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		mustChange = 0
 	}
 	user, err := qt.CreateUser(ctx, store.CreateUserParams{
-		Username: in.Username, DisplayName: in.DisplayName,
+		Username: in.Username, DisplayName: in.DisplayName, Email: in.Email,
 		// 应对「管理员设置的是临时密码」：默认首次登录必须改密，和初始化
 		// 管理员、管理员重置密码保持同一套规则；设置页可关掉这个强制。
 		PasswordHash: hash, Status: "active", MustChangePassword: mustChange,
@@ -235,6 +250,11 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	})
 	if err != nil {
 		if dberr.IsUnique(err) {
+			// users 上有两个唯一约束：用户名和（非空的）邮箱。邮箱唯一索引
+			// 的名字直接写在错误里，用它区分是哪一条冲突。
+			if strings.Contains(err.Error(), "idx_users_email_unique") {
+				return 0, ErrDuplicateEmail
+			}
 			return 0, ErrDuplicateUsername
 		}
 		return 0, fmt.Errorf("insert user: %w", err)
@@ -259,16 +279,20 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	return user.ID, nil
 }
 
-// UpdateProfileTx 修改用户资料（目前只有显示名），事务内写审计。
+// UpdateProfileTx 修改用户资料（显示名与邮箱），事务内写审计。
 func UpdateProfileTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
-	userID int64, displayName string, actor Actor) error {
+	userID int64, displayName, email string, actor Actor) error {
 	if err := requireUserWrite(actor); err != nil {
 		return err
 	}
 	if err := security.ValidateDisplayName(displayName); err != nil {
 		return fmt.Errorf("%w：%v", ErrInvalidInput, err)
 	}
+	if err := security.ValidateEmail(email); err != nil {
+		return fmt.Errorf("%w：%v", ErrInvalidInput, err)
+	}
 	displayName = strings.TrimSpace(displayName)
+	email = security.NormaliseEmail(email)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin update profile: %w", err)
@@ -285,17 +309,27 @@ func UpdateProfileTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 	if _, err := guardTarget(ctx, qt, actor, userID); err != nil {
 		return err
 	}
-	if err := qt.UpdateUserDisplayName(ctx, store.UpdateUserDisplayNameParams{
-		DisplayName: displayName, UpdatedAt: time.Now().Unix(), ID: userID,
+	if email != "" {
+		if other, err := qt.GetUserByEmail(ctx, email); err == nil && other.ID != userID {
+			return ErrDuplicateEmail
+		} else if err != nil && !dberr.IsNotFound(err) {
+			return fmt.Errorf("check email: %w", err)
+		}
+	}
+	if err := qt.UpdateUserProfile(ctx, store.UpdateUserProfileParams{
+		DisplayName: displayName, Email: email, UpdatedAt: time.Now().Unix(), ID: userID,
 	}); err != nil {
-		return fmt.Errorf("update display name: %w", err)
+		if dberr.IsUnique(err) {
+			return ErrDuplicateEmail
+		}
+		return fmt.Errorf("update profile: %w", err)
 	}
 	if err := audit.New(qt, log).Record(ctx, audit.Event{
 		EventType: "data_change", Module: "users", Action: "update", Outcome: "success",
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
 		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,
-		Detail: map[string]any{"username": user.Username, "display_name": displayName},
+		Detail: map[string]any{"username": user.Username, "display_name": displayName, "email": email},
 	}); err != nil {
 		return fmt.Errorf("audit update profile: %w", err)
 	}

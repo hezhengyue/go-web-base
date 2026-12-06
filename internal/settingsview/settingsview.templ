@@ -15,7 +15,7 @@ import (
 //
 // 所有输入框和图片文件都通过 form="settings-form" 归属到同一个 multipart
 // 表单：选图、清除图片和文字配置一起提交，只有点「保存设置」才会生效。
-templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
+templ Form(csrf string, items []settings.Item, canWrite bool, message string, mailTestTo string) {
 	<h1>系统设置</h1>
 	<script src={ static.Asset("settings.js") } defer></script>
 	<div class="settings-shell">
@@ -50,6 +50,27 @@ templ Form(csrf string, items []settings.Item, canWrite bool, message string) {
 					</div>
 				</section>
 			}
+			<section class="card settings-group">
+				<div class="settings-group-head">
+					<h2>测试发信</h2>
+					<p class="muted">用上面已保存的 SMTP 配置发送一封测试邮件。</p>
+				</div>
+				if canWrite {
+					<form method="post" action="/admin/settings/mail/test">
+						<input type="hidden" name="_csrf" value={ csrf }/>
+						<div class="setting">
+							<label for="mail_test_to">收件地址</label>
+							<div class="mail-test-row">
+								<input id="mail_test_to" name="to" type="text" inputmode="email" autocomplete="email" spellcheck="false" placeholder="you@example.com" value={ mailTestTo }/>
+								<button type="submit" class="secondary">发送测试邮件</button>
+							</div>
+							<p class="setting-help">请先点底部「保存设置」保存邮箱配置，再测试发送；未保存的改动不会参与本次测试。</p>
+						</div>
+					</form>
+				} else {
+					<p class="muted">当前账号没有 settings:write，不能发送测试邮件。</p>
+				}
+			</section>
 			<div class="card settings-savebar">
 				<div class="settings-savebar-text">
 					<strong>保存设置</strong>

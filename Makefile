@@ -9,6 +9,16 @@ GOEXE     := $(shell go env GOEXE)
 BINARY    := bin/server$(GOEXE)
 export PATH := $(TOOLS_DIR):$(PATH)
 
+# Windows 上系统临时目录可能禁止执行 go test 刚编译出的 .test.exe
+# （fork/exec ...: Access is denied）。把 Go 的临时目录放进项目内即可绕过：
+#   make test GOTMPDIR=./.gotmp
+# .gotmp/ 已被 .gitignore 忽略；Linux / macOS 不需要设置。
+ifneq ($(strip $(GOTMPDIR)),)
+# 相对路径按项目根解析，避免 Go 在各包的临时工作目录下找不到它。
+GOTMPDIR := $(abspath $(GOTMPDIR))
+export GOTMPDIR
+endif
+
 .PHONY: all setup-tools assets gen build build-linux build-windows test test-race tidy run fmt vet clean
 
 all: gen build test
@@ -56,6 +66,7 @@ build-windows:
 ## On hosts without a C compiler (CGO/race unavailable) it falls back to a
 ## normal run and says so; CI images with gcc always take the -race path.
 test:
+	@if [ -n "$(GOTMPDIR)" ]; then mkdir -p "$(GOTMPDIR)"; fi
 	@if [ "$$(go env CGO_ENABLED)" = "1" ] && command -v gcc >/dev/null 2>&1; then \
 		go test -race ./...; \
 	else \

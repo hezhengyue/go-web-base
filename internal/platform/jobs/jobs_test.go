@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func newTestManager(opt Options) (*Manager, *fakeClock) {
@@ -230,6 +232,51 @@ func TestErrorsAreCapped(t *testing.T) {
 	}
 }
 
+// 单条错误消息必须有长度上限：业务把整行异常 CSV 塞进 message 时，
+// 不能靠 MaxErrors 的条数上限兜住内存。行号和错误总数不受影响。
+func TestErrorMessageIsClipped(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	id, _ := m.Start("persons", 1, 10)
+
+	long := strings.Repeat("错", MaxErrorMessageRunes*5)
+	if err := m.AddError(id, 7, long); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddError(id, 8, "短消息"); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := m.Lookup(id, 1)
+	if len(snap.Errors) != 2 || snap.ErrorTotal != 2 {
+		t.Fatalf("errors = %d total = %d, want 2/2", len(snap.Errors), snap.ErrorTotal)
+	}
+	clipped := snap.Errors[0]
+	if got := utf8.RuneCountInString(clipped.Message); got != MaxErrorMessageRunes {
+		t.Fatalf("message runes = %d, want %d", got, MaxErrorMessageRunes)
+	}
+	if !utf8.ValidString(clipped.Message) || !strings.HasSuffix(clipped.Message, "…") {
+		t.Fatalf("clipped message is not a valid UTF-8 prefix: %q", clipped.Message[:32])
+	}
+	if clipped.Line != 7 {
+		t.Fatalf("line = %d, want 7", clipped.Line)
+	}
+	if snap.Errors[1].Message != "短消息" {
+		t.Fatalf("short message was modified: %q", snap.Errors[1].Message)
+	}
+
+	// Fail 走同一套限制。
+	id2, _ := m.Start("persons", 1, 10)
+	if err := m.Fail(id2, strings.Repeat("失", MaxErrorMessageRunes*3)); err != nil {
+		t.Fatal(err)
+	}
+	failed, _ := m.Lookup(id2, 1)
+	if len(failed.Errors) != 1 || failed.ErrorTotal != 1 {
+		t.Fatalf("fail errors = %d total = %d, want 1/1", len(failed.Errors), failed.ErrorTotal)
+	}
+	if got := utf8.RuneCountInString(failed.Errors[0].Message); got != MaxErrorMessageRunes {
+		t.Fatalf("fail message runes = %d, want %d", got, MaxErrorMessageRunes)
+	}
+}
+
 func TestProgressIsClamped(t *testing.T) {
 	m, _ := newTestManager(Options{})
 	id, _ := m.Start("persons", 1, 10)
@@ -314,4 +361,146 @@ func TestConcurrentUpdates(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+// total=0 表示总量未知：done 只保证非负，可以一直累加。
+func TestProgressWithoutTotalKeepsCounting(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	id, err := m.Start("persons", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Progress(id, 7); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ := m.Lookup(id, 1); snap.Done != 7 {
+		t.Fatalf("done = %d, want 7", snap.Done)
+	}
+	if err := m.Progress(id, 120); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := m.Lookup(id, 1)
+	if snap.Done != 120 {
+		t.Fatalf("done = %d, want 120", snap.Done)
+	}
+	if snap.Percent() != 0 {
+		t.Fatalf("percent = %d, want 0 when total is unknown", snap.Percent())
+	}
+	if err := m.Progress(id, -3); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ := m.Lookup(id, 1); snap.Done != 0 {
+		t.Fatalf("done = %d, want 0", snap.Done)
+	}
+}
+
+func TestStartOnceReturnsExistingTask(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	id1, created1, err := m.StartOnce("persons", 7, "upload-1", 100)
+	if err != nil || !created1 {
+		t.Fatalf("first StartOnce = %q created=%v err=%v", id1, created1, err)
+	}
+	id2, created2, err := m.StartOnce("persons", 7, "upload-1", 100)
+	if err != nil || created2 || id2 != id1 {
+		t.Fatalf("second StartOnce = %q created=%v err=%v, want %q created=false", id2, created2, err, id1)
+	}
+	// 不同 owner 不共享幂等键。
+	if id, created, err := m.StartOnce("persons", 8, "upload-1", 100); err != nil || !created || id == id1 {
+		t.Fatalf("other owner = %q created=%v err=%v", id, created, err)
+	}
+	// 不同 key 允许并发创建。
+	if id, created, err := m.StartOnce("persons", 7, "upload-2", 100); err != nil || !created || id == id1 {
+		t.Fatalf("other key = %q created=%v err=%v", id, created, err)
+	}
+	// 结束后 TTL 内仍然复用，业务不会重复跑同一份文件。
+	if err := m.Finish(id1); err != nil {
+		t.Fatal(err)
+	}
+	id3, created3, err := m.StartOnce("persons", 7, "upload-1", 100)
+	if err != nil || created3 || id3 != id1 {
+		t.Fatalf("after finish = %q created=%v err=%v, want %q created=false", id3, created3, err, id1)
+	}
+}
+
+func TestStartOnceKeyReleasedAfterTTL(t *testing.T) {
+	m, clock := newTestManager(Options{TTL: time.Minute})
+	id1, _, err := m.StartOnce("persons", 1, "k", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Finish(id1); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if removed := m.Purge(); removed != 1 {
+		t.Fatalf("purge removed %d, want 1", removed)
+	}
+	if len(m.idem) != 0 {
+		t.Fatalf("idem map not cleaned: %v", m.idem)
+	}
+	id2, created, err := m.StartOnce("persons", 1, "k", 10)
+	if err != nil || !created || id2 == id1 {
+		t.Fatalf("after TTL = %q created=%v err=%v", id2, created, err)
+	}
+}
+
+func TestStartOnceEmptyKeyAlwaysCreates(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	id1, created1, err := m.StartOnce("persons", 1, "", 0)
+	if err != nil || !created1 {
+		t.Fatalf("first = %q created=%v err=%v", id1, created1, err)
+	}
+	id2, created2, err := m.StartOnce("persons", 1, "", 0)
+	if err != nil || !created2 || id2 == id1 {
+		t.Fatalf("second = %q created=%v err=%v, want a new task", id2, created2, err)
+	}
+}
+
+// 总量是业务算出来的真实行数，不能因为超过某个"人为上限"被静默改小，
+// 否则 done 永远到不了 total，任务看起来永远跑不完。
+func TestStartKeepsLargeTotal(t *testing.T) {
+	m, _ := newTestManager(Options{})
+	const total = 20_000_000
+	id, err := m.Start("persons", 1, total)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, ok := m.Lookup(id, 1)
+	if !ok {
+		t.Fatal("task missing")
+	}
+	if snap.Total != total {
+		t.Fatalf("total = %d, want %d (must not be clamped)", snap.Total, total)
+	}
+	if err := m.Progress(id, total); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ := m.Lookup(id, 1); snap.Percent() != 100 {
+		t.Fatalf("percent = %d, want 100", snap.Percent())
+	}
+}
+
+// Done*100 在 32 位 int 上会溢出；百分比必须在 int 范围内得到正确结果。
+func TestPercentDoesNotOverflowOnLargeNumbers(t *testing.T) {
+	cases := []struct {
+		name  string
+		total int
+		done  int
+		want  int
+	}{
+		{"almost done", 2_000_000_000, 1_999_999_999, 99},
+		{"exactly done", 2_000_000_000, 2_000_000_000, 100},
+		{"half", 2_000_000_000, 1_000_000_000, 50},
+		{"nothing", 2_000_000_000, 0, 0},
+		{"done beyond total", 2_000_000_000, 3, 0},
+		{"done far beyond total", 1, int(^uint(0) >> 1), 100},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := Snapshot{Total: tc.total, Done: tc.done, Status: StatusRunning}
+			if got := snap.Percent(); got != tc.want {
+				t.Fatalf("Percent(%d/%d) = %d, want %d", tc.done, tc.total, got, tc.want)
+			}
+		})
+	}
 }

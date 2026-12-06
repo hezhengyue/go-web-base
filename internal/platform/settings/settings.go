@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"path"
 	"regexp"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"goweb/internal/platform/audit"
+	"goweb/internal/platform/mail"
 	"goweb/internal/platform/security"
 	"goweb/internal/store"
 )
@@ -76,6 +78,7 @@ const (
 	GroupPassword = "口令策略"
 	GroupSession  = "会话安全"
 	GroupAudit    = "审计日志"
+	GroupMail     = "邮件服务"
 )
 
 var definitions = []Definition{
@@ -191,6 +194,65 @@ var definitions = []Definition{
 		Max:     3650,
 		Default: "180",
 		Group:   GroupAudit,
+	},
+	{
+		Key: "mail_enabled", Label: "启用邮件发送",
+		Help:    "关闭时不会发送任何邮件；批量导入账号也会跳过发信并记为失败行。",
+		Kind:    KindBool,
+		Default: "0",
+		Group:   GroupMail,
+	},
+	{
+		Key: "smtp_host", Label: "SMTP 服务器",
+		Help:     "企业邮箱的 SMTP 地址，例如 smtp.exmail.qq.com。",
+		Kind:     KindText,
+		MaxRunes: 255,
+		Group:    GroupMail,
+	},
+	{
+		Key: "smtp_port", Label: "SMTP 端口",
+		Help:    "465 使用隐式 TLS，其它端口（常用 587）强制 STARTTLS；服务器不支持时拒绝发送，不会降级成明文。",
+		Kind:    KindInt,
+		Min:     1,
+		Max:     65535,
+		Default: "587",
+		Group:   GroupMail,
+	},
+	{
+		Key: "smtp_username", Label: "SMTP 用户名",
+		Help:     "留空表示不认证（仅限内网中继）。",
+		Kind:     KindText,
+		MaxRunes: 255,
+		Group:    GroupMail,
+	},
+	{
+		Key: "smtp_password", Label: "SMTP 密码 / 授权码",
+		Help:     "只保存不回显；留空表示保持现有密码。数据库文件本身是凭据边界，请保证 data/ 目录权限。",
+		Kind:     KindSecret,
+		MaxRunes: 255,
+		Group:    GroupMail,
+	},
+	{
+		Key: "smtp_from", Label: "发件人地址",
+		Help:     "必须与 SMTP 账号匹配，否则企业邮箱会拒信，例如 noreply@example.com。",
+		Kind:     KindText,
+		MaxRunes: 255,
+		Group:    GroupMail,
+	},
+	{
+		Key: "smtp_from_name", Label: "发件人名称",
+		Help:     "收件人看到的发件人显示名，留空只用地址。",
+		Kind:     KindText,
+		MaxRunes: 64,
+		Default:  "账号通知",
+		Group:    GroupMail,
+	},
+	{
+		Key: "site_base_url", Label: "站点访问地址",
+		Help:     "用于邮件里的登录链接，例如 https://gw.example.com。留空时邮件只写相对路径 /login。",
+		Kind:     KindText,
+		MaxRunes: 255,
+		Group:    GroupMail,
 	},
 }
 
@@ -435,6 +497,33 @@ func (s *Store) AuditRetentionDays() int {
 	return s.getIntRange("audit_retention_days", 180, 180, 3650)
 }
 
+// MailEnabled 表示邮件总开关是否打开。
+func (s *Store) MailEnabled() bool { return s.Get("mail_enabled") == "1" }
+
+// SiteBaseURL 返回去掉结尾斜杠的站点地址；未配置时为空，邮件里只写相对路径。
+func (s *Store) SiteBaseURL() string {
+	return strings.TrimRight(strings.TrimSpace(s.Get("site_base_url")), "/")
+}
+
+// SMTPConfig 把邮件配置组装成 mail.Config。未启用或关键项缺失时 ok=false，
+// 调用方应把"邮件未配置"当成业务错误提示，而不是尝试连接一个空地址。
+func (s *Store) SMTPConfig() (mail.Config, bool) {
+	host := strings.TrimSpace(s.Get("smtp_host"))
+	from := strings.TrimSpace(s.Get("smtp_from"))
+	if !s.MailEnabled() || host == "" || from == "" {
+		return mail.Config{}, false
+	}
+	port, err := strconv.Atoi(s.Get("smtp_port"))
+	if err != nil || port <= 0 {
+		port = 587
+	}
+	return mail.Config{
+		Host: host, Port: port,
+		Username: s.Get("smtp_username"), Password: s.Get("smtp_password"),
+		From: from, FromName: s.Get("smtp_from_name"),
+	}, true
+}
+
 func (s *Store) getInt(key string, fallback int) int {
 	n, err := strconv.Atoi(s.Get(key))
 	if err != nil || n < 0 {
@@ -575,6 +664,21 @@ func Update(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 					return nil, fmt.Errorf("%w：新白名单不包含你当前登录的 IP（%s），保存后会把自己锁在外面",
 						ErrInvalidSetting, actor.IP)
 				}
+			}
+		}
+		// 邮件相关的两项在保存时就校验，避免等到第一次发信才发现写错。
+		switch key {
+		case "smtp_from":
+			if err := security.ValidateEmail(v); err != nil {
+				return nil, fmt.Errorf("%w：%s：%v", ErrInvalidSetting, d.Label, err)
+			}
+		case "site_base_url":
+			if v != "" {
+				u, err := url.Parse(v)
+				if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+					return nil, fmt.Errorf("%w：%s需形如 https://gw.example.com", ErrInvalidSetting, d.Label)
+				}
+				v = strings.TrimRight(v, "/")
 			}
 		}
 		normalised[key] = v

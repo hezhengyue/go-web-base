@@ -11,8 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"goweb/internal/platform/ctxutil"
+	"goweb/internal/platform/mail"
+	"goweb/internal/platform/security"
 	"goweb/internal/platform/settings"
 	"goweb/internal/store"
 	"goweb/internal/web/branding"
@@ -20,6 +23,12 @@ import (
 	"goweb/internal/web/httpx"
 	"goweb/internal/web/layouts"
 )
+
+// mailTestTimeout 与 app.maxRouteTimeout 对齐：路由层已把 request context
+// 放宽到 30 秒，这里再设一道 handler 自身的上限，避免这条 handler 被挂到
+// 普通路由时无界等待。它必须小于 http.Server 的 WriteTimeout（40s），
+// 否则发信成功了响应也写不出去。
+const mailTestTimeout = 30 * time.Second
 
 // Handler 提供系统设置的读取、保存与品牌图片上传。
 type Handler struct {
@@ -41,18 +50,58 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /admin/settings", h.form)
 	mux.HandleFunc("POST /admin/settings", h.save)
 	mux.HandleFunc("POST /admin/settings/reset", h.reset)
+	mux.HandleFunc("POST /admin/settings/mail/test", h.mailTest)
 	return mux
 }
 
+// mailTest 用当前保存的 SMTP 配置发一封测试信。它读的是已保存的配置，
+// 不读表单：管理员必须先点「保存设置」，避免出现"测试成功但保存的是旧值"。
+func (h *Handler) mailTest(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	to := strings.TrimSpace(r.PostFormValue("to"))
+	if err := security.ValidateEmail(to); err != nil || to == "" {
+		h.renderForm(w, r, http.StatusBadRequest, h.st.Items(), to, "请填写有效的收件邮箱")
+		return
+	}
+	cfg, ok := h.st.SMTPConfig()
+	if !ok {
+		h.renderForm(w, r, http.StatusBadRequest, h.st.Items(), to, "邮件服务未配置或未启用，请先保存 SMTP 配置")
+		return
+	}
+	sender, err := mail.NewSMTP(cfg)
+	if err != nil {
+		h.renderForm(w, r, http.StatusBadRequest, h.st.Items(), to, "SMTP 配置不完整："+err.Error())
+		return
+	}
+	// 父 ctx 由 UploadPolicy 的 AnyBody 登记放宽到 30 秒。之前这条路由走
+	// 普通表单的 10 秒预算，而 SMTP.Send 用 ctx.Deadline() 设连接时限、ctx
+	// 取消时主动关连接，慢服务器一定在 10 秒被误判成"发送失败"。
+	ctx, cancel := context.WithTimeout(r.Context(), mailTestTimeout)
+	defer cancel()
+	if err := sender.Send(ctx, mail.Message{
+		To:      to,
+		Subject: "SMTP 测试邮件",
+		Text:    "这是一封来自 GoWeb 的测试邮件。收到它说明 SMTP 配置可用。\n",
+	}); err != nil {
+		h.log.Error("send test mail", "error", err)
+		h.renderForm(w, r, http.StatusBadGateway, h.st.Items(), to, "测试邮件发送失败："+err.Error())
+		return
+	}
+	flash.Set(w, "mail_test_sent", ctxutil.Session(r.Context()).SecureCookie)
+	http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)
+}
+
 func (h *Handler) form(w http.ResponseWriter, r *http.Request) {
-	h.renderForm(w, r, http.StatusOK, h.st.Items(), "")
+	h.renderForm(w, r, http.StatusOK, h.st.Items(), "", "")
 }
 
 // renderForm 统一渲染整页表单。校验失败时把用户刚提交的值带回输入框，
 // 避免改了一大段后因为一个小错误被清空。
-func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int, items []settings.Item, message string) {
+func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int, items []settings.Item, mailTestTo, message string) {
 	s := ctxutil.Session(r.Context())
-	view := Form(s.CSRF, items, s.HasPermission("settings:write"), message)
+	view := Form(s.CSRF, items, s.HasPermission("settings:write"), message, mailTestTo)
 	if err := httpx.RenderOr500(w, r, status, layouts.Layout("系统设置", r.URL.Path, s, view)); err != nil {
 		h.log.Error("render settings", "error", err)
 	}
@@ -83,7 +132,7 @@ func submittedItems(items []settings.Item, form url.Values) []settings.Item {
 func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 	// 设置页是一张 multipart 表单：选中的 Logo / 图标和文字配置一起提交。
 	// 兼容旧的 urlencoded 调用方（测试和只改文字的表单），不能让它们 400。
-	isMultipart := strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
+	isMultipart := httpx.IsMultipartForm(r)
 	if isMultipart {
 		if !httpx.ParseMultipartForm(w, r, 8<<20) {
 			return
@@ -127,7 +176,7 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 		newName string
 	}
 	fail := func(message string) {
-		h.renderForm(w, r, http.StatusBadRequest, submittedItems(h.st.Items(), r.PostForm), message)
+		h.renderForm(w, r, http.StatusBadRequest, submittedItems(h.st.Items(), r.PostForm), "", message)
 	}
 
 	// 先把所有图片校验完，再统一落盘和写库：两个图片同时提交时，任意一个
@@ -210,7 +259,7 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 			branding.Remove(h.brandDir, savedName)
 		}
 		if errors.Is(err, settings.ErrInvalidSetting) {
-			h.renderForm(w, r, http.StatusBadRequest, submittedItems(h.st.Items(), r.PostForm), err.Error())
+			h.renderForm(w, r, http.StatusBadRequest, submittedItems(h.st.Items(), r.PostForm), "", err.Error())
 			return
 		}
 		h.log.Error("save settings", "error", err)

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	kservice "github.com/kardianos/service"
 
@@ -219,6 +220,18 @@ func (p *Program) Stop(s kservice.Service) error {
 // being shut down or restarted.
 func (p *Program) Shutdown(s kservice.Service) error { return p.Stop(s) }
 
+// 服务错误日志只作为启动失败的 breadcrumb：单文件上限 256 KiB，超过就截断
+// 重写，避免反复重启时无限增长；单条记录也有上限，防止一个超长 error 自己
+// 就把文件撑爆；LastError 只读末尾一小段。
+const (
+	serviceErrorMaxBytes  = 256 << 10
+	serviceErrorTailBytes = 8 << 10
+	// serviceErrorMaxLineBytes 是单条 breadcrumb 的上限。错误文本往往来自
+	// 底层库（可能带上整段响应体），不截断的话 trim 之后仍会写进一条
+	// 超过文件上限的记录。
+	serviceErrorMaxLineBytes = 64 << 10
+)
+
 // writeServiceError leaves a small breadcrumb for failures that happen before
 // the service logger or the HTTP server is available. 它跑在启动最早阶段，
 // 所以自己也走完整的 data/ 检查（目录、挂载点、文件系统、链接）：目录不可用
@@ -233,13 +246,111 @@ func writeServiceError(cfg config.Config, stage string, err error) {
 		return
 	}
 	path := filepath.Join(cleanDir, "service-error.log")
-	f, openErr := safepath.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600, "服务错误日志")
+	f, openErr := safepath.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600, "服务错误日志")
 	if openErr != nil {
 		return
 	}
 	defer f.Close()
-	fmt.Fprintf(f, "%s pid=%d stage=%s app_dir=%s error=%v\n",
-		time.Now().Format(time.RFC3339), os.Getpid(), stage, cfg.AppDir, err)
+	// 这里没有可用的 logger，写失败只能放弃；但不能在截断失败后继续追加，
+	// 那样文件会重新长过上限。
+	_ = appendServiceError(f, serviceErrorLine(cfg, stage, err))
+}
+
+// serviceErrorLine 格式化一条 breadcrumb：错误文本里的 CR/LF 换成空格，
+// 保证一条错误只占一行，lastLine 读到的永远是完整记录。
+func serviceErrorLine(cfg config.Config, stage string, err error) string {
+	msg := "unknown error"
+	if err != nil {
+		// 先按单条上限砍掉尾巴，再做空白折叠：错误文本可能有几 MB，
+		// 直接 Fields 会切出成百上千万个片段。
+		msg = strings.Join(strings.Fields(truncateBytes(err.Error(), serviceErrorMaxLineBytes)), " ")
+	}
+	if msg == "" {
+		msg = "unknown error"
+	}
+	line := fmt.Sprintf("%s pid=%d stage=%s app_dir=%s error=%s",
+		time.Now().Format(time.RFC3339), os.Getpid(), stage, cfg.AppDir, strings.Join(strings.Fields(msg), " "))
+	// 换行符也算进单条上限：先按 max-1 截断，否则整行会超出 1 字节。
+	return truncateBytes(line, serviceErrorMaxLineBytes-len("\n")) + "\n"
+}
+
+// truncateBytes 把 s 截到不超过 max 字节，截断点回退到 UTF-8 字符边界，
+// 末尾加省略号，避免导出非法 UTF-8。
+func truncateBytes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	const ellipsis = "…"
+	cut := max - len(ellipsis)
+	if cut < 0 {
+		cut = 0
+	}
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + ellipsis
+}
+
+// appendServiceError 截断超限的旧内容后追加一行。任何一步失败都返回错误，
+// 调用方不再继续写，避免文件在错误状态下继续膨胀。
+func appendServiceError(f *os.File, line string) error {
+	if len(line) > serviceErrorMaxBytes {
+		line = truncateBytes(line, serviceErrorMaxBytes-len("\n")) + "\n"
+	}
+	if err := trimServiceErrorLog(f, int64(len(line))); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		return fmt.Errorf("定位服务错误日志末尾: %w", err)
+	}
+	if _, err := f.WriteString(line); err != nil {
+		return fmt.Errorf("写入服务错误日志: %w", err)
+	}
+	return nil
+}
+
+// trimServiceErrorLog 在追加后超过上限时清空文件，只保留接下来写入的这一条。
+// 不做多文件轮转：这里的目标是"不让文件无限长"，不是完整日志归档。
+func trimServiceErrorLog(f *os.File, incoming int64) error {
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("读取服务错误日志大小: %w", err)
+	}
+	if info.Size()+incoming <= serviceErrorMaxBytes {
+		return nil
+	}
+	if err := f.Truncate(0); err != nil {
+		return fmt.Errorf("截断服务错误日志: %w", err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("重置服务错误日志写位置: %w", err)
+	}
+	return nil
+}
+
+// lastLine 从文件末尾读取最多 serviceErrorTailBytes 字节，返回最后一条非空行。
+// 只读尾部，查询成本不随文件历史长度增长。
+func lastLine(f *os.File) string {
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	start := int64(0)
+	if info.Size() > serviceErrorTailBytes {
+		start = info.Size() - serviceErrorTailBytes
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
+	}
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // LastError returns the last breadcrumb written by writeServiceError.
@@ -251,15 +362,7 @@ func LastError(cfg config.Config) string {
 		return ""
 	}
 	defer f.Close()
-	b, err := io.ReadAll(f)
-	if err != nil {
-		return ""
-	}
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(lines) == 0 {
-		return ""
-	}
-	return strings.TrimSpace(lines[len(lines)-1])
+	return lastLine(f)
 }
 
 // serviceWriter adapts kservice.Logger to io.Writer so slog output lands in

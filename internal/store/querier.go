@@ -35,6 +35,7 @@ type Querier interface {
 	GetRoleByCode(ctx context.Context, code string) (Role, error)
 	GetRoleByID(ctx context.Context, id int64) (Role, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash string) (Session, error)
+	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id int64) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
 	InsertRolePermission(ctx context.Context, arg InsertRolePermissionParams) error
@@ -49,15 +50,20 @@ type Querier interface {
 	ListSessionTokenHashesForUser(ctx context.Context, userID int64) ([]string, error)
 	ListSettings(ctx context.Context) ([]AppSetting, error)
 	ListUserNames(ctx context.Context) ([]ListUserNamesRow, error)
-	// A user may hold multiple roles; aggregate them so each user yields exactly one row.
+	// A user holds at most one role (user_roles.user_id is the primary key), so
+	// aggregate with MAX instead of concatenating: role names may contain commas
+	// or semicolons, and any delimiter-joined form would corrupt them.
 	ListUsersFiltered(ctx context.Context, arg ListUsersFilteredParams) ([]ListUsersFilteredRow, error)
+	// ListUsersFilteredAll mirrors the filtered list without pagination for CSV export.
+	// MAX (not GROUP_CONCAT): one role per user, and a role name may contain "," or ";".
+	ListUsersFilteredAll(ctx context.Context, arg ListUsersFilteredAllParams) ([]ListUsersFilteredAllRow, error)
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (RecordLoginFailureRow, error)
 	SetUserMustChangePassword(ctx context.Context, arg SetUserMustChangePasswordParams) error
 	TouchSession(ctx context.Context, arg TouchSessionParams) error
 	UpdateRole(ctx context.Context, arg UpdateRoleParams) error
-	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) error
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpdateUserPasswordIfCurrent(ctx context.Context, arg UpdateUserPasswordIfCurrentParams) (int64, error)
+	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error
 	UpdateUserStatus(ctx context.Context, arg UpdateUserStatusParams) error
 	UpsertSetting(ctx context.Context, arg UpsertSettingParams) error
 }

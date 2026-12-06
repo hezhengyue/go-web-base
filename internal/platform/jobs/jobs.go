@@ -55,6 +55,10 @@ type Snapshot struct {
 }
 
 // Percent 返回 0–100 的整数进度，供进度条直接使用。
+//
+// 用 float64 计算而不是 Done*100/Total：Done*100 在 32 位平台（int 为
+// 32 位）或 Done 接近 MaxInt 时会溢出成负数，进度条直接反向跳。百分比
+// 只需要整数结果，float64 的精度完全够用。
 func (s Snapshot) Percent() int {
 	if s.Total <= 0 {
 		if s.Status == StatusSucceeded {
@@ -62,14 +66,16 @@ func (s Snapshot) Percent() int {
 		}
 		return 0
 	}
-	p := s.Done * 100 / s.Total
-	if p > 100 {
+	// 先在 float 里夹紧再转 int：Done 远大于 Total 时 ratio*100 可能超出
+	// int 范围，直接 int(...) 在部分平台会得到负数。
+	ratio := float64(s.Done) / float64(s.Total)
+	if ratio >= 1 {
 		return 100
 	}
-	if p < 0 {
+	if ratio <= 0 {
 		return 0
 	}
-	return p
+	return int(ratio * 100)
 }
 
 var (

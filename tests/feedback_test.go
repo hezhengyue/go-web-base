@@ -78,7 +78,13 @@ func TestFlashMessageShownOnce(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("create user = %d %s", rec.Code, rec.Body.String())
 	}
-	flashCookie := cookieNamed(rec, "gw_flash")
+	// Flash Cookie 按监听端口区分（与 Session / 登录 CSRF 一致），
+	// 否则同机多实例会互相读到并清掉提示。
+	flashName := "gw_flash"
+	if i := strings.LastIndex(cfg.Addr, ":"); i >= 0 && i+1 < len(cfg.Addr) {
+		flashName += "_" + cfg.Addr[i+1:]
+	}
+	flashCookie := cookieNamed(rec, flashName)
 	if flashCookie == nil || flashCookie.Value == "" {
 		t.Fatal("successful create did not set a flash cookie")
 	}
@@ -89,7 +95,7 @@ func TestFlashMessageShownOnce(t *testing.T) {
 		t.Fatalf("flash not rendered: %d", page.Code)
 	}
 	// 页面响应里必须带“立即过期”的清除指令，保证只展示一次。
-	cleared := cookieNamed(page, "gw_flash")
+	cleared := cookieNamed(page, flashName)
 	if cleared == nil || cleared.MaxAge >= 0 {
 		t.Fatal("flash cookie was not cleared after rendering")
 	}

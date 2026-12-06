@@ -15,8 +15,10 @@ import (
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/dberr"
+	"goweb/internal/platform/jobs"
 	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/session"
+	"goweb/internal/platform/settings"
 	"goweb/internal/store"
 	"goweb/internal/web/components"
 	"goweb/internal/web/flash"
@@ -34,6 +36,12 @@ type Handler struct {
 	rec *audit.Recorder
 	cfg config.Config
 	log *slog.Logger
+
+	// 批量导入依赖：任务管理器、邮件投递器、设置缓存、后台 worker 生命周期。
+	// 都由 app 注入，缺任意一个时导入入口会明确报错，而不是退化成"悄悄不工作"。
+	jobs     *jobs.Manager
+	workers  WorkerRunner
+	settings *settings.Store
 }
 
 // New builds the users handler.
@@ -50,6 +58,11 @@ func New(db *sql.DB, q *store.Queries, sm *session.Manager, rec *audit.Recorder,
 func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/users", h.list)
+	mux.HandleFunc("GET /admin/users/export", h.exportUsers)
+	mux.HandleFunc("GET /admin/users/import", h.importForm)
+	mux.HandleFunc("GET /admin/users/import/template", h.importTemplate)
+	mux.HandleFunc("POST /admin/users/import", h.importStart)
+	mux.HandleFunc("GET /admin/users/import/state", h.importState)
 	mux.HandleFunc("GET /admin/users/new", h.newForm)
 	mux.HandleFunc("POST /admin/users", h.create)
 	mux.HandleFunc("GET /admin/users/{id}/edit", h.editForm)
@@ -165,6 +178,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := CreateUserTx(r.Context(), h.db, h.q, h.log, CreateUserInput{
 		Username: r.PostFormValue("username"), DisplayName: r.PostFormValue("display_name"),
+		Email:    r.PostFormValue("email"),
 		Password: r.PostFormValue("password"), RoleID: formRoleID(r),
 		// 复选框默认勾选；不勾选时浏览器不提交该字段，按「长期密码」处理。
 		SkipFirstLoginChange: r.PostFormValue("must_change") != "1",
@@ -198,7 +212,7 @@ func (h *Handler) editForm(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	h.page(w, r, "编辑用户", EditProfile(ctxutil.Session(r.Context()).CSRF, id, user.Username, user.DisplayName, ""))
+	h.page(w, r, "编辑用户", EditProfile(ctxutil.Session(r.Context()).CSRF, id, user.Username, user.DisplayName, user.Email, ""))
 }
 
 func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
@@ -211,7 +225,7 @@ func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := UpdateProfileTx(r.Context(), h.db, h.q, h.log, id,
-		r.PostFormValue("display_name"), h.actor(r)); err != nil {
+		r.PostFormValue("display_name"), r.PostFormValue("email"), h.actor(r)); err != nil {
 		h.writeError(w, r, err)
 		return
 	}
@@ -684,6 +698,8 @@ func describeError(err error) (int, string, bool) {
 	switch {
 	case errors.Is(err, ErrDuplicateUsername):
 		return http.StatusBadRequest, "用户名已存在，请换一个", true
+	case errors.Is(err, ErrDuplicateEmail):
+		return http.StatusBadRequest, "该邮箱已被其他账号使用", true
 	case errors.Is(err, ErrDuplicateRoleName):
 		return http.StatusBadRequest, "角色名称已存在，请换一个", true
 	case errors.Is(err, ErrUnknownRole):

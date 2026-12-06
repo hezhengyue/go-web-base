@@ -68,3 +68,61 @@ func TestValidateUsernameAcceptsChineseAndRejectsLookAlikes(t *testing.T) {
 		}
 	}
 }
+
+// 显示名是 CSV 导入的落库字段：长度之外还必须是合法 UTF-8，
+// 否则非法字节可以绕过 CSV 解析直接进数据库。
+func TestValidateDisplayNameRejectsInvalidUTF8(t *testing.T) {
+	ok := []string{"张三", "李 四", "Zhang San", strings.Repeat("张", 128)}
+	for _, n := range ok {
+		if err := ValidateDisplayName(n); err != nil {
+			t.Fatalf("ValidateDisplayName(%q) = %v, want nil", n, err)
+		}
+	}
+	bad := map[string]string{
+		"空":      "   ",
+		"超长":     strings.Repeat("张", 129),
+		"孤立续字节":  "张\x80",
+		"非法高位字节": "\xff\xfe",
+		"半个汉字":   string([]byte{0xE5, 0xBC}),
+		"NUL":    "张\x00三",
+	}
+	for label, n := range bad {
+		if err := ValidateDisplayName(n); err == nil {
+			t.Fatalf("%s: ValidateDisplayName(%q) = nil, want error", label, n)
+		}
+	}
+}
+
+func TestNormaliseEmail(t *testing.T) {
+	if got := NormaliseEmail("  Admin@Example.COM \t"); got != "admin@example.com" {
+		t.Fatalf("NormaliseEmail = %q", got)
+	}
+}
+
+func TestValidateEmail(t *testing.T) {
+	// 空串表示"未填写"，由调用方决定是否必填。
+	if err := ValidateEmail(""); err != nil {
+		t.Fatalf("empty email should be allowed: %v", err)
+	}
+	ok := []string{"a@b.co", "first.last+tag@sub.example.com", "张三@例子.中国"}
+	for _, e := range ok {
+		if err := ValidateEmail(e); err != nil {
+			t.Fatalf("ValidateEmail(%q) = %v", e, err)
+		}
+	}
+	bad := []string{
+		"no-at-sign",
+		"a@b",                               // 域名没有点
+		"a@localhost",                       // 同上
+		"Name <a@b.com>",                    // 带显示名，不是纯地址
+		"a@b.com, c@d.com",                  // 多个地址
+		"a b@c.com",                         // 空格
+		"a@b..com",                          // 连续点
+		strings.Repeat("a", 250) + "@b.com", // 超长
+	}
+	for _, e := range bad {
+		if err := ValidateEmail(e); err == nil {
+			t.Fatalf("ValidateEmail(%q) = nil, want error", e)
+		}
+	}
+}

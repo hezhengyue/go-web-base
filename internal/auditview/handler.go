@@ -4,6 +4,7 @@ package auditview
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -115,23 +116,41 @@ func detailTargetName(raw string) string {
 }
 
 // dayRange 把两个 YYYY-MM-DD 日期转成 [起, 止) 的 Unix 秒区间，按服务器
-// 本地时区解释；解析失败或为空都返回 0（表示该侧不限制）。
-func dayRange(from, to string) (int64, int64) {
+// 本地时区解释。空串表示该侧不限制；非空但格式错误时返回 error，不能当成
+// "不过滤"静默放过——那会让用户以为按日期查了，实际拿到了全量数据。
+// from 晚于 to 也直接拒绝。
+func dayRange(from, to string) (int64, int64, error) {
+	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 	var start, end int64
-	if t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(from), time.Local); err == nil {
+	if from != "" {
+		t, err := time.ParseInLocation("2006-01-02", from, time.Local)
+		if err != nil {
+			return 0, 0, fmt.Errorf("开始日期格式不正确，应为 YYYY-MM-DD")
+		}
 		start = t.Unix()
 	}
-	if t, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(to), time.Local); err == nil {
+	if to != "" {
+		t, err := time.ParseInLocation("2006-01-02", to, time.Local)
+		if err != nil {
+			return 0, 0, fmt.Errorf("结束日期格式不正确，应为 YYYY-MM-DD")
+		}
 		end = t.AddDate(0, 0, 1).Unix()
 	}
-	return start, end
+	if start > 0 && end > 0 && start >= end {
+		return 0, 0, fmt.Errorf("开始日期不能晚于结束日期")
+	}
+	return start, end, nil
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	q, eventType, outcome := values.Get("q"), values.Get("event_type"), values.Get("outcome")
 	from, to := values.Get("from"), values.Get("to")
-	createdFrom, createdTo := dayRange(from, to)
+	createdFrom, createdTo, rangeErr := dayRange(from, to)
+	if rangeErr != nil {
+		httpx.Error(w, r, http.StatusBadRequest, rangeErr.Error())
+		return
+	}
 	params := store.CountAuditLogsFilteredParams{
 		Q: q, EventType: eventType, Outcome: outcome,
 		CreatedFrom: createdFrom, CreatedTo: createdTo,
@@ -171,7 +190,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	q, eventType, outcome := values.Get("q"), values.Get("event_type"), values.Get("outcome")
-	createdFrom, createdTo := dayRange(values.Get("from"), values.Get("to"))
+	createdFrom, createdTo, rangeErr := dayRange(values.Get("from"), values.Get("to"))
+	if rangeErr != nil {
+		httpx.Error(w, r, http.StatusBadRequest, rangeErr.Error())
+		return
+	}
 	rows, err := h.q.ListAuditLogsFiltered(r.Context(), store.ListAuditLogsFilteredParams{
 		Q: q, EventType: eventType, Outcome: outcome,
 		CreatedFrom: createdFrom, CreatedTo: createdTo,

@@ -6,10 +6,39 @@
 package flash
 
 import (
+	"net"
 	"net/http"
+	"sync"
 )
 
-const cookieName = "gw_flash"
+const cookieNameBase = "gw_flash"
+
+// cookieName 默认不带端口；UseAddr 在启动时把它改成带监听端口的形式，
+// 与 Session、登录 CSRF Cookie 保持一致（Cookie 不区分端口）。
+var (
+	nameMu     sync.RWMutex
+	cookieName = cookieNameBase
+)
+
+// UseAddr 让 flash cookie 名带上监听端口，例如 gw_flash_8081。
+// 同一台机器跑多个实例时，A 写入的提示不会被 B 读到并清掉。
+// 传空 addr（测试、一次性工具）时保留不带端口的名字。
+func UseAddr(addr string) {
+	name := cookieNameBase
+	if _, port, err := net.SplitHostPort(addr); err == nil && port != "" {
+		name = cookieNameBase + "_" + port
+	}
+	nameMu.Lock()
+	cookieName = name
+	nameMu.Unlock()
+}
+
+// currentCookieName 返回当前实例使用的 cookie 名。
+func currentCookieName() string {
+	nameMu.RLock()
+	defer nameMu.RUnlock()
+	return cookieName
+}
 
 // Notice 是一次性提示的完整信息：文案、语气和自动消失时间。
 type Notice struct {
@@ -32,6 +61,7 @@ var messages = map[string]string{
 	"role_deleted":           "角色已删除。",
 	"settings_saved":         "系统设置已保存。",
 	"settings_reset":         "系统设置已恢复默认值。",
+	"mail_test_sent":         "测试邮件已发送，请检查收件箱（也可能在垃圾邮件里）。",
 	"password_changed":       "密码修改成功。",
 }
 
@@ -55,7 +85,7 @@ func Set(w http.ResponseWriter, code string, secure bool) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     cookieName,
+		Name:     currentCookieName(),
 		Value:    code,
 		Path:     "/",
 		MaxAge:   60,
@@ -67,7 +97,7 @@ func Set(w http.ResponseWriter, code string, secure bool) {
 
 // Take 读取提示代码；没有则返回空串。
 func Take(r *http.Request) string {
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(currentCookieName())
 	if err != nil {
 		return ""
 	}
@@ -77,7 +107,7 @@ func Take(r *http.Request) string {
 // Clear 立即让提示 cookie 失效，保证只展示一次。
 func Clear(w http.ResponseWriter, secure bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     cookieName,
+		Name:     currentCookieName(),
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,

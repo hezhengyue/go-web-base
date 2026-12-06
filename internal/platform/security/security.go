@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/mail"
 	"net/netip"
 	"strings"
 	"sync/atomic"
@@ -352,10 +353,44 @@ func ValidateUsername(username string) error {
 }
 
 // ValidateDisplayName enforces the shared display-name rule.
+//
+// 除了长度，还要求是合法 UTF-8：CSV 导入时编码识别负责挡住整份坏文件，
+// 这里是数据入口的第二道闸门——任何路径传进来的字符串只要含非法字节或
+// NUL 就拒绝，不让它进数据库。
 func ValidateDisplayName(name string) error {
-	n := utf8.RuneCountInString(strings.TrimSpace(name))
+	name = strings.TrimSpace(name)
+	if !utf8.ValidString(name) || strings.IndexByte(name, 0) >= 0 {
+		return errDisplayName
+	}
+	n := utf8.RuneCountInString(name)
 	if n < 1 || n > 128 {
 		return errDisplayName
+	}
+	return nil
+}
+
+// NormaliseEmail 统一邮箱大小写：域名和本地部分都转小写，用于唯一性判断
+// 和发信。邮箱不参与登录，登录标识始终是 username。
+func NormaliseEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+// ValidateEmail 校验单个邮箱地址。只接受纯地址（"a@b.com"），不接受
+// "张三 <a@b.com>" 这种带显示名的写法；长度上限 254，域名必须带点。
+// 空串表示"未填写"，是否允许由调用方决定。
+func ValidateEmail(s string) error {
+	e := NormaliseEmail(s)
+	if e == "" {
+		return nil
+	}
+	if len(e) > 254 {
+		return errors.New("邮箱地址不能超过 254 个字符")
+	}
+	addr, err := mail.ParseAddress(e)
+	if err != nil || addr.Address != e {
+		return errors.New("邮箱地址格式不正确")
+	}
+	at := strings.LastIndex(e, "@")
+	if at <= 0 || at == len(e)-1 || !strings.Contains(e[at+1:], ".") {
+		return errors.New("邮箱地址格式不正确")
 	}
 	return nil
 }

@@ -18,6 +18,7 @@ import (
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/platform/database"
+	"goweb/internal/platform/jobs"
 	"goweb/internal/platform/rbac"
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/session"
@@ -27,9 +28,22 @@ import (
 	"goweb/internal/store"
 	"goweb/internal/users"
 	"goweb/internal/web/branding"
+	"goweb/internal/web/flash"
 	"goweb/internal/web/layouts"
 	"goweb/internal/web/middleware"
 	"goweb/internal/web/static"
+)
+
+// 连接层硬窗口。http.Server 的 ReadTimeout / WriteTimeout 是绝对值，
+// 按路由延长 request context 并不能延长它们：慢速上传会先被 ReadTimeout
+// 断开，handler 跑过 WriteTimeout 后连响应都写不出去。路由级预算必须落在
+// 这个窗口内并留出写响应的余量，否则声明的超时只是纸面数字。
+const (
+	serverReadTimeout  = 60 * time.Second
+	serverWriteTimeout = 40 * time.Second
+	// maxRouteTimeout 供最长的路由（multipart 上传、SMTP 测试发信）使用，
+	// 比 WriteTimeout 少 10 秒，留给模板渲染与写响应。
+	maxRouteTimeout = 30 * time.Second
 )
 
 // Runtime owns the database, router and HTTP server for one process. Opening
@@ -40,6 +54,7 @@ type Runtime struct {
 	log          *slog.Logger
 	db           *sql.DB
 	handler      http.Handler
+	workers      *workerGroup
 	bootstrapped bool
 	initialPass  string
 	ready        func(string)
@@ -86,7 +101,8 @@ func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, e
 			return nil, fmt.Errorf("ensure TLS certificate: %w", err)
 		}
 	}
-	handler, err := NewHandler(cfg, db, log)
+	workers := newWorkerGroup()
+	handler, err := newHandler(cfg, db, log, workers)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +122,7 @@ func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, e
 	}
 	ok = true
 	return &Runtime{
-		cfg: cfg, log: log, db: db, handler: handler,
+		cfg: cfg, log: log, db: db, handler: handler, workers: workers,
 		bootstrapped: createdAdmin,
 		initialPass:  initialPass,
 		readyCh:      make(chan error, 1),
@@ -185,6 +201,12 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 	defer func() {
 		cancel()
 		cleanupWG.Wait()
+		// 后台导入 worker 也在访问数据库：先拒绝新任务并取消它们的 context，
+		// 等它们退出后 Run 才返回，调用方随后关闭数据库才安全。
+		if r.workers != nil {
+			r.workers.Stop()
+			r.workers.Wait()
+		}
 	}()
 
 	ln, err := net.Listen("tcp", r.cfg.Addr)
@@ -197,10 +219,10 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 		Addr:              r.cfg.Addr,
 		Handler:           r.handler,
 		ReadHeaderTimeout: r.cfg.ConnTimeout,
-		// 普通表单由 RequestTimeout 限到 10 秒；设置页带图片上传时单独给 30 秒。
-		// WriteTimeout 必须覆盖最长的上传窗口，并留出写响应的时间。
-		ReadTimeout:  60 * time.Second,
-		WriteTimeout: 40 * time.Second,
+		// 普通表单由 RequestTimeout 限到 10 秒；上传 / 长任务路由最多用
+		// maxRouteTimeout，连接层窗口必须能覆盖它并留出写响应时间。
+		ReadTimeout:  serverReadTimeout,
+		WriteTimeout: serverWriteTimeout,
 		IdleTimeout:  60 * time.Second,
 		// 请求上下文必须独立于 runCtx：收到停止信号时父 ctx 立刻 Done，
 		// 若把它作为 BaseContext，所有在途请求（尤其是写事务）会在
@@ -362,10 +384,62 @@ func purgeAuditLogsOnce(ctx context.Context, db *sql.DB, log *slog.Logger, days 
 	return deleted, nil
 }
 
+// buildUploadPolicy 是体积 / 执行预算的唯一登记表。新增导入或图片路由时
+// 加一条 UploadRoute，体积用 middleware.MultipartBodyLimit(单文件上限)
+// 换算，不要扩大全局默认上限。详见 docs/import-export.md。
+func buildUploadPolicy(cfg config.Config) (*middleware.UploadPolicy, error) {
+	p, err := middleware.NewUploadPolicy(
+		middleware.UploadRoute{
+			Pattern:  "POST /admin/settings",
+			MaxBytes: cfg.UploadBodyBytes,
+			Timeout:  maxRouteTimeout,
+		},
+		// 用户批量导入：CSV 通常几十 KB，请求体沿用 cfg.ImportBodyBytes
+		// （默认 32 MiB，multipart 额外预留 1 MiB），handler 再按单个文件
+		// 16 MiB 校验。30 秒覆盖"上传 + 解析 + 登记任务"这一次 HTTP 请求；
+		// 建号和发信在后台 worker 里跑，不受它约束。这里曾写 10 分钟，
+		// 但连接层 ReadTimeout/WriteTimeout 是绝对硬限，那个数字永远到不了，
+		// 只会让人误以为慢速上传有很长的窗口。
+		middleware.UploadRoute{
+			Pattern:  "POST /admin/users/import",
+			MaxBytes: middleware.MultipartBodyLimit(cfg.ImportBodyBytes),
+			Timeout:  maxRouteTimeout,
+		},
+		// 「测试发信」是 urlencoded 表单、同步等 SMTP 往返，普通表单的
+		// 10 秒预算会在慢服务器返回前把 ctx 取消（mail.SMTP.Send 用
+		// ctx.Deadline 设连接时限、取消时主动关连接）。AnyBody 让它在非
+		// multipart 下也拿到 30 秒预算，但不放宽请求体上限。
+		middleware.UploadRoute{
+			Pattern: "POST /admin/settings/mail/test",
+			Timeout: maxRouteTimeout,
+			AnyBody: true,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	// 防止再出现"登记的超时比连接层窗口还长"的纸面预算：那种配置在
+	// 启动期看不出问题，运行时却一定被 ReadTimeout/WriteTimeout 截断。
+	for _, route := range p.Routes() {
+		if route.Timeout > maxRouteTimeout {
+			return nil, fmt.Errorf("路由 %q 的执行预算 %s 超过连接层窗口 %s",
+				route.Pattern, route.Timeout, maxRouteTimeout)
+		}
+	}
+	return p, nil
+}
+
 // NewHandler builds the full HTTP handler tree. It is exported so tests can
 // exercise the exact production routing and middleware chain with httptest.
+// 测试路径不绑定进程级 worker 生命周期：这里建一个独立的 workerGroup 即可。
 func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, error) {
+	return newHandler(cfg, db, log, newWorkerGroup())
+}
+
+func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *workerGroup) (http.Handler, error) {
 	q := store.New(db)
+	// Flash 提示 Cookie 也要按端口区分，否则同机多实例会互相读到并清掉提示。
+	flash.UseAddr(cfg.Addr)
 	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
 	rec := audit.New(q, log)
 	limiter := middleware.NewBoundedLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst, 4096)
@@ -420,7 +494,13 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	}
 
 	authH := auth.New(db, q, sm, rec, settingsStore, loginLimiter, cfg, log)
-	usersH := users.New(db, q, sm, rec, cfg, log)
+	// 批量导入依赖任务管理器与设置缓存：两者都显式注入，缺任意一个时
+	// 导入入口会明确报错。任务只存内存，进程重启后进度页显示"已失效"。
+	jobMgr := jobs.New(jobs.Options{})
+	usersH := users.New(db, q, sm, rec, cfg, log).
+		WithJobs(jobMgr).
+		WithWorkers(workers).
+		WithSettings(settingsStore)
 	auditH := auditview.New(q, log)
 	settingsH := settingsview.New(db, q, settingsStore, log, branding.Dir(cfg.AppDir))
 	// ServeMux instances are immutable once built; reuse them instead of
@@ -458,6 +538,11 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	// guardTarget / assignableRole 统一裁决（不能动超级管理员、不能分配
 	// 超出自己有效权限的角色、不能改自己的角色）。
 	business.Handle("GET /admin/users", need(rbac.PermUsersRead, usersRoutes))
+	business.Handle("GET /admin/users/export", need(rbac.PermUsersRead, usersRoutes))
+	business.Handle("GET /admin/users/import", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("GET /admin/users/import/template", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("GET /admin/users/import/state", need(rbac.PermUsersWrite, usersRoutes))
+	business.Handle("POST /admin/users/import", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("GET /admin/users/new", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("POST /admin/users", need(rbac.PermUsersWrite, usersRoutes))
 	business.Handle("GET /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
@@ -485,31 +570,27 @@ func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, 
 	business.Handle("GET /admin/settings", need(rbac.PermSettingsRead, settingsRoutes))
 	business.Handle("POST /admin/settings", need(rbac.PermSettingsWrite, settingsRoutes))
 	business.Handle("POST /admin/settings/reset", need(rbac.PermSettingsWrite, settingsRoutes))
+	business.Handle("POST /admin/settings/mail/test", need(rbac.PermSettingsWrite, settingsRoutes))
 
 	isTrusted := cfg.IsTrustedProxy
 	// Order matters: resolve the client IP, then derive/validate the request
 	// ID, and only THEN install the access logger so it can read both values
 	// from the context. RequestLogger stays outside Recover so the recovery
 	// middleware still sees the shared statusRecorder.
-	// 上传与导入路由在这里显式登记请求体上限：设置页是图片（3 MiB），
-	// CSV 导入大一个数量级（32 MiB）。新增导入路由时把自己的路径和
-	// cfg.ImportBodyBytes 加进来，同时保持"只有 POST + multipart 才放宽"，
-	// 否则任意已登录账号都能用不存在的路径触发大请求体解析。
-	const settingsUploadPath = "/admin/settings"
-	bodyLimits := map[string]int64{
-		settingsUploadPath: cfg.UploadBodyBytes,
-		// 例：导入入口登记后拿 ImportBodyBytes，这里不预先占用路径，
-		// 以免未注册的路由也能放宽。详见 docs/import-export.md。
+	// MaxBody 与 RequestTimeoutWithUpload 共用同一个 policy，避免两个
+	// 中间件的路径集合漂移。登记表与校验见 buildUploadPolicy。
+	uploadPolicy, err := buildUploadPolicy(cfg)
+	if err != nil {
+		return nil, err
 	}
-	uploadPaths := middleware.UploadPaths(bodyLimits)
 	chain := middleware.Chain(business,
 		middleware.ClientIP(isTrusted),
 		middleware.RequestID(log, isTrusted),
 		middleware.RequestLogger(log),
 		middleware.Recover(log),
 		middleware.SecurityHeaders(cfg.CookieSecure),
-		middleware.MaxBody(cfg.MaxBodyBytes, bodyLimits),
-		middleware.RequestTimeoutWithUpload(cfg.RequestTimeout, 30*time.Second, uploadPaths...),
+		middleware.MaxBody(cfg.MaxBodyBytes, uploadPolicy),
+		middleware.RequestTimeoutWithUpload(cfg.RequestTimeout, maxRouteTimeout, uploadPolicy),
 		middleware.CrossOrigin(cop),
 		middleware.RateLimit(limiter),
 		middleware.SessionLoad(sm, log),

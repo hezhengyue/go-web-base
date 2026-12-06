@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -127,7 +128,20 @@ func Error(w http.ResponseWriter, r *http.Request, status int, message string) {
 }
 
 // IsHTMX reports whether the request was issued by htmx.
+// IsHTMX reports whether the request came from htmx.
 func IsHTMX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
+
+// IsMultipartForm 用 MIME 解析判断 Content-Type 是否为 multipart/form-data。
+// 媒体类型大小写不敏感，也允许带 boundary 等参数；不用字符串前缀比较，
+// 避免把 "multipart/form-datax" 这类值也放进来，或者因为大小写不同把一个
+// 合法上传当成普通表单。CSRF、上传限额、系统设置保存必须共用这一个判断。
+func IsMultipartForm(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && strings.EqualFold(mediaType, "multipart/form-data")
+}
 
 func htmlEscape(s string) string {
 	s = strings.ReplaceAll(s, "&", "&amp;")

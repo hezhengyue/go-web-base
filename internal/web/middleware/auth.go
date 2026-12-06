@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/ctxutil"
@@ -99,7 +98,7 @@ const multipartCSRFMemory = 8 << 20
 //
 // ok is false when parsing failed and an error response was already written.
 func formCSRFToken(w http.ResponseWriter, r *http.Request) (token string, ok bool) {
-	if isMultipart(r) {
+	if httpx.IsMultipartForm(r) {
 		if !httpx.ParseMultipartForm(w, r, multipartCSRFMemory) {
 			return "", false
 		}
@@ -114,10 +113,6 @@ func formCSRFToken(w http.ResponseWriter, r *http.Request) (token string, ok boo
 		return "", false
 	}
 	return r.PostFormValue("_csrf"), true
-}
-
-func isMultipart(r *http.Request) bool {
-	return strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
 }
 
 func isSafeMethod(m string) bool {

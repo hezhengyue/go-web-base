@@ -42,7 +42,7 @@ func TestUserServiceRequiresUsersWrite(t *testing.T) {
 			return err
 		}},
 		{"UpdateProfileTx", func() error {
-			return users.UpdateProfileTx(ctx, db, q, nil, target.ID, "Renamed", readOnly)
+			return users.UpdateProfileTx(ctx, db, q, nil, target.ID, "Renamed", "", readOnly)
 		}},
 		{"SetStatusTx", func() error {
 			return users.SetStatusTx(ctx, db, q, nil, target.ID, "disabled", readOnly)

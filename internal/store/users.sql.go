@@ -57,7 +57,8 @@ const countUsersFiltered = `-- name: CountUsersFiltered :one
 SELECT COUNT(*)
 FROM users u
 WHERE (CAST(?1 AS TEXT) = '' OR instr(lower(u.username), lower(CAST(?1 AS TEXT))) > 0
-       OR instr(lower(u.display_name), lower(CAST(?1 AS TEXT))) > 0)
+       OR instr(lower(u.display_name), lower(CAST(?1 AS TEXT))) > 0
+       OR instr(lower(u.email), lower(CAST(?1 AS TEXT))) > 0)
   AND (CAST(?2 AS TEXT) = '' OR u.status = CAST(?2 AS TEXT))
 `
 
@@ -74,10 +75,10 @@ func (q *Queries) CountUsersFiltered(ctx context.Context, arg CountUsersFiltered
 }
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (username, display_name, password_hash, status, must_change_password, created_at, updated_at, password_changed_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO users (username, display_name, password_hash, status, must_change_password, created_at, updated_at, password_changed_at, email)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id, username, display_name, password_hash, status, must_change_password,
-          created_at, updated_at, failed_login_attempts, locked_until, password_changed_at
+          created_at, updated_at, failed_login_attempts, locked_until, password_changed_at, email
 `
 
 type CreateUserParams struct {
@@ -89,6 +90,7 @@ type CreateUserParams struct {
 	CreatedAt          int64
 	UpdatedAt          int64
 	PasswordChangedAt  int64
+	Email              string
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
@@ -101,6 +103,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.PasswordChangedAt,
+		arg.Email,
 	)
 	var i User
 	err := row.Scan(
@@ -115,6 +118,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.FailedLoginAttempts,
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
+		&i.Email,
 	)
 	return i, err
 }
@@ -131,9 +135,35 @@ func (q *Queries) DeleteUser(ctx context.Context, id int64) (int64, error) {
 	return result.RowsAffected()
 }
 
+const getUserByEmail = `-- name: GetUserByEmail :one
+SELECT id, username, display_name, password_hash, status, must_change_password,
+       created_at, updated_at, failed_login_attempts, locked_until, password_changed_at, email
+FROM users WHERE email = ? AND email <> ''
+`
+
+func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
+	row := q.db.QueryRowContext(ctx, getUserByEmail, email)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.DisplayName,
+		&i.PasswordHash,
+		&i.Status,
+		&i.MustChangePassword,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FailedLoginAttempts,
+		&i.LockedUntil,
+		&i.PasswordChangedAt,
+		&i.Email,
+	)
+	return i, err
+}
+
 const getUserByID = `-- name: GetUserByID :one
 SELECT id, username, display_name, password_hash, status, must_change_password,
-       created_at, updated_at, failed_login_attempts, locked_until, password_changed_at
+       created_at, updated_at, failed_login_attempts, locked_until, password_changed_at, email
 FROM users WHERE id = ?
 `
 
@@ -152,13 +182,14 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (User, error) {
 		&i.FailedLoginAttempts,
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
+		&i.Email,
 	)
 	return i, err
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
 SELECT id, username, display_name, password_hash, status, must_change_password,
-       created_at, updated_at, failed_login_attempts, locked_until, password_changed_at
+       created_at, updated_at, failed_login_attempts, locked_until, password_changed_at, email
 FROM users WHERE username = ?
 `
 
@@ -177,6 +208,7 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 		&i.FailedLoginAttempts,
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
+		&i.Email,
 	)
 	return i, err
 }
@@ -214,15 +246,16 @@ func (q *Queries) ListUserNames(ctx context.Context) ([]ListUserNamesRow, error)
 }
 
 const listUsersFiltered = `-- name: ListUsersFiltered :many
-SELECT u.id, u.username, u.display_name, u.status, u.must_change_password,
+SELECT u.id, u.username, u.display_name, u.email, u.status, u.must_change_password,
        u.failed_login_attempts, u.locked_until, u.created_at, u.updated_at,
-       CAST(COALESCE(GROUP_CONCAT(r.code, ','), '') AS TEXT) AS role_codes,
-       CAST(COALESCE(GROUP_CONCAT(r.name, ','), '') AS TEXT) AS role_names
+       CAST(COALESCE(MAX(r.code), '') AS TEXT) AS role_codes,
+       CAST(COALESCE(MAX(r.name), '') AS TEXT) AS role_names
 FROM users u
 LEFT JOIN user_roles ur ON ur.user_id = u.id
 LEFT JOIN roles r ON r.id = ur.role_id
 WHERE (CAST(?1 AS TEXT) = '' OR instr(lower(u.username), lower(CAST(?1 AS TEXT))) > 0
-       OR instr(lower(u.display_name), lower(CAST(?1 AS TEXT))) > 0)
+       OR instr(lower(u.display_name), lower(CAST(?1 AS TEXT))) > 0
+       OR instr(lower(u.email), lower(CAST(?1 AS TEXT))) > 0)
   AND (CAST(?2 AS TEXT) = '' OR u.status = CAST(?2 AS TEXT))
 GROUP BY u.id
 ORDER BY u.id ASC
@@ -240,6 +273,7 @@ type ListUsersFilteredRow struct {
 	ID                  int64
 	Username            string
 	DisplayName         string
+	Email               string
 	Status              string
 	MustChangePassword  int64
 	FailedLoginAttempts int64
@@ -250,7 +284,9 @@ type ListUsersFilteredRow struct {
 	RoleNames           string
 }
 
-// A user may hold multiple roles; aggregate them so each user yields exactly one row.
+// A user holds at most one role (user_roles.user_id is the primary key), so
+// aggregate with MAX instead of concatenating: role names may contain commas
+// or semicolons, and any delimiter-joined form would corrupt them.
 func (q *Queries) ListUsersFiltered(ctx context.Context, arg ListUsersFilteredParams) ([]ListUsersFilteredRow, error) {
 	rows, err := q.db.QueryContext(ctx, listUsersFiltered,
 		arg.Q,
@@ -269,12 +305,80 @@ func (q *Queries) ListUsersFiltered(ctx context.Context, arg ListUsersFilteredPa
 			&i.ID,
 			&i.Username,
 			&i.DisplayName,
+			&i.Email,
 			&i.Status,
 			&i.MustChangePassword,
 			&i.FailedLoginAttempts,
 			&i.LockedUntil,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RoleCodes,
+			&i.RoleNames,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUsersFilteredAll = `-- name: ListUsersFilteredAll :many
+SELECT u.id, u.username, u.display_name, u.email, u.status, u.created_at,
+       CAST(COALESCE(MAX(r.code), '') AS TEXT) AS role_codes,
+       CAST(COALESCE(MAX(r.name), '') AS TEXT) AS role_names
+FROM users u
+LEFT JOIN user_roles ur ON ur.user_id = u.id
+LEFT JOIN roles r ON r.id = ur.role_id
+WHERE (CAST(?1 AS TEXT) = '' OR instr(lower(u.username), lower(CAST(?1 AS TEXT))) > 0
+       OR instr(lower(u.display_name), lower(CAST(?1 AS TEXT))) > 0
+       OR instr(lower(u.email), lower(CAST(?1 AS TEXT))) > 0)
+  AND (CAST(?2 AS TEXT) = '' OR u.status = CAST(?2 AS TEXT))
+GROUP BY u.id
+ORDER BY u.id ASC
+LIMIT ?3
+`
+
+type ListUsersFilteredAllParams struct {
+	Q      string
+	Status string
+	Limit  int64
+}
+
+type ListUsersFilteredAllRow struct {
+	ID          int64
+	Username    string
+	DisplayName string
+	Email       string
+	Status      string
+	CreatedAt   int64
+	RoleCodes   string
+	RoleNames   string
+}
+
+// ListUsersFilteredAll mirrors the filtered list without pagination for CSV export.
+// MAX (not GROUP_CONCAT): one role per user, and a role name may contain "," or ";".
+func (q *Queries) ListUsersFilteredAll(ctx context.Context, arg ListUsersFilteredAllParams) ([]ListUsersFilteredAllRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUsersFilteredAll, arg.Q, arg.Status, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsersFilteredAllRow{}
+	for rows.Next() {
+		var i ListUsersFilteredAllRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.Email,
+			&i.Status,
+			&i.CreatedAt,
 			&i.RoleCodes,
 			&i.RoleNames,
 		); err != nil {
@@ -339,21 +443,6 @@ func (q *Queries) SetUserMustChangePassword(ctx context.Context, arg SetUserMust
 	return err
 }
 
-const updateUserDisplayName = `-- name: UpdateUserDisplayName :exec
-UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?
-`
-
-type UpdateUserDisplayNameParams struct {
-	DisplayName string
-	UpdatedAt   int64
-	ID          int64
-}
-
-func (q *Queries) UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) error {
-	_, err := q.db.ExecContext(ctx, updateUserDisplayName, arg.DisplayName, arg.UpdatedAt, arg.ID)
-	return err
-}
-
 const updateUserPassword = `-- name: UpdateUserPassword :exec
 UPDATE users
 SET password_hash = ?, password_changed_at = ?,
@@ -413,6 +502,27 @@ func (q *Queries) UpdateUserPasswordIfCurrent(ctx context.Context, arg UpdateUse
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const updateUserProfile = `-- name: UpdateUserProfile :exec
+UPDATE users SET display_name = ?, email = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdateUserProfileParams struct {
+	DisplayName string
+	Email       string
+	UpdatedAt   int64
+	ID          int64
+}
+
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error {
+	_, err := q.db.ExecContext(ctx, updateUserProfile,
+		arg.DisplayName,
+		arg.Email,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
 }
 
 const updateUserStatus = `-- name: UpdateUserStatus :exec

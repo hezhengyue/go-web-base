@@ -281,8 +281,11 @@ func TestP1HSTSOnlyWithSecureCookies(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := request(secure, http.MethodGet, "/login", nil, nil, "", false).Header().Get("Strict-Transport-Security")
-	if got != "max-age=31536000; includeSubDomains" {
+	if got != "max-age=31536000" {
 		t.Fatalf("HSTS = %q", got)
+	}
+	if strings.Contains(got, "includeSubDomains") {
+		t.Fatalf("HSTS must not extend to subdomains by default: %q", got)
 	}
 }
 

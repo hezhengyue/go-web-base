@@ -18,11 +18,21 @@ type TaskProgressData struct {
 	TaskID   string
 	StateURL string
 	// Total 是任务总量，用于首屏占位；状态接口返回后以接口为准。
+	// Total<=0 表示总量未知，首屏不显示进度条与百分比。
 	Total int
 	// Stats 是首屏占位统计，留空则先不显示统计区。
 	Stats []jobs.Stat
 	// Hint 是进度条下方的说明，例如「可以关闭页面，任务会继续执行」。
 	Hint string
+}
+
+// taskCountLabel 统一前后端的计数文案：
+// 有总量时显示 done / total，无总量时只显示已处理数量。
+func taskCountLabel(total, done int) string {
+	if total > 0 {
+		return strconv.Itoa(done) + " / " + strconv.Itoa(total)
+	}
+	return "已处理 " + strconv.Itoa(done)
 }
 
 // TaskProgress 渲染任务进度：状态徽标、进度条、计数、统计项与错误列表。
@@ -34,12 +44,12 @@ templ TaskProgress(d TaskProgressData) {
 			<h2>{ d.Title }</h2>
 			<span class="pill task-status" data-task-status="1" aria-live="polite">进行中</span>
 		</header>
-		<div class="task-bar" data-task-bar="1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="任务进度">
+		<div class="task-bar" data-task-bar="1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="任务进度" hidden?={ d.Total <= 0 }>
 			<span class="task-bar-fill" data-task-fill="1"></span>
 		</div>
 		<p class="task-meta">
-			<span data-task-count>0 / { strconv.Itoa(d.Total) }</span>
-			<span class="muted" data-task-percent>0%</span>
+			<span data-task-count>{ taskCountLabel(d.Total, 0) }</span>
+			<span class="muted" data-task-percent hidden?={ d.Total <= 0 }>0%</span>
 		</p>
 		if len(d.Stats) > 0 {
 			<ul class="task-stats" data-task-stats>

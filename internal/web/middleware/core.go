@@ -5,7 +5,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"goweb/internal/platform/logger"
@@ -65,18 +64,27 @@ func RequestTimeout(d time.Duration) func(http.Handler) http.Handler {
 	return timeoutFor(d)
 }
 
-// RequestTimeoutWithUpload gives the declared upload routes a longer deadline
-// than ordinary forms. A 2 MiB logo plus multipart framing on a slow link can
-// legitimately exceed the 10-second form budget, while other requests should
-// still be cut off early. Paths are supplied by the route assembly and must
-// match MaxBody's list.
-func RequestTimeoutWithUpload(normal, upload time.Duration, uploadPaths ...string) func(http.Handler) http.Handler {
-	paths := uploadPathSet(uploadPaths)
+// RequestTimeoutWithUpload gives declared upload routes a longer deadline
+// than ordinary forms. 每条 UploadRoute 可以有自己的 Timeout；没写时用
+// upload 参数。
+//
+// 它只给 request context 设置截止时间：handler 必须检查
+// r.Context().Done() / ctx.Done()（或把 ctx 传给数据库、IO）才会提前退出；
+// 不检查 context 的 handler 不会被强制终止，超时后仍会跑完。需要硬性
+// 断开慢连接时依赖 http.Server.ReadTimeout / WriteTimeout——连接层超时
+// 与本中间件相互独立，不能互相替代。
+//
+// policy 必须与 MaxBody 使用同一个实例，保证"体积放宽"和"超时放宽"
+// 命中的是同一批请求。
+func RequestTimeoutWithUpload(normal, upload time.Duration, policy *UploadPolicy) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d := normal
-			if isUploadRequest(r, paths) {
+			if route, ok := policy.Match(r); ok {
 				d = upload
+				if route.Timeout > 0 {
+					d = route.Timeout
+				}
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), d)
 			defer cancel()
@@ -95,64 +103,21 @@ func timeoutFor(d time.Duration) func(http.Handler) http.Handler {
 	}
 }
 
-// UploadBodyLimit 是旧的上传默认值，保留给没有显式配置的场景引用。
-// 新代码走 config.UploadBodyBytes / ImportBodyBytes，按路由登记，不再一刀切。
-const UploadBodyLimit = 3 << 20
-
-// MaxBody wraps the request body with a hard size limit. 普通请求用 limit，
-// 在 overrides 里登记过的 POST 路由用它自己的上限（图片上传、CSV 导入
-// 的需求差一个数量级，不能共用同一个数字）。handlers 仍然要自校验单文件
-// 大小，这里只是第一道闸。
-func MaxBody(limit int64, overrides map[string]int64) func(http.Handler) http.Handler {
+// MaxBody wraps the request body with a hard size limit. 普通请求用 limit；
+// 命中 UploadPolicy 的 POST + multipart 请求用该路由自己的 MaxBytes
+// （图片上传、CSV 导入差一个数量级，不能共用同一个数字）。handlers 仍然
+// 要自校验单文件大小，这里只是第一道闸。
+func MaxBody(limit int64, policy *UploadPolicy) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			n := limit
-			if r.Method == http.MethodPost {
-				if own, ok := overrides[r.URL.Path]; ok && own > 0 {
-					if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-						n = own
-					}
-				}
+			if route, ok := policy.Match(r); ok && route.MaxBytes > 0 {
+				n = route.MaxBytes
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, n)
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-// UploadPaths 把 MaxBody 的登记表转成路径列表，供 RequestTimeoutWithUpload
-// 使用。两个中间件的路径集合必须一致，所以让调用方只维护一份映射。
-func UploadPaths(overrides map[string]int64) []string {
-	paths := make([]string, 0, len(overrides))
-	for path := range overrides {
-		if path != "" {
-			paths = append(paths, path)
-		}
-	}
-	return paths
-}
-
-// uploadPathSet 把路由层传入的上传路径做成精确匹配集合。不要把「所有
-// multipart 请求」都放宽：CSRF 中间件会在 RBAC 之前解析 multipart，任意已
-// 登录账号都能用不存在的路径触发大请求体解析。
-func uploadPathSet(paths []string) map[string]bool {
-	set := make(map[string]bool, len(paths))
-	for _, path := range paths {
-		if path != "" {
-			set[path] = true
-		}
-	}
-	return set
-}
-
-// isUploadRequest decides whether this request targets a declared upload
-// route. Only an exact POST with multipart body is widened; a future upload
-// endpoint must be added to the route assembly explicitly.
-func isUploadRequest(r *http.Request, paths map[string]bool) bool {
-	if r.Method != http.MethodPost || !paths[r.URL.Path] {
-		return false
-	}
-	return strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
 }
 
 // SecurityHeaders sets baseline response headers and a CSP that needs no
@@ -174,7 +139,10 @@ func SecurityHeaders(cookieSecure bool) func(http.Handler) http.Handler {
 					"img-src 'self' data: blob:; "+
 					"form-action 'self'; frame-ancestors 'none'; base-uri 'self'")
 			if cookieSecure {
-				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+				// 不默认加 includeSubDomains：通用模板不能替部署方决定
+				// 整个域名体系都强制 HTTPS，子域名未配证书时会被直接锁死。
+				// 确认所有子域都支持 HTTPS 的部署方可以自行在反向代理上追加。
+				h.Set("Strict-Transport-Security", "max-age=31536000")
 			}
 			next.ServeHTTP(w, r)
 		})

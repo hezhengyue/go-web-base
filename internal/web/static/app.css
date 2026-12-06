@@ -342,6 +342,7 @@ p { margin: 10px 0; }
 p.muted { font-size: 13px; line-height: 1.65; }
 .page-mid { width: min(780px, 100%); margin: 0 auto; }
 .narrow { width: min(460px, 100%); margin: 26px auto 0; }
+.narrow-lg { width: min(760px, 100%); margin: 26px auto 0; }
 .card.narrow { width: min(460px, 100%); margin: 8vh auto 0; }
 .card.narrow h1 { font-size: 24px; }
 
@@ -541,6 +542,9 @@ td {
 tbody tr { transition: background .12s ease; }
 tbody tr:hover { background: #f9fbfe; }
 tbody tr:last-child td { border-bottom-color: transparent; }
+/* 账号信息这类只有几行的小表：最后一行保留底线，否则「角色 / 超级管理员」
+   下面像突然被截断。列表页仍按原规则收掉最后一行分隔线。 */
+table.kv tbody tr:last-child td { border-bottom-color: #edf0f4; }
 tr.empty-row:hover { background: transparent; }
 .empty-row td { padding: 44px 10px; text-align: center; }
 .empty-hint { margin: 0 0 4px; color: var(--muted); font-weight: 650; }
@@ -760,6 +764,17 @@ dialog.modal .modal-acts button { min-width: 88px; }
 .setting > .class-grid,
 .setting > .media-row { grid-column: 2; grid-row: 1; }
 .setting > .setting-help { grid-column: 2; grid-row: 2; }
+.setting > .mail-test-row { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.setting .mail-test-row input[type=text] { width: 100%; max-width: 360px; }
+.import-file-row { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.import-file-row input[type=file] { max-width: 360px; }
+.import-file-row .btn { min-height: 37px; display: inline-flex; align-items: center; }
+.import-columns { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 12px; }
+.import-columns .pill { margin: 0; justify-self: start; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+/* 多段说明要各占一行：.setting-help 被固定到 grid-row 2，两段叠在同一格里会糊成一团 */
+.import-notes { grid-column: 2; grid-row: 2; display: grid; gap: 6px; }
+.import-notes .setting-help { margin: 0; }
+.form-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
 .setting label.check { padding: 0; }
 .setting input[type=text], .setting input[type=password], .setting input[type=number], .setting select { width: 100%; max-width: 520px; }
 .setting input[type=number] { max-width: 220px; }
@@ -935,7 +950,8 @@ ul { padding-left: 20px; }
   .settings-fields { display: block; padding: 0; }
   .setting { grid-template-columns: 1fr; gap: 5px; padding: 15px 16px; }
   .setting > label { grid-column: 1; grid-row: auto; padding-top: 0; }
-  .setting > input, .setting > textarea, .setting > .class-grid, .setting > .media-row, .setting > .setting-help { grid-column: 1; grid-row: auto; }
+  .setting > input, .setting > textarea, .setting > .class-grid, .setting > .media-row, .setting > .setting-help,
+  .setting > .import-file-row, .setting > .import-columns, .setting > .import-notes, .setting > .mail-test-row { grid-column: 1; grid-row: auto; }
   .setting-help { margin-top: 2px; }
   .settings-group-head { padding: 14px 16px 11px; }
   .settings-savebar { padding: 12px 14px; }

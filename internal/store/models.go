@@ -67,6 +67,7 @@ type User struct {
 	FailedLoginAttempts int64
 	LockedUntil         int64
 	PasswordChangedAt   int64
+	Email               string
 }
 
 type UserRole struct {

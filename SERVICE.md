@@ -89,7 +89,7 @@ sc.exe qc goweb
 
 事件查看器 → `Windows 日志 → 应用程序`，来源 `goweb`。服务模式下 stdout/stderr 不保留；应用日志同时写入 `<AppDir>\data\logs\app-YYYYMMDD.log`，按天分割，旧日志保留 180 天。
 
-如果服务在进入 HTTP 服务前就退出，最后一条启动错误会写到 `<AppDir>\data\service-error.log`；`service install/start` 也会在服务未保持运行时直接报出该错误。
+如果服务在进入 HTTP 服务前就退出，最后一条启动错误会写到 `<AppDir>\data\service-error.log`；`service install/start` 也会在服务未保持运行时直接报出该错误。这个文件上限 256KB，单条记录上限 64KB，写满后整份截断重写，只保留最近的错误；错误文本里的换行会折叠成空格，保证一条错误占一行。读取最后一条错误时只读文件末尾 8KB，不会把整个文件读进内存。
 
 ### 卸载
 

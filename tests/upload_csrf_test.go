@@ -58,3 +58,45 @@ func TestMultipartCSRFTokenIsReadFromBody(t *testing.T) {
 		t.Fatalf("unexpected content type: %q", rec.Header().Get("Content-Type"))
 	}
 }
+
+// Content-Type 的媒体类型大小写不敏感（RFC 9110）。CSRF 中间件与上传匹配器
+// 都必须用 MIME 解析判断，而不是比较字符串前缀。
+func TestMultipartCSRFAcceptsMixedCaseContentType(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := mw.WriteField("_csrf", csrf); err != nil {
+		t.Fatal(err)
+	}
+	fw, err := mw.CreateFormFile("site_logo_file", "sample.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(bytes.Repeat([]byte("x"), 2<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	contentType := strings.Replace(mw.FormDataContentType(), "multipart/form-data", "MulTiPart/Form-Data", 1)
+	req := httptest.NewRequest(http.MethodPost, "/admin/settings", &body)
+	req.Header.Set("Content-Type", contentType)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code == http.StatusForbidden {
+		t.Fatalf("mixed-case multipart was rejected: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec.Code == http.StatusRequestEntityTooLarge {
+		t.Fatalf("mixed-case multipart lost the upload body limit: %d", rec.Code)
+	}
+}

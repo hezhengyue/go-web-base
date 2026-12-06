@@ -115,6 +115,39 @@ func TestAuditListFiltersByDateRange(t *testing.T) {
 	}
 }
 
+// 日期格式错误不能被当成"不过滤"静默放过：列表与导出都必须返回 400，
+// 否则用户以为查了某一天，实际拿到全量数据。
+func TestAuditRejectsInvalidDateFilter(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, _ := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	paths := []string{
+		"/admin/audit?from=2026-13-40",
+		"/admin/audit?to=2026-02-30",
+		"/admin/audit?from=2026-03-11&to=2026-03-09",
+		"/admin/audit/export?from=2026-13-40",
+		"/admin/audit/export?to=2026-02-30",
+		"/admin/audit/export?from=2026-03-11&to=2026-03-09",
+	}
+	for _, path := range paths {
+		rec := request(h, http.MethodGet, path, nil, cookie, "", false)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d, want 400", path, rec.Code)
+		}
+	}
+
+	// 同一天是合法区间（[当天, 次日)）。
+	ok := request(h, http.MethodGet, "/admin/audit?from=2026-03-10&to=2026-03-10", nil, cookie, "", false)
+	if ok.Code != http.StatusOK {
+		t.Fatalf("same-day range = %d, want 200", ok.Code)
+	}
+}
+
 func TestAuditKeepsTargetNameAfterUserDeleted(t *testing.T) {
 	db, cfg := newDB(t)
 	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
