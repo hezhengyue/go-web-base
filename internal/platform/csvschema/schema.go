@@ -107,6 +107,9 @@ func (s Schema) Validate() error {
 				return fmt.Errorf("字段 %q 含空表头", f.Key)
 			}
 			if prev, ok := headers[normaliseKey(h)]; ok {
+				if prev == f.Key {
+					return fmt.Errorf("字段 %q 的表头 / 别名 %q 重复", f.Key, h)
+				}
 				return fmt.Errorf("表头 %q 同时属于字段 %q 与 %q", h, prev, f.Key)
 			}
 			headers[normaliseKey(h)] = f.Key

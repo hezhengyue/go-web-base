@@ -91,6 +91,11 @@ func NewSMTP(cfg Config) (*SMTP, error) {
 	return &SMTP{cfg: cfg, timeout: 20 * time.Second}, nil
 }
 
+// ErrDeliveryUnknown 表示邮件正文和结束标记已经提交给服务器，但没有拿到
+// 对整封邮件的明确最终响应（网络中断、超时、连接被取消等）。此时邮件可能
+// 已经投递成功，调用方不能按"发送失败"直接回滚账号。
+var ErrDeliveryUnknown = errors.New("邮件投递结果未知")
+
 // Send 建立一次连接发送一封邮件。不连接池化：账号导入的场景是每分钟几十封，
 // 每次重连最简单，也不会把半死连接留到下一次。
 func (s *SMTP) Send(ctx context.Context, msg Message) error {
@@ -164,9 +169,17 @@ func (s *SMTP) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("写入邮件正文失败: %w", err)
 	}
 	if _, err := c.write(".", true); err != nil {
-		return fmt.Errorf("提交邮件失败: %w", err)
+		// 结束标记可能已经送达，服务器可能把它当成一封完整邮件收下；这里
+		// 无法区分"完全没写出去"和"写出去但响应丢了"，统一定义为结果未知。
+		return fmt.Errorf("提交邮件结束标记失败: %w: %v", ErrDeliveryUnknown, err)
 	}
-	if code, text, err := c.read(); err != nil || code != 250 {
+	code, text, err := c.read()
+	if err != nil {
+		// DATA 结束标记提交后连接中断/超时：服务器可能已经入队，也可能没有。
+		return fmt.Errorf("等待邮件最终确认失败: %w: %v", ErrDeliveryUnknown, err)
+	}
+	if code != 250 {
+		// 服务器给出了明确的非 2xx 响应，可以确认这封邮件没有被接收。
 		return fmt.Errorf("服务器未接受邮件: %d %s", code, text)
 	}
 	_ = c.cmd("QUIT")

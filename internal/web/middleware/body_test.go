@@ -234,12 +234,39 @@ func TestUploadPolicyAnyBodyLongTask(t *testing.T) {
 	}
 }
 
-func TestUploadPolicyRejectsAnyBodyWithBodyWidening(t *testing.T) {
-	_, err := NewUploadPolicy(UploadRoute{
-		Pattern: "POST /a", AnyBody: true, MaxBytes: 100,
+// AnyBody 只是扩大 Content-Type 的命中范围；显式 MaxBytes 仍是这条路由的
+// 精确上限。JSON + base64 的图片上传必须能设置超过默认 1 MiB 的预算。
+func TestUploadPolicyAnyBodyCanSetBodyLimit(t *testing.T) {
+	const limit = 100
+	p, err := NewUploadPolicy(UploadRoute{
+		Pattern: "POST /api/search", AnyBody: true, MaxBytes: limit,
 	})
-	if err == nil {
-		t.Fatal("AnyBody + MaxBytes 组合应被启动期拒绝")
+	if err != nil {
+		t.Fatalf("NewUploadPolicy: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	route, ok := p.Match(req)
+	if !ok || !route.AnyBody || route.MaxBytes != limit {
+		t.Fatalf("route = %+v, ok = %v, want AnyBody with MaxBytes=%d", route, ok, limit)
+	}
+
+	read := func(n int) error {
+		var readErr error
+		h := MaxBody(10, p)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, readErr = io.ReadAll(r.Body)
+		}))
+		body := httptest.NewRequest(http.MethodPost, "/api/search",
+			strings.NewReader(strings.Repeat("x", n)))
+		body.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(httptest.NewRecorder(), body)
+		return readErr
+	}
+	if err := read(50); err != nil {
+		t.Fatalf("50 bytes within the route limit was rejected: %v", err)
+	}
+	if err := read(150); err == nil {
+		t.Fatal("body over the route limit was accepted")
 	}
 }
 

@@ -456,6 +456,25 @@ func TestStartOnceEmptyKeyAlwaysCreates(t *testing.T) {
 	}
 }
 
+// 空幂等键只是退化成 Start，但启动失败时必须如实返回 created=false，
+// 不能一边报错一边声称"新任务已创建"。
+func TestStartOnceEmptyKeyReportsFailureAsNotCreated(t *testing.T) {
+	m, _ := newTestManager(Options{MaxRunning: 1})
+	if _, err := m.Start("persons", 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	id, created, err := m.StartOnce("persons", 1, "", 1)
+	if !errors.Is(err, ErrTooManyRunning) {
+		t.Fatalf("StartOnce = %q created=%v err=%v, want ErrTooManyRunning", id, created, err)
+	}
+	if created {
+		t.Fatal("created = true on failed start")
+	}
+	if id != "" {
+		t.Fatalf("id = %q, want empty on failed start", id)
+	}
+}
+
 // 总量是业务算出来的真实行数，不能因为超过某个"人为上限"被静默改小，
 // 否则 done 永远到不了 total，任务看起来永远跑不完。
 func TestStartKeepsLargeTotal(t *testing.T) {

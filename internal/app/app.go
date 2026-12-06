@@ -501,7 +501,7 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 		WithJobs(jobMgr).
 		WithWorkers(workers).
 		WithSettings(settingsStore)
-	auditH := auditview.New(q, log)
+	auditH := auditview.New(q, rec, log)
 	settingsH := settingsview.New(db, q, settingsStore, log, branding.Dir(cfg.AppDir))
 	// ServeMux instances are immutable once built; reuse them instead of
 	// constructing a fresh one for every route prefix.

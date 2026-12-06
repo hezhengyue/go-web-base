@@ -122,7 +122,7 @@ func (m *Manager) Start(module string, ownerID int64, total int) (string, error)
 func (m *Manager) StartOnce(module string, ownerID int64, key string, total int) (string, bool, error) {
 	if key == "" {
 		id, err := m.Start(module, ownerID, total)
-		return id, true, err
+		return id, err == nil, err
 	}
 	return m.start(module, ownerID, key, total)
 }

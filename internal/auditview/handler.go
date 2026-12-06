@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"goweb/internal/platform/audit"
 	"goweb/internal/platform/csvx"
 	"goweb/internal/platform/ctxutil"
 	"goweb/internal/store"
@@ -29,11 +30,14 @@ const exportLimit = 20000
 // Handler serves the audit log.
 type Handler struct {
 	q   store.Querier
+	rec *audit.Recorder
 	log *slog.Logger
 }
 
 // New builds the audit view handler.
-func New(q store.Querier, log *slog.Logger) *Handler { return &Handler{q: q, log: log} }
+func New(q store.Querier, rec *audit.Recorder, log *slog.Logger) *Handler {
+	return &Handler{q: q, rec: rec, log: log}
+}
 
 // Routes returns the audit sub-router.
 func (h *Handler) Routes() http.Handler {
@@ -241,5 +245,32 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := cw.Flush(); err != nil {
 		h.log.Error("audit export write", "error", err)
+		return
+	}
+	// 审计日志本身包含操作者、来源 IP 和账号操作记录，批量导出同样要留痕，
+	// 标准与用户导出保持一致：筛选条件、条数、操作者和请求 ID。
+	if h.rec != nil {
+		s := ctxutil.Session(r.Context())
+		if err := h.rec.Record(r.Context(), audit.Event{
+			EventType: "authorization",
+			Module:    "audit",
+			Action:    "export",
+			Outcome:   "success",
+			ActorID:   s.UserID,
+			ActorName: s.Username,
+			IP:        ctxutil.ClientIP(r.Context()),
+			UserAgent: r.UserAgent(),
+			RequestID: ctxutil.RequestID(r.Context()),
+			Detail: map[string]any{
+				"q":          q,
+				"event_type": eventType,
+				"outcome":    outcome,
+				"from":       values.Get("from"),
+				"to":         values.Get("to"),
+				"count":      len(rows),
+			},
+		}); err != nil {
+			h.log.Error("audit audit export", "error", err)
+		}
 	}
 }

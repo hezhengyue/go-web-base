@@ -20,6 +20,11 @@ type TaskProgressData struct {
 	// Total 是任务总量，用于首屏占位；状态接口返回后以接口为准。
 	// Total<=0 表示总量未知，首屏不显示进度条与百分比。
 	Total int
+	// Done 是首屏已处理数量；0 表示尚未开始或未知。
+	Done int
+	// Status 是首屏状态（jobs.Status 的字符串值）；空串按 running 处理。
+	// 传入已完成任务时必须填 succeeded，否则无 JS 时首屏会一直显示「进行中」。
+	Status string
 	// Stats 是首屏占位统计，留空则先不显示统计区。
 	Stats []jobs.Stat
 	// Hint 是进度条下方的说明，例如「可以关闭页面，任务会继续执行」。
@@ -35,21 +40,63 @@ func taskCountLabel(total, done int) string {
 	return "已处理 " + strconv.Itoa(done)
 }
 
+// taskStatusText 与 task-status.js 的 STATUS_TEXT 保持一致；空串按进行中。
+func taskStatusText(status string) string {
+	switch status {
+	case "succeeded":
+		return "已完成"
+	case "failed":
+		return "失败"
+	default:
+		return "进行中"
+	}
+}
+
+func taskStatusClass(status string) string {
+	switch status {
+	case "succeeded":
+		return "task-status-succeeded"
+	case "failed":
+		return "task-status-failed"
+	default:
+		return "task-status-running"
+	}
+}
+
+// taskPercent 与前端 render() 同口径：总量未知时不显示百分比，已完成按 100。
+func taskPercent(total, done int, status string) int {
+	if total <= 0 {
+		if status == "succeeded" {
+			return 100
+		}
+		return 0
+	}
+	p := done * 100 / total
+	if p > 100 {
+		return 100
+	}
+	if p < 0 {
+		return 0
+	}
+	return p
+}
+
 // TaskProgress 渲染任务进度：状态徽标、进度条、计数、统计项与错误列表。
 // 交互由 static/task-progress.js 负责轮询 state URL 并就地更新，
-// 页面不需要为每个业务模块再写一套轮询脚本。
+// 页面不需要为每个业务模块再写一套轮询脚本。首屏状态与计数由调用方传入，
+// 脚本加载失败或被禁用时也能看到正确的已完成/失败结果。
 templ TaskProgress(d TaskProgressData) {
 	<section class="task-progress" data-task-progress="1" data-task-id={ d.TaskID } data-state-url={ templpkg.URL(d.StateURL) } data-task-total={ strconv.Itoa(d.Total) }>
 		<header class="task-head">
 			<h2>{ d.Title }</h2>
-			<span class="pill task-status" data-task-status="1" aria-live="polite">进行中</span>
+			<span class={ "pill task-status " + taskStatusClass(d.Status) } data-task-status="1" aria-live="polite">{ taskStatusText(d.Status) }</span>
 		</header>
-		<div class="task-bar" data-task-bar="1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="任务进度" hidden?={ d.Total <= 0 }>
-			<span class="task-bar-fill" data-task-fill="1"></span>
+		<div class="task-bar" data-task-bar="1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ strconv.Itoa(taskPercent(d.Total, d.Done, d.Status)) } aria-label="任务进度" hidden?={ d.Total <= 0 }>
+			<span class="task-bar-fill" data-task-fill="1" style={ "width: " + strconv.Itoa(taskPercent(d.Total, d.Done, d.Status)) + "%" }></span>
 		</div>
 		<p class="task-meta">
-			<span data-task-count>{ taskCountLabel(d.Total, 0) }</span>
-			<span class="muted" data-task-percent hidden?={ d.Total <= 0 }>0%</span>
+			<span data-task-count>{ taskCountLabel(d.Total, d.Done) }</span>
+			<span class="muted" data-task-percent hidden?={ d.Total <= 0 }>{ strconv.Itoa(taskPercent(d.Total, d.Done, d.Status)) }%</span>
 		</p>
 		if len(d.Stats) > 0 {
 			<ul class="task-stats" data-task-stats>

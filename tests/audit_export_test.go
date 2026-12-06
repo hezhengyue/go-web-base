@@ -91,4 +91,20 @@ func TestAuditExportCSV(t *testing.T) {
 			t.Fatalf("filter ignored, got authentication row: %v", row)
 		}
 	}
+
+	// 审计日志自身的导出也要留痕：筛选条件与条数进入 detail。
+	var detail, actor string
+	if err := db.QueryRowContext(ctx, `SELECT detail, actor_name FROM audit_logs
+		WHERE event_type = 'authorization' AND module = 'audit' AND action = 'export'
+		ORDER BY id DESC LIMIT 1`).Scan(&detail, &actor); err != nil {
+		t.Fatalf("audit export row missing: %v", err)
+	}
+	if actor != "admin" {
+		t.Fatalf("actor = %q, want admin", actor)
+	}
+	for _, want := range []string{`"event_type":"system"`, `"count":`} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("detail = %q, want %s", detail, want)
+		}
+	}
 }

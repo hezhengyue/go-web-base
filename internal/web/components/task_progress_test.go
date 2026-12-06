@@ -84,6 +84,43 @@ func TestTaskProgressShowsBarWhenTotalKnown(t *testing.T) {
 }
 
 // 组件的轮询脚本必须真的打进二进制，否则页面只有一个不会更新的进度条。
+// 首屏就要反映已完成/失败：没有 JS 或脚本加载慢时，不能先显示
+// 「进行中 0 / 6」再等轮询纠正。
+func TestTaskProgressRendersInitialCompletedState(t *testing.T) {
+	var buf bytes.Buffer
+	if err := TaskProgress(TaskProgressData{
+		Title: "导入", TaskID: "done", StateURL: "/jobs/done",
+		Total: 6, Done: 6, Status: "succeeded",
+	}).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	html := buf.String()
+	for _, want := range []string{"已完成", "6 / 6", `aria-valuenow="100"`, "100%", "task-status-succeeded"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("missing %q in initial completed render:\n%s", want, html)
+		}
+	}
+	if strings.Contains(html, ">进行中<") {
+		t.Fatalf("completed task rendered as running:\n%s", html)
+	}
+}
+
+func TestTaskProgressRendersInitialFailedState(t *testing.T) {
+	var buf bytes.Buffer
+	if err := TaskProgress(TaskProgressData{
+		Title: "导入", TaskID: "bad", StateURL: "/jobs/bad",
+		Total: 6, Done: 2, Status: "failed",
+	}).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	html := buf.String()
+	for _, want := range []string{"失败", "2 / 6", `aria-valuenow="33"`, "task-status-failed"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("missing %q in initial failed render:\n%s", want, html)
+		}
+	}
+}
+
 func TestTaskProgressScriptIsEmbedded(t *testing.T) {
 	data, err := static.FS.ReadFile("task-progress.js")
 	if err != nil {

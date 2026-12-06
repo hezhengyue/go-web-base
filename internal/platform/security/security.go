@@ -594,6 +594,8 @@ var detailKeys = map[string]bool{
 	"role": true, "roles": true, "reason": true, "target": true,
 	"q": true, "page": true, "page_size": true, "field": true,
 	"count": true, "must_change_password": true, "error": true,
+	// 审计导出：记录导出时的筛选条件，便于回溯"按什么范围导出的"。
+	"event_type": true, "outcome": true, "from": true, "to": true,
 	"failed_attempts": true, "locked_until": true,
 	"previous_status": true, "new_status": true,
 	// RBAC：角色改名、权限变更、账号数都进审计，便于回溯谁放开了什么。

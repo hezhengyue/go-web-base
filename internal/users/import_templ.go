@@ -139,7 +139,7 @@ func ImportUsers(csrf string, message string, mailReady bool, importToken string
 
 // ImportJob 是导入进度页。轮询与渲染完全交给通用 TaskProgress 组件，
 // 业务页面不重复实现计时器。note 是上传时的表头识别提示（可能为空）。
-func ImportJob(csrf string, jobID string, total int, note string) templ.Component {
+func ImportJob(csrf string, jobID string, total, done int, status, note string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -197,6 +197,8 @@ func ImportJob(csrf string, jobID string, total int, note string) templ.Componen
 			TaskID:   jobID,
 			StateURL: "/admin/users/import/state?job=" + jobID,
 			Total:    total,
+			Done:     done,
+			Status:   status,
 			Hint:     "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
 		}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {

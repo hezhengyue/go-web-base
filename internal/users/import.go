@@ -134,7 +134,7 @@ func (h *Handler) renderImportJob(w http.ResponseWriter, r *http.Request, id, cs
 		http.NotFound(w, r)
 		return
 	}
-	h.page(w, r, "导入进度", ImportJob(csrf, id, snap.Total, importNote(r)))
+	h.page(w, r, "导入进度", ImportJob(csrf, id, snap.Total, snap.Done, string(snap.Status), importNote(r)))
 }
 
 // importNote 把"忽略了几列"翻译成一句提示。计数来自 importJobURL 写进去的
@@ -237,7 +237,7 @@ func (h *Handler) importStart(w http.ResponseWriter, r *http.Request) {
 	}
 	// Excel 工作簿是二进制容器，按 CSV 读只会得到一堆乱码；这里按文件头直接
 	// 拦住，并给出"另存为"的具体做法，而不是让管理员去猜为什么全是问号。
-	if kind := excelWorkbookKind(data); kind != "" {
+	if kind := csvx.WorkbookKind(data); kind != "" {
 		h.renderImportError(w, r, "不支持 Excel 工作簿（"+kind+"），请在 Excel 里「另存为」CSV 或「Unicode 文本」后再上传")
 		return
 	}
@@ -327,21 +327,6 @@ func importJobURL(id string, parsed parsedImport) string {
 	return u
 }
 
-//   - xlsx / 新版 xlsm：zip 容器，以 PK\x03\x04 开头；
-//   - xls（BIFF8 复合文档）：D0 CF 11 E0 A1 B1 1A E1。
-//
-// 不做任何解析，只是把"上传错了文件"变成一句能看懂的话。返回空串表示不像
-// Excel 工作簿，继续按 CSV 处理。
-func excelWorkbookKind(data []byte) string {
-	switch {
-	case bytes.HasPrefix(data, []byte{0x50, 0x4B, 0x03, 0x04}):
-		return "xlsx"
-	case bytes.HasPrefix(data, []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}):
-		return "xls"
-	}
-	return ""
-}
-
 // importState 返回任务快照 JSON。轮询接口必须校验归属，否则知道 ID 就能看
 // 别人导入的错误明细。GET /admin/users/import/state?job=xxx
 func (h *Handler) importState(w http.ResponseWriter, r *http.Request) {
@@ -366,13 +351,14 @@ func (h *Handler) importState(w http.ResponseWriter, r *http.Request) {
 // 这里只做最后兜底（例如建号事务内部 panic）：把已经完成的统计写进去，
 // 再把任务标成失败。拿不到"当前行建的是哪个账号"，逐行回滚由 importOne 负责。
 func (h *Handler) runImport(ctx context.Context, id string, actor Actor, rows []importRow, notifier Notifier) {
-	created, failed := 0, 0
+	created, failed, unknown := 0, 0, 0
 	// saveStats 可以在任何退出路径安全调用（包括 panic 恢复和 ctx 取消）：
 	// 管理员需要知道"停之前到底开出去多少个账号、失败多少行"。
 	saveStats := func() {
 		_ = h.jobs.SetStats(id, []jobs.Stat{
 			{Key: "created", Label: "已开通", Value: created},
 			{Key: "failed", Label: "失败", Value: failed},
+			{Key: "unknown", Label: "待确认", Value: unknown},
 		})
 	}
 	defer func() {
@@ -387,7 +373,11 @@ func (h *Handler) runImport(ctx context.Context, id string, actor Actor, rows []
 			break
 		}
 		if err := h.importOne(ctx, actor, row, notifier); err != nil {
-			failed++
+			if errors.Is(err, mail.ErrDeliveryUnknown) {
+				unknown++
+			} else {
+				failed++
+			}
 			_ = h.jobs.AddError(id, row.line, err.Error())
 		} else {
 			created++
@@ -400,6 +390,12 @@ func (h *Handler) runImport(ctx context.Context, id string, actor Actor, rows []
 		return
 	}
 	saveStats()
+	if unknown > 0 {
+		// 这些账号已经建好、邮件可能已经发出，不能按"失败"处理，也不能
+		// 让任务显示成功——必须留下明确的人工核对入口。
+		_ = h.jobs.Fail(id, fmt.Sprintf("%d 行邮件投递结果未知，相关账号已保留，请检查收件情况并人工处理", unknown))
+		return
+	}
 	if created == 0 && failed > 0 {
 		_ = h.jobs.Fail(id, "所有行都导入失败，请根据错误明细修正后重试")
 		return
@@ -430,7 +426,14 @@ func (h *Handler) importOne(ctx context.Context, actor Actor, row importRow, not
 	if err := sendInviteSafely(ctx, notifier, Invite{
 		To: row.email, DisplayName: row.display, Username: row.username, Password: password,
 	}); err != nil {
-		// 回滚：邮件没发出去，账号对用户不可用。回滚失败必须如实告诉操作者，
+		// 投递结果未知：结束标记已经提交，邮件可能已经发出。此时删账号会让
+		// 用户收到密码却登录不了，所以保留账号，交由管理员核对收件情况。
+		if errors.Is(err, mail.ErrDeliveryUnknown) {
+			h.log.Error("users import delivery unknown",
+				"user_id", userID, "username", row.username, "error", err)
+			return fmt.Errorf("邮件投递结果未知，账号已保留，请检查收件情况并人工处理该账号（用户名 %s）: %w", row.username, err)
+		}
+		// 回滚：邮件明确没发出去，账号对用户不可用。回滚失败必须如实告诉操作者，
 		// 不能声称"已回滚"而实际留下一个收不到密码的账号。
 		//
 		// 回滚用独立的 context：服务停止时 ctx 已经取消，直接拿它开事务会失败，

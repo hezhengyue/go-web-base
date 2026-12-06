@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -91,6 +92,30 @@ func TestSendPlainToLocalServer(t *testing.T) {
 	}
 	if !strings.Contains(msgs[0], "To: <user@example.com>") {
 		t.Fatalf("message lost recipient: %q", msgs[0])
+	}
+}
+
+// 服务器已经收下邮件，但最终 250 丢了：必须报 ErrDeliveryUnknown，而不是
+// 普通"发送失败"——调用方不能因此回滚一个可能已经收到密码的账号。
+func TestSendReportsUnknownWhenFinalReplyLost(t *testing.T) {
+	srv, err := mailtest.Start(mailtest.Options{DropDataReply: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	s, err := NewSMTP(Config{Host: "127.0.0.1", Port: srv.Port(), From: "noreply@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = s.Send(ctx, Message{To: "user@example.com", Subject: "测试", Text: "你好"})
+	if !errors.Is(err, ErrDeliveryUnknown) {
+		t.Fatalf("Send = %v, want ErrDeliveryUnknown", err)
+	}
+	if msgs := srv.Messages(); len(msgs) != 1 {
+		t.Fatalf("server received %d messages, want 1", len(msgs))
 	}
 }
 

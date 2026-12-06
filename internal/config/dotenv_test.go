@@ -1,9 +1,90 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestEnsureDotEnvCreatesAndKeepsExisting(t *testing.T) {
+	dir := t.TempDir()
+	path, err := EnsureDotEnv(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "APP_ENV=dev") {
+		t.Fatalf("dev default missing:\n%s", body)
+	}
+	if err := os.WriteFile(path, []byte("APP_ENV=production\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureDotEnv(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	body, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "APP_ENV=production\n" {
+		t.Fatalf("existing .env was overwritten: %q", body)
+	}
+}
+
+func TestEnsureDotEnvRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "outside.env")
+	if err := os.WriteFile(target, []byte("APP_ENV=dev\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, ".env")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := EnsureDotEnv(dir, true); err == nil || !strings.Contains(err.Error(), "符号链接") {
+		t.Fatalf("EnsureDotEnv = %v, want symlink rejection", err)
+	}
+}
+
+func TestEnsureDotEnvRejectsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".env"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureDotEnv(dir, true); err == nil || !strings.Contains(err.Error(), "不是普通文件") {
+		t.Fatalf("EnsureDotEnv = %v, want non-regular rejection", err)
+	}
+}
+
+func TestLoadDotEnvRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "outside.env")
+	if err := os.WriteFile(target, []byte("LOAD_DOTENV_TEST=hit\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, ".env")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	os.Unsetenv("LOAD_DOTENV_TEST")
+	defer os.Unsetenv("LOAD_DOTENV_TEST")
+	if err := loadDotEnv(link); err == nil || !strings.Contains(err.Error(), "符号链接") {
+		t.Fatalf("loadDotEnv = %v, want symlink rejection", err)
+	}
+	if _, ok := os.LookupEnv("LOAD_DOTENV_TEST"); ok {
+		t.Fatal("symlinked .env was still loaded")
+	}
+}
+
+func TestLoadDotEnvMissingIsNotAnError(t *testing.T) {
+	if err := loadDotEnv(filepath.Join(t.TempDir(), ".env")); err != nil {
+		t.Fatalf("loadDotEnv missing = %v, want nil", err)
+	}
+}
 
 func TestParseDotEnv(t *testing.T) {
 	t.Parallel()

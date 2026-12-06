@@ -39,6 +39,9 @@ func TestValidateRejectsBrokenDefinitions(t *testing.T) {
 			{Key: "a", Header: "名字", Import: true},
 			{Key: "b", Header: "名字", Import: true},
 		}},
+		"同一字段内表头撞别名": {Fields: []Field{
+			{Key: "source_image_url", Header: "源图片URL", Aliases: []string{"源图片url"}, Import: true},
+		}},
 		"别名撞别人的表头": {Fields: []Field{
 			{Key: "a", Header: "名字", Aliases: []string{"名称"}, Import: true},
 			{Key: "b", Header: "名称", Import: true},
@@ -60,6 +63,18 @@ func TestValidateRejectsBrokenDefinitions(t *testing.T) {
 	}
 	if err := testSchema().Validate(); err != nil {
 		t.Fatalf("testSchema.Validate() = %v, want nil", err)
+	}
+
+	// 同一字段的表头与别名重复时，不能报成"两个字段冲突"。
+	sameField := Schema{Fields: []Field{
+		{Key: "source_image_url", Header: "源图片URL", Aliases: []string{"源图片url"}, Import: true},
+	}}
+	err := sameField.Validate()
+	if err == nil || !strings.Contains(err.Error(), "表头 / 别名") || !strings.Contains(err.Error(), `字段 "source_image_url"`) {
+		t.Fatalf("same-field duplicate = %v, want field-level duplicate hint", err)
+	}
+	if strings.Contains(err.Error(), "同时属于字段") {
+		t.Fatalf("same-field duplicate used the cross-field message: %v", err)
 	}
 }
 

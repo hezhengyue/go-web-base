@@ -33,6 +33,9 @@ type Options struct {
 	AuthMechs []string
 	User      string
 	Pass      string
+	// DropDataReply 为 true 时，读完 DATA 正文并保存后直接关闭连接，不返回
+	// 最终 250；用于模拟"服务器已收下邮件，但确认响应在网络上丢失"。
+	DropDataReply bool
 }
 
 // Server 是监听在本机回环地址上的假 SMTP 服务端。
@@ -244,6 +247,9 @@ func (s *Server) handle(conn net.Conn) {
 			s.mu.Lock()
 			s.messages = append(s.messages, b.String())
 			s.mu.Unlock()
+			if s.opts.DropDataReply {
+				return
+			}
 			write("250 queued")
 		case upper == "QUIT":
 			write("221 bye")

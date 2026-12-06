@@ -99,7 +99,8 @@ type Config struct {
 	MaxBodyBytes        int64
 	// UploadBodyBytes 是上传类路由（图片、附件）的请求体上限。
 	UploadBodyBytes int64
-	// ImportBodyBytes 是导入类路由（CSV）的请求体上限，明显大于上传。
+	// ImportBodyBytes 是导入类路由（CSV）的文件/表单内容预算，明显大于上传。
+	// multipart 路由登记时还要过 MultipartBodyLimit 预留 1 MiB 报文开销。
 	ImportBodyBytes int64
 
 	TrustedOrigins    []string

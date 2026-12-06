@@ -18,6 +18,7 @@ import (
 	"goweb/internal/platform/csvx"
 	"goweb/internal/platform/database"
 	"goweb/internal/platform/jobs"
+	"goweb/internal/platform/mail"
 	"goweb/internal/platform/rbac"
 	"goweb/internal/store"
 )
@@ -343,6 +344,52 @@ func TestImportOneRollsBackAfterContextCancel(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatal("cancelled context prevented the account rollback")
+	}
+}
+
+// unknownNotifier 模拟"服务器已收下邮件，但最终确认丢失"：发信返回
+// mail.ErrDeliveryUnknown，账号不能回滚。
+type unknownNotifier struct{}
+
+func (unknownNotifier) SendInvite(context.Context, Invite) error {
+	return fmt.Errorf("等待邮件最终确认失败: %w", mail.ErrDeliveryUnknown)
+}
+
+// 投递结果未知时保留账号，任务标失败并单独计入"待确认"，不能混进普通失败。
+func TestRunImportKeepsAccountWhenDeliveryUnknown(t *testing.T) {
+	db, q, log, actor, mgr := importTestEnv(t)
+	h := &Handler{db: db, q: q, log: log, jobs: mgr}
+	id, err := mgr.Start(importModule, actor.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.runImport(context.Background(), id, actor, []importRow{
+		{line: 1, username: "u-unknown", display: "未知", email: "unknown@example.com"},
+	}, unknownNotifier{})
+
+	snap, ok := mgr.Lookup(id, actor.ID)
+	if !ok {
+		t.Fatal("task disappeared")
+	}
+	if snap.Status != jobs.StatusFailed {
+		t.Fatalf("status = %s, want failed", snap.Status)
+	}
+	stats := map[string]int{}
+	for _, s := range snap.Stats {
+		stats[s.Key] = int(s.Value)
+	}
+	if stats["created"] != 0 || stats["failed"] != 0 || stats["unknown"] != 1 {
+		t.Fatalf("stats = %v, want created=0 failed=0 unknown=1", stats)
+	}
+	if len(snap.Errors) == 0 || !strings.Contains(snap.Errors[0].Message, "投递结果未知") {
+		t.Fatalf("errors = %+v, want delivery-unknown hint", snap.Errors)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE username = 'u-unknown'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatal("delivery-unknown row was rolled back; the user may already have the password")
 	}
 }
 

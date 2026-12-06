@@ -142,6 +142,11 @@ if err != nil { /* BOM 是 BE 却选了 LE，会在这里报错 */ }
 「BOM 与显式编码不一致」的报错做完了。BOM 不一致时返回的是中文错误，直接展示
 即可，例如「文件带 UTF-16 BE BOM，与指定的 utf-16le 不一致」。
 
+但 `NewReader` 是流式低层入口，**不校验内容是否真的是该编码**：它不会为 UTF-16
+检查长度和代理项，损坏的文件会被解成「�」。读取用户上传或外部生成的完整文件时，
+必须先对整份 `[]byte` 调用 `DetectFull`，再用 `ValidateEncoding(data, enc)` 复核，
+最后才按这个编码构造 `NewReader`。`internal/users` 的导入流程就是这样接的。
+
 ### 严格与宽松解析
 
 默认是 `encoding/csv` 的严格模式（`LazyQuotes=false`）：引号不闭合、引号外出现
@@ -411,6 +416,8 @@ components.TaskProgress(components.TaskProgressData{
     TaskID:   taskID,
     StateURL: "/persons/import/jobs/" + taskID,
     Total:    total, // 0 表示总量未知：首屏不画进度条和百分比
+    Done:     done,  // 首屏已处理数量，刷新已完成任务页时必须传真实值
+    Status:   status, // jobs.Status 的字符串值：running / succeeded / failed
     Stats: []jobs.Stat{{Key: "created", Label: "新增"}, {Key: "failed", Label: "失败"}},
     Hint:     "可以关闭页面，任务会在后台继续执行。",
 })
@@ -424,7 +431,8 @@ components.TaskProgress(components.TaskProgressData{
 
 `layouts.Layout` 只加载全站通用脚本，**不会**自动引入 `task-progress.js`；
 使用组件的页面必须自己加这一行，且只在实际使用组件的页面加，避免全站多一个
-请求。漏了这行不会报错，但进度条会永远停在 0%。
+请求。漏了这行不会报错，首屏仍按传入的 `Status`/`Done` 显示正确状态，但之后
+不会继续更新。
 
 ### 显示规则
 
@@ -522,6 +530,8 @@ func (h *Handler) importJob(w http.ResponseWriter, r *http.Request) {
 | `internal/platform/security` + 审计写入 | 批次汇总审计只放聚合统计（导入 5000、新增 4800、失败 200）；若业务动作本身就是逐条写库（如用户导入的逐账号建号/删除），保留这些业务审计，不与批次汇总互斥 |
 | `internal/web/flash` | 按需：用跳转提示时加一条消息码 |
 | 页面 | 导入入口（表单 `enctype="multipart/form-data"`）、导出按钮、CSV 模板下载；进度页放 `components.TaskProgress` 并引入脚本 |
+| 上传物识别 | 解析 CSV 前调用 `csvx.WorkbookKind(data)`，不要在每个模块重写 xlsx/xls 文件头判断 |
+| 幂等令牌 | 上传令牌沿用 32 位十六进制 + `-` 白名单（参考 `internal/users/import.go` 的 `newImportToken`/`isImportToken`）；只有一个模块使用时不要提前抽公共包，出现第二个使用方再下沉到 `jobs` |
 | 静态资源 | 进度页引入 `static.Asset("task-progress.js")`；htmx 局部替换不需要额外脚本 |
 
 ### 上传路由的登记方式
@@ -536,10 +546,11 @@ uploadPolicy, err := middleware.NewUploadPolicy(
         MaxBytes: cfg.UploadBodyBytes,
         Timeout:  30 * time.Second,
     },
-    // CSV 导入：cfg.ImportBodyBytes 本身就是请求体口径（默认 32 MiB）
+    // CSV 导入：cfg.ImportBodyBytes 是文件/表单内容预算（默认 32 MiB），
+    // multipart 还要再预留 1 MiB 的 boundary 与 part 头
     middleware.UploadRoute{
         Pattern:  "POST /persons/import",
-        MaxBytes: cfg.ImportBodyBytes,
+        MaxBytes: middleware.MultipartBodyLimit(cfg.ImportBodyBytes),
         Timeout:  30 * time.Second,
     },
     // 同步长任务（urlencoded 表单）：只放宽执行窗口，不放宽请求体
@@ -567,10 +578,12 @@ if err != nil {
   不允许两个中间件各自维护路径集合。
 - 普通登记只有 **POST + `multipart/form-data`** 且命中才放宽。GET、JSON
   请求、未登记路径继续用默认的 1 MiB / 普通超时。
-- `AnyBody: true` 的登记允许任意 Content-Type（仍是 POST），只给同步长任务
-  放宽 request context；此时 **`MaxBytes` 必须为 0**，否则启动期报错。
-  「测试发信」就是这种路由：它是 urlencoded 表单，慢 SMTP 需要 30 秒，
-  但不该因此把普通表单的请求体上限一起放大。
+- `AnyBody: true` 的登记允许任意 Content-Type（仍是 POST），用于同步长任务
+  或 JSON / base64 上传。`MaxBytes` 可以显式设置，只影响这一条路由；留 0
+  则继续用全局默认值。它不会放宽其他路径。
+  「测试发信」是 urlencoded 表单，只放宽 30 秒执行窗口，`MaxBytes` 留 0；
+  JSON + base64 的接口才需要显式 `MaxBytes`（base64 会把原始字节放大约 4/3，
+  15 MiB 图片编码后接近 20 MiB）。
 - `multipart/form-data` 的判断走 MIME 解析（`mime.ParseMediaType` + 大小写
   不敏感），`multipart/form-datax` 这类伪造前缀不会被放过。
 
@@ -624,6 +637,9 @@ if err != nil {
 
 用户模块当前采用第 2 种：逐用户 create/delete 审计保留，暂无额外的批次汇总
 审计；用户导出写一条 `authorization/users/export` 审计（含筛选条件与条数）。
+审计日志自身的导出同样写一条 `authorization/audit/export`，明细包含
+`q`、`event_type`、`outcome`、`from`、`to`、`count`，操作者与请求 ID 在标准
+审计字段里，标准与用户导出一致。
 
 ---
 
@@ -654,6 +670,8 @@ if err != nil {
 - 导入中途杀掉进程：页面提示任务失效，数据库里不留半条脏数据（事务）。
 - 发信实现 panic：任务失败，且该行账号已从库里删除（`TestRunImportRollsBackOnNotifierPanic`）。
 - 发信期间服务停止（ctx cancel）：该行账号仍被回滚（`TestImportOneRollsBackAfterContextCancel`）。
+- 邮件已被服务器收下、最终确认丢失：账号保留、统计记「待确认」、任务失败并提示人工核对
+  （`TestSendReportsUnknownWhenFinalReplyLost`、`TestRunImportKeepsAccountWhenDeliveryUnknown`）。
 - 下载示例 CSV 原样上传：被「邮箱不能为空」挡住，不建号；示例只说明格式
   （`TestUserImportTemplateDownload`）。
 - 中文表头导入（`用户名,显示名,邮箱,角色`）：字段按名称匹配
@@ -836,9 +854,23 @@ lisi,李四,lisi@example.com,
 ### 逐行处理与回滚
 
 每行一个独立事务：生成随机初始密码 → `CreateUserTx`（`must_change_password=1`）
-→ `InviteSender.SendInvite` 发开通邮件。**发信失败时删除刚建的账号**，避免留下
+→ `InviteSender.SendInvite` 发开通邮件。**明确发送失败时删除刚建的账号**，避免留下
 "有账号但收不到密码"的孤儿；回滚也失败时错误信息如实写成「邮件发送失败，且回滚
 账号失败，请手动处理该账号」，不再谎称已回滚。
+
+发送结果分成三种，不能只分"成功/失败"：
+
+| 结果 | 判定 | 处理 |
+| --- | --- | --- |
+| 明确成功 | 服务器返回 250 | 保留账号，计入 `created` |
+| 明确拒绝 | 服务器返回非 250，或 DATA 前就失败 | 回滚账号，计入 `failed` |
+| 结果未知 | 结束标记已提交，但没拿到最终响应（断连、超时、ctx 取消） | **保留账号**，计入 `unknown`（待确认），任务标失败并提示人工核对 |
+
+第三种由 `mail.ErrDeliveryUnknown` 表示。此时邮件可能已经发出，删号会让用户
+拿到密码却登录不了，所以 `importOne` 不执行 `DeleteUserTx`，错误文案为
+「邮件投递结果未知，账号已保留，请检查收件情况并人工处理该账号（用户名 …）」。
+任务结束时只要 `unknown > 0` 就标记 `failed`，提示「N 行邮件投递结果未知，相关
+账号已保留，请检查收件情况并人工处理」，避免管理员误以为只是普通失败。
 
 两条容易踩空的路径，都已单独处理并有测试：
 
@@ -854,9 +886,10 @@ lisi,李四,lisi@example.com,
 
 - 邮件正文含用户名、初始密码、登录地址和强制改密说明；密码只出现在邮件里，
   不进日志、不进审计、不写进任务错误。
-- 所有行都失败时任务标记 `failed`，否则 `succeeded` + `created`/`failed` 统计。
+- 所有行都失败时任务标记 `failed`，否则 `succeeded` + `created`/`failed` 统计；
+  有 `unknown` 时任务也标记 `failed`（统计里单列「待确认」）。
 - **取消或 panic 也保留统计**：服务停止导致 context 取消时，先 `SetStats` 写入
-  已经开通/失败的数量，再把任务标成失败；顶层 recover 同样先补统计。管理员看到
+  已经开通/失败/待确认的数量，再把任务标成失败；顶层 recover 同样先补统计。管理员看到
   「服务停止，导入未完成」时，仍能知道停之前已经开出去几个账号。
 - 邮件未配置（`mail_enabled=0` 或缺 host/from）时，上传页禁用按钮，POST 也会
   再拦一次并提示去「系统设置 → 邮件服务」。
@@ -869,11 +902,12 @@ lisi,李四,lisi@example.com,
 
 #### 一个无法彻底消除的边界
 
-"建号 + 发信"跨了数据库和 SMTP 两个系统，没有共同事务。极端情况下 SMTP 已经
-收下邮件、但在返回最终 250 之前连接断开，程序判定发送失败并删号，收件人却可能
-已经收到密码。对内部管理系统的批量开通，这个窗口可以接受（重导一次即可）；如果
-将来用于更重要的账号开通，应改成"先建待激活账号 → 发一次性设置密码链接 → 用户
-设置后激活"，用有效期和单次使用限制代替明文初始密码。
+"建号 + 发信"跨了数据库和 SMTP 两个系统，没有共同事务。当前策略是：能确认的
+失败才回滚；一旦结束标记已提交而最终响应丢失，就按"结果未知"保留账号并交给
+管理员核对，避免"邮件已到、账号已删"。这仍不是自动对账：管理员需要检查收件箱，
+必要时删除误留的账号或重置密码。如果将来用于更重要的账号开通，应改成"先建待
+激活账号 → 发一次性设置密码链接 → 用户设置后激活"，用有效期和单次使用限制代替
+明文初始密码。
 
 ### SMTP 客户端
 

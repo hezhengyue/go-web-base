@@ -46,6 +46,11 @@ type ReaderOptions struct {
 	// Delimiter 默认逗号；分号、Tab（'\t'）由调用方按需指定。
 	Delimiter rune
 	// Encoding 为空时按 UTF-8 处理。
+	//
+	// 注意：Encoding 只是"按这个编码解码"，不校验文件是否真的是该编码。
+	// 处理不可信的完整文件（上传、外部导出）时，必须先对整份 []byte 调用
+	// DetectFull 判定编码、再调用 ValidateEncoding 复核，然后才按结果构造
+	// Reader；否则损坏的 UTF-16 会被 x/text 解成 U+FFFD（�）而不是报错。
 	Encoding Encoding
 	// FieldsPerRecord 为 0 时以第一条记录（通常是表头）的字段数为准，
 	// 后续记录数量不符直接报错，避免静默丢掉半列数据。
@@ -99,6 +104,12 @@ type Reader struct {
 
 // NewReader 包装底层 reader：按显式编码剥 BOM、转成 UTF-8，再交给
 // encoding/csv 处理引号、逗号与换行转义。
+//
+// NewReader 是流式低层入口，不做内容合法性校验：它不知道来源是否可信，
+// 也不会为 UTF-16 检查长度和代理项。读取用户上传或外部生成的完整文件时，
+// 调用方必须先对整份 []byte 用 DetectFull 判定编码，再用 ValidateEncoding
+// 复核该编码下的内容，最后才用这个编码调用 NewReader；直接按 UTF16LE/UTF16BE
+// 打开损坏文件会得到 �，而不是错误。
 func NewReader(src io.Reader, opt ReaderOptions) (*Reader, error) {
 	if src == nil {
 		return nil, fmt.Errorf("csvx: 读取源为空")

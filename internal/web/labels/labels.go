@@ -74,6 +74,8 @@ func Action(v string) string {
 		return "口令过期"
 	case "purge":
 		return "清理"
+	case "export":
+		return "导出"
 	case "assign_role", "set_role":
 		// set_role 是早期版本写入的历史动作名，老记录仍要能正常显示。
 		return "分配角色"

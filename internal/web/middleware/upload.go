@@ -39,9 +39,9 @@ type UploadRoute struct {
 	// 的默认上传预算。它只影响 request context，不能超过 http.Server
 	// 的连接层超时，否则声明的窗口永远不会到达（见 app.go）。
 	Timeout time.Duration
-	// AnyBody 让登记在**非 multipart** 的 POST 上也命中，用于给同步长任务
-	// （例如 SMTP 测试发信）放宽 request context，而不放大请求体。
-	// 这类登记必须把 MaxBytes 留 0：体积继续走 MaxBody 的全局默认值。
+	// AnyBody 让登记在**非 multipart** 的 POST 上也命中，用于同步长任务、
+	// JSON / base64 上传等。它只扩大 Content-Type 的命中范围：MaxBytes 仍只
+	// 影响这一条路由，0 表示继续用 MaxBody 的全局默认值。
 	AnyBody bool
 }
 
@@ -71,11 +71,6 @@ func NewUploadPolicy(routes ...UploadRoute) (*UploadPolicy, error) {
 		}
 		if route.Timeout < 0 {
 			return nil, fmt.Errorf("middleware: 上传路由 %q 的上传超时不能为负数（0 表示默认）", pattern)
-		}
-		// AnyBody 登记只是"延长执行窗口"，顺带放宽请求体会把普通表单
-		// 的攻击面一起放大；必须在启动期拒绝这种组合。
-		if route.AnyBody && route.MaxBytes != 0 {
-			return nil, fmt.Errorf("middleware: 长任务路由 %q 不能同时放宽请求体上限", pattern)
 		}
 		if _, dup := p.routes[pattern]; dup {
 			return nil, fmt.Errorf("middleware: 上传路由重复登记 %q", pattern)
