@@ -418,10 +418,16 @@ components.TaskProgress(components.TaskProgressData{
     Total:    total, // 0 表示总量未知：首屏不画进度条和百分比
     Done:     done,  // 首屏已处理数量，刷新已完成任务页时必须传真实值
     Status:   status, // jobs.Status 的字符串值：running / succeeded / failed
-    Stats: []jobs.Stat{{Key: "created", Label: "新增"}, {Key: "failed", Label: "失败"}},
+    Stats: []jobs.Stat{
+        {Key: "created", Label: "新增", Value: created},
+        {Key: "failed", Label: "失败", Value: failed},
+    },
     Hint:     "可以关闭页面，任务会在后台继续执行。",
 })
 ```
+
+`Stats` 首屏要显示数值时必须带 `Value`；只写 `Key`/`Label` 会按 0 渲染。
+刷新一个已完成任务页时，应直接传任务快照的 `snap.Stats`，不要只传标签。
 
 页面 `<head>` 里要引入脚本（和 app.css 一样走指纹地址）：
 

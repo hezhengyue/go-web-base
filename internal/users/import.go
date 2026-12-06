@@ -134,7 +134,7 @@ func (h *Handler) renderImportJob(w http.ResponseWriter, r *http.Request, id, cs
 		http.NotFound(w, r)
 		return
 	}
-	h.page(w, r, "导入进度", ImportJob(csrf, id, snap.Total, snap.Done, string(snap.Status), importNote(r)))
+	h.page(w, r, "导入进度", ImportJob(csrf, id, snap.Total, snap.Done, string(snap.Status), importNote(r), snap.Stats))
 }
 
 // importNote 把"忽略了几列"翻译成一句提示。计数来自 importJobURL 写进去的

@@ -150,8 +150,8 @@ func (m *Mapping) Row(rec []string) (map[string]string, error) {
 	// 末尾空表头只是为了兼容多余分隔符；如果那一列真的写了数据，必须报错，
 	// 不能因为"表头没名字"就把数据丢掉。
 	for _, i := range m.emptyColumns {
-		if strings.TrimSpace(rec[i]) != "" {
-			return nil, fmt.Errorf("第 %d 列没有表头，但包含数据", i+1)
+		if v := strings.TrimSpace(rec[i]); v != "" {
+			return nil, fmt.Errorf("第 %d 列没有表头，但包含数据 %q；请检查该行分隔符数量：字段内含逗号、引号或换行时，需用英文双引号整体包裹", i+1, clipCell(v))
 		}
 	}
 	out := make(map[string]string, len(m.index))
@@ -171,6 +171,17 @@ func (m *Mapping) Row(rec []string) (map[string]string, error) {
 		out[key] = v
 	}
 	return out, nil
+}
+
+// clipCell 把错误里展示的单元格值限制在 20 个字符以内，避免整段备注或
+// 超长 URL 把报错行撑爆；截断点落在 rune 边界，不会切坏 UTF-8。
+func clipCell(s string) string {
+	const max = 20
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
 }
 
 // field 按 Key 找字段定义。

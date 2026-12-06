@@ -25,7 +25,8 @@ type TaskProgressData struct {
 	// Status 是首屏状态（jobs.Status 的字符串值）；空串按 running 处理。
 	// 传入已完成任务时必须填 succeeded，否则无 JS 时首屏会一直显示「进行中」。
 	Status string
-	// Stats 是首屏占位统计，留空则先不显示统计区。
+	// Stats 是首屏统计；需要显示数值时必须带 Value，只写 Key/Label 会按 0
+	// 渲染。刷新已完成任务页时应直接传任务快照的 Stats。
 	Stats []jobs.Stat
 	// Hint 是进度条下方的说明，例如「可以关闭页面，任务会继续执行」。
 	Hint string

@@ -201,8 +201,17 @@ func TestMappingRowRejectsDataInEmptyHeaderColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := m.Row([]string{"zhangsan", "a@example.com", "IMPORTANT"}); err == nil ||
-		!strings.Contains(err.Error(), "第 3 列没有表头，但包含数据") {
-		t.Fatalf("Row with data under empty header = %v, want rejection", err)
+		!strings.Contains(err.Error(), "第 3 列没有表头，但包含数据") ||
+		!strings.Contains(err.Error(), `"IMPORTANT"`) ||
+		!strings.Contains(err.Error(), "英文双引号整体包裹") {
+		t.Fatalf("Row with data under empty header = %v, want rejection with value and hint", err)
+	}
+	// 超长单元格只展示前 20 个字符，不能把整段备注塞进报错。
+	long := strings.Repeat("冗", 30)
+	if _, err := m.Row([]string{"zhangsan", "a@example.com", long}); err == nil ||
+		!strings.Contains(err.Error(), strings.Repeat("冗", 20)+"…") ||
+		strings.Contains(err.Error(), strings.Repeat("冗", 21)) {
+		t.Fatalf("Row with long empty-header value = %v, want clipped value", err)
 	}
 	for _, blank := range []string{"", "   "} {
 		if _, err := m.Row([]string{"zhangsan", "a@example.com", blank}); err != nil {

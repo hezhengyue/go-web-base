@@ -466,6 +466,32 @@ func TestUserImportChineseHeaders(t *testing.T) {
 	}
 }
 
+// 重开一个已完成任务时，首屏必须直接带出状态、进度和统计值，不能等 JS
+// 轮询才从 0 变成真实结果。
+func TestImportJobPageRendersSnapshotValues(t *testing.T) {
+	db, cfg, _, h := importEnv(t)
+	c, csrf := makeSession(t, db, cfg, "admin")
+	rec := postImportCSV(t, h, c, csrf, "用户名,显示名,邮箱,角色\r\nzhangsan,张三,zhangsan@example.com,\r\n")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("import = %d %s", rec.Code, rec.Body.String())
+	}
+	id := strings.TrimPrefix(rec.Header().Get("Location"), "/admin/users/import?job=")
+	if snap := waitImport(t, h, c, id); snap.Status != jobs.StatusSucceeded {
+		t.Fatalf("status = %s, errors = %+v", snap.Status, snap.Errors)
+	}
+
+	page := request(h, http.MethodGet, "/admin/users/import?job="+id, nil, c, "", false)
+	if page.Code != http.StatusOK {
+		t.Fatalf("job page = %d", page.Code)
+	}
+	body := page.Body.String()
+	for _, want := range []string{"已完成", "1 / 1", "已开通", "<strong>1</strong>"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("job page missing %q in initial render", want)
+		}
+	}
+}
+
 // 完整走一遍"导出 → 删掉原账号 → 原样上传"：表头同源，ID/状态/创建时间被忽略，
 // 进度页要告诉管理员忽略了几列，导入结果与导出内容一致。
 func TestUserImportExportedFileRoundTrip(t *testing.T) {
