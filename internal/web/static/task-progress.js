@@ -134,6 +134,7 @@
     if (runtimes.has(root)) return;
     const url = root.dataset.stateUrl;
     if (!url) return;
+    const initialStatus = root.dataset.taskInitialStatus || "running";
 
     const state = { timer: null, delay: 1000, finished: false, inflight: false, controller: null };
 
@@ -187,6 +188,15 @@
         render(root, data);
         if (data.status && data.status !== "running") {
           state.finished = true;
+          // 首屏就是已完成时不刷新，避免刷新循环；只有本次真正从进行中
+          // 跑到成功、且业务声明需要重新读取列表时才整页刷新。
+          if (
+            data.status === "succeeded" &&
+            initialStatus === "running" &&
+            root.hasAttribute("data-task-reload-on-finish")
+          ) {
+            window.location.reload();
+          }
           return;
         }
         state.delay = 1000;

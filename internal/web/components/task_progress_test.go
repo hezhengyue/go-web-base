@@ -13,12 +13,13 @@ import (
 func TestTaskProgressRendersHookAttributes(t *testing.T) {
 	var buf bytes.Buffer
 	err := TaskProgress(TaskProgressData{
-		Title:    "人员导入",
-		TaskID:   "abc123",
-		StateURL: "/persons/import/jobs/abc123",
-		Total:    100,
-		Stats:    []jobs.Stat{{Key: "created", Label: "新增", Value: 3}},
-		Hint:     "可以关闭页面，任务会继续执行",
+		Title:          "人员导入",
+		TaskID:         "abc123",
+		StateURL:       "/persons/import/jobs/abc123",
+		Total:          100,
+		Stats:          []jobs.Stat{{Key: "created", Label: "新增", Value: 3}},
+		ReloadOnFinish: true,
+		Hint:           "可以关闭页面，任务会继续执行",
 	}).Render(context.Background(), &buf)
 	if err != nil {
 		t.Fatal(err)
@@ -29,6 +30,7 @@ func TestTaskProgressRendersHookAttributes(t *testing.T) {
 		`data-task-id="abc123"`,
 		`data-state-url="/persons/import/jobs/abc123"`,
 		`data-task-total="100"`,
+		`data-task-reload-on-finish`,
 		`data-task-fill="1"`,
 		"人员导入",
 		"新增",
@@ -48,6 +50,9 @@ func TestTaskProgressOmitsEmptyStats(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `data-task-stats hidden`) {
 		t.Fatalf("empty stats should render hidden list: %s", buf.String())
+	}
+	if strings.Contains(buf.String(), `data-task-reload-on-finish`) {
+		t.Fatalf("reload flag must be opt-in: %s", buf.String())
 	}
 }
 
@@ -152,6 +157,9 @@ func TestTaskProgressScriptSupportsHtmxLifecycle(t *testing.T) {
 		"已处理 ",
 		"bar.hidden = !known",
 		"pct.hidden = !known",
+		"data-task-reload-on-finish",
+		`initialStatus === "running"`,
+		"window.location.reload()",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("task-progress.js missing %q", want)

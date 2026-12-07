@@ -75,6 +75,24 @@ type PageData struct {
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	s := ctxutil.Session(r.Context())
+	var job *components.TaskProgressData
+	if id := r.URL.Query().Get("job"); id != "" && h.jobs != nil {
+		if snap, ok := h.jobs.Lookup(id, s.UserID); ok && snap.Module == moduleName {
+			job = &components.TaskProgressData{
+				Title:          "创建备份",
+				TaskID:         snap.ID,
+				StateURL:       "/admin/backups/state?job=" + url.QueryEscape(snap.ID),
+				Total:          snap.Total,
+				Done:           snap.Done,
+				Status:         string(snap.Status),
+				Stats:          snap.Stats,
+				ReloadOnFinish: true,
+				Hint:           "备份文件写入 data/backups；完成后本页会自动刷新，可在下方下载。",
+			}
+		}
+	}
+	// 先读任务再列文件：任务若已成功，随后读取的列表必然包含成品，
+	// 避免「进度已完成但列表还是旧的」这种非常窄的竞态。
 	files, err := h.store.List()
 	if err != nil {
 		h.log.Error("list backups", "error", err)
@@ -93,21 +111,6 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		return
-	}
-	var job *components.TaskProgressData
-	if id := r.URL.Query().Get("job"); id != "" && h.jobs != nil {
-		if snap, ok := h.jobs.Lookup(id, s.UserID); ok && snap.Module == moduleName {
-			job = &components.TaskProgressData{
-				Title:    "创建备份",
-				TaskID:   snap.ID,
-				StateURL: "/admin/backups/state?job=" + url.QueryEscape(snap.ID),
-				Total:    snap.Total,
-				Done:     snap.Done,
-				Status:   string(snap.Status),
-				Stats:    snap.Stats,
-				Hint:     "备份文件写入 data/backups；完成后刷新本页可在下方下载。",
-			}
-		}
 	}
 	data := PageData{CSRF: s.CSRF, Token: token, Job: job, Files: views}
 	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("备份", r.URL.Path, s, Page(data))); err != nil {

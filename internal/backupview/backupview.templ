@@ -1,10 +1,14 @@
 package backupview
 
-import "goweb/internal/web/components"
+import (
+	"goweb/internal/web/components"
+	"goweb/internal/web/static"
+)
 
 // Page is the backup management page. Restore is deliberately documented as a
 // manual, stop-the-service operation.
 templ Page(data PageData) {
+	<script src={ static.Asset("task-progress.js") } defer></script>
 	<h1>备份</h1>
 	<p class="muted">备份包含 SQLite 数据库一致性快照、媒体文件和 TLS 证书；日志与历史备份不打包。恢复需要停服务后手工解压。</p>
 	@components.Errors(data.Message)

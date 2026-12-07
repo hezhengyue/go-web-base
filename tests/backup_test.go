@@ -31,6 +31,9 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "创建备份") {
 		t.Fatalf("backup page status=%d body=%s", page.Code, page.Body.String())
 	}
+	if !strings.Contains(page.Body.String(), "task-progress.js") {
+		t.Fatal("backup page does not load task-progress.js; the job card cannot poll")
+	}
 
 	form := url.Values{"token": {"test-backup-token"}, "_csrf": {csrf}}
 	create := request(h, http.MethodPost, "/admin/backups", strings.NewReader(form.Encode()), cookie, csrf, false)
@@ -42,6 +45,17 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 		t.Fatalf("create redirect=%q", loc)
 	}
 	jobID := strings.TrimPrefix(loc, "/admin/backups?job=")
+
+	jobPage := request(h, http.MethodGet, loc, nil, cookie, "", false)
+	if jobPage.Code != http.StatusOK || !strings.Contains(jobPage.Body.String(), "data-task-progress") {
+		t.Fatalf("backup job page status=%d body=%s", jobPage.Code, jobPage.Body.String())
+	}
+	if !strings.Contains(jobPage.Body.String(), "/admin/backups/state?job=") {
+		t.Fatal("backup job page is missing the state URL used by task-progress.js")
+	}
+	if !strings.Contains(jobPage.Body.String(), "data-task-reload-on-finish") {
+		t.Fatal("backup job page should reload after a successful backup")
+	}
 
 	deadline := time.Now().Add(20 * time.Second)
 	var snap jobs.Snapshot
