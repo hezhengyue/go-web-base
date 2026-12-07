@@ -44,7 +44,7 @@ import (
 // 这个窗口内并留出写响应的余量，否则声明的超时只是纸面数字。
 const (
 	serverReadTimeout  = 60 * time.Second
-	serverWriteTimeout = 40 * time.Second
+	serverWriteTimeout = 40 * time.Second // 备份下载在 handler 内按文件大小单独延长 WriteDeadline
 	// maxRouteTimeout 供最长的路由（multipart 上传、SMTP 测试发信）使用，
 	// 比 WriteTimeout 少 10 秒，留给模板渲染与写响应。
 	maxRouteTimeout = 30 * time.Second

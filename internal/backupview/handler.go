@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"goweb/internal/platform/audit"
 	"goweb/internal/platform/backup"
@@ -29,6 +30,28 @@ import (
 )
 
 const moduleName = "backup"
+
+// 备份下载可能远大于普通页面，不能沿用 http.Server 的 40 秒绝对写超时。
+// 这里按文件大小给一个独立的写截止时间：至少留出基础时间，按最低可接受
+// 吞吐量估算，并设置上限，避免慢连接无限占用。实际下载开始时通过
+// ResponseController.SetWriteDeadline 覆盖连接上的旧截止时间。
+const (
+	backupDownloadBaseTimeout    = 2 * time.Minute
+	backupDownloadMinBytesPerSec = 256 << 10 // 256 KiB/s
+	backupDownloadMaxTimeout     = time.Hour
+)
+
+func backupDownloadTimeout(size int64) time.Duration {
+	if size <= 0 {
+		return backupDownloadBaseTimeout
+	}
+	seconds := (size + backupDownloadMinBytesPerSec - 1) / backupDownloadMinBytesPerSec
+	d := backupDownloadBaseTimeout + time.Duration(seconds)*time.Second
+	if d > backupDownloadMaxTimeout {
+		return backupDownloadMaxTimeout
+	}
+	return d
+}
 
 // Handler serves /admin/backups.
 type Handler struct {
@@ -270,6 +293,13 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("Cache-Control", "no-store")
+	// 全局 WriteTimeout 是请求开始后的绝对截止时间，不随传输进度延长；
+	// 对大备份按文件大小重设本次响应的写截止时间。自定义 ResponseWriter
+	// 不支持时保持原行为，不能因此拒绝下载。
+	deadline := time.Now().Add(backupDownloadTimeout(current.Size()))
+	if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		h.log.Warn("set backup download write deadline", "name", name, "error", err)
+	}
 	http.ServeContent(w, r, name, current.ModTime(), f)
 }
 
