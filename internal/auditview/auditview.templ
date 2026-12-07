@@ -39,8 +39,8 @@ templ List(rows []store.AuditLog, names map[string]string, q string, eventType s
 			</div>
 			<div class="acts">
 				<button type="submit">筛选</button>
-				<a class="btn secondary" href={ exportPath(q, eventType, outcome, from, to) } title="按当前筛选导出 CSV，最多最近 20000 条；超出时请用日期缩小范围">导出 CSV</a>
 				<a class="btn secondary" href="/admin/audit" title="清除全部筛选">默认</a>
+				<a class="btn secondary" href={ exportPath(q, eventType, outcome, from, to) } title="按当前筛选导出 CSV，最多最近 20000 条；超出时请用日期缩小范围">导出</a>
 			</div>
 		</form>
 		<p class="pill">共 { strconv.FormatInt(total, 10) } 条记录</p>
