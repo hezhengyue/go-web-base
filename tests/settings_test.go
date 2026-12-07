@@ -54,6 +54,37 @@ func TestSettingsEnsureDefaultsSeedsRegisteredKeys(t *testing.T) {
 	}
 }
 
+// 测试发信属于邮件服务，必须渲染在同一个分组卡片里；否则以后新增分组时，
+// 测试表单会和 SMTP 配置被拆到两处。
+func TestSettingsTestMailCardInsideMailGroup(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	cookie, _ := makeSession(t, db, cfg, "admin")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := request(h, http.MethodGet, "/admin/settings", nil, cookie, "", false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("settings GET = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	heading := "<h2>" + settings.GroupMail + "</h2>"
+	at := strings.Index(body, heading)
+	if at < 0 {
+		t.Fatal("settings page is missing the mail group")
+	}
+	start := strings.LastIndex(body[:at], "<section")
+	end := strings.Index(body[at:], "</section>")
+	if start < 0 || end < 0 {
+		t.Fatal("cannot locate the mail group card")
+	}
+	card := body[start : at+end]
+	if !strings.Contains(card, "mail_test_to") || !strings.Contains(card, "测试发信") {
+		t.Fatal("test-mail form must live inside the mail service card")
+	}
+}
+
 // settings:read 能看到表单，没有 settings:write 保存被 403 拦下。
 func TestSettingsPermissions(t *testing.T) {
 	db, cfg := newDB(t)
