@@ -170,30 +170,43 @@ func Page(data PageData) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\"><input type=\"hidden\" name=\"_csrf\" value=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\" data-confirm=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var10 string
-				templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(data.CSRF).Resolve(ctx)
+				templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression("确认删除备份“" + f.Name + "”？删除后无法恢复。").Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/backupview/backupview.templ`, Line: 49, Col: 61}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/backupview/backupview.templ`, Line: 48, Col: 161}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\"> <button type=\"submit\" class=\"btn danger\">删除</button></form></div></td></tr>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" data-confirm-tone=\"danger\"><input type=\"hidden\" name=\"_csrf\" value=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var11 string
+				templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(data.CSRF).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/backupview/backupview.templ`, Line: 49, Col: 61}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\"> <button type=\"submit\" class=\"btn danger\">删除</button></form></div></td></tr>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "</tbody></table>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "</tbody></table>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "</section><section class=\"card\"><h2>恢复</h2><p class=\"muted\">恢复不提供页面按钮，必须停服务后手工操作。ZIP 里的目录是 <code>db/</code>、<code>media/</code>、<code>certs/</code>，不是 <code>data/db/</code>；不要直接把 ZIP 解压到应用根目录。</p><ol class=\"muted\"><li>停止服务（Windows 服务管理器 / Linux systemd）。</li><li>把当前整个 <code>data/</code> 另存到应用目录外，保留回滚副本。</li><li>整体移走旧的 <code>data/db/</code>（必须包含 <code>goweb.db-wal</code>、<code>goweb.db-shm</code>、<code>goweb.db-journal</code>），并整体移走旧的 <code>data/media/</code>、<code>data/certs/</code>；不要只覆盖 <code>goweb.db</code> 或同名文件。</li><li>把 ZIP 解压到临时目录，再将 <code>db/</code>、<code>media/</code>、<code>certs/</code> 复制到 <code>&lt;AppDir&gt;/data/</code> 下；<code>manifest.json</code> 忽略。</li><li>检查 <code>data/</code> 目录权限（Windows LocalService / Linux goweb 可写），并确认 <code>.env</code> 的 <code>APP_ENV</code>、<code>ADDR</code>、<code>TLS_MODE</code> 与当前环境一致。</li><li>启动服务，验证登录、站点图片和 TLS 证书。</li></ol></section>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "</section><section class=\"card\"><h2>恢复</h2><p class=\"muted\">恢复不提供页面按钮，必须停服务后手工操作。ZIP 里的目录是 <code>db/</code>、<code>media/</code>、<code>certs/</code>，不是 <code>data/db/</code>；不要直接把 ZIP 解压到应用根目录。</p><ol class=\"muted\"><li>停止服务（Windows 服务管理器 / Linux systemd）。</li><li>把当前整个 <code>data/</code> 另存到应用目录外，保留回滚副本。</li><li>整体移走旧的 <code>data/db/</code>（必须包含 <code>goweb.db-wal</code>、<code>goweb.db-shm</code>、<code>goweb.db-journal</code>），并整体移走旧的 <code>data/media/</code>、<code>data/certs/</code>；不要只覆盖 <code>goweb.db</code> 或同名文件。</li><li>把 ZIP 解压到临时目录，再将 <code>db/</code>、<code>media/</code>、<code>certs/</code> 复制到 <code>&lt;AppDir&gt;/data/</code> 下；<code>manifest.json</code> 忽略。</li><li>检查 <code>data/</code> 目录权限（Windows LocalService / Linux goweb 可写），并确认 <code>.env</code> 的 <code>APP_ENV</code>、<code>ADDR</code>、<code>TLS_MODE</code> 与当前环境一致。</li><li>启动服务，验证登录、站点图片和 TLS 证书。</li></ol></section>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

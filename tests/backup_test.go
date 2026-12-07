@@ -87,6 +87,9 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	if name == "" {
 		t.Fatalf("backup list has no archive: %s", list.Body.String())
 	}
+	if !strings.Contains(list.Body.String(), `data-confirm=`) || !strings.Contains(list.Body.String(), `data-confirm-tone="danger"`) {
+		t.Fatal("backup delete form should ask for confirmation")
+	}
 
 	download := request(h, http.MethodGet, "/admin/backups/"+name+"/download", nil, cookie, "", false)
 	if download.Code != http.StatusOK {
@@ -114,6 +117,18 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	del := request(h, http.MethodPost, "/admin/backups/"+name+"/delete", nil, cookie, csrf, false)
 	if del.Code != http.StatusSeeOther {
 		t.Fatalf("delete status=%d body=%s", del.Code, del.Body.String())
+	}
+	flashName := "gw_flash"
+	if i := strings.LastIndex(cfg.Addr, ":"); i >= 0 && i+1 < len(cfg.Addr) {
+		flashName += "_" + cfg.Addr[i+1:]
+	}
+	flashCookie := cookieNamed(del, flashName)
+	if flashCookie == nil || flashCookie.Value == "" {
+		t.Fatal("successful delete did not set a flash cookie")
+	}
+	afterDelete := requestExtraCookies(h, http.MethodGet, "/admin/backups", []*http.Cookie{cookie, flashCookie})
+	if afterDelete.Code != http.StatusOK || !strings.Contains(afterDelete.Body.String(), "备份已删除") {
+		t.Fatalf("backup delete flash not rendered: status=%d", afterDelete.Code)
 	}
 	gone := request(h, http.MethodGet, "/admin/backups/"+name+"/download", nil, cookie, "", false)
 	if gone.Code != http.StatusNotFound {

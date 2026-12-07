@@ -63,6 +63,7 @@ var messages = map[string]string{
 	"settings_reset":         "系统设置已恢复默认值。",
 	"mail_test_sent":         "测试邮件已发送，请检查收件箱（也可能在垃圾邮件里）。",
 	"password_changed":       "密码修改成功。",
+	"backup_deleted":         "备份已删除。",
 }
 
 // Lookup 返回提示的完整信息。成功提示统一 3 秒自动消失。

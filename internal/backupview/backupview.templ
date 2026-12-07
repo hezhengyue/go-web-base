@@ -45,7 +45,7 @@ templ Page(data PageData) {
 							<td>
 								<div class="actions">
 									<a class="btn secondary" href={ "/admin/backups/" + f.Name + "/download" }>下载</a>
-									<form method="post" action={ "/admin/backups/" + f.Name + "/delete" }>
+									<form method="post" action={ "/admin/backups/" + f.Name + "/delete" } data-confirm={ "确认删除备份“" + f.Name + "”？删除后无法恢复。" } data-confirm-tone="danger">
 										<input type="hidden" name="_csrf" value={ data.CSRF }/>
 										<button type="submit" class="btn danger">删除</button>
 									</form>

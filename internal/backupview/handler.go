@@ -23,6 +23,7 @@ import (
 	"goweb/internal/platform/security"
 	"goweb/internal/platform/worker"
 	"goweb/internal/web/components"
+	"goweb/internal/web/flash"
 	"goweb/internal/web/httpx"
 	"goweb/internal/web/layouts"
 )
@@ -347,6 +348,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record(audit.OutcomeSuccess, nil)
+	flash.Set(w, "backup_deleted", s.SecureCookie)
 	http.Redirect(w, r, "/admin/backups", http.StatusSeeOther)
 }
 
