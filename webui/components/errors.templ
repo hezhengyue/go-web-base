@@ -1,0 +1,7 @@
+package components
+
+// Errors is the htmx form error slot. It sits below the form fields and can be
+// replaced through #form-errors without nesting a whole document.
+templ Errors(message string) {
+	<div id="form-errors" class="errors ui-errors" role="alert">{ message }</div>
+}

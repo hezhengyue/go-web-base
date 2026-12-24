@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/platform/jobs"
+	"github.com/your-org/go-web-base/internal/platform/jobs"
 )
 
 var backupName = regexp.MustCompile(`backup-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.zip`)

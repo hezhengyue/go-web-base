@@ -1,0 +1,381 @@
+package main
+
+import (
+	"net/url"
+	"strconv"
+
+	templpkg "github.com/a-h/templ"
+	"github.com/your-org/go-web-base/webui/components"
+)
+
+templ PreviewPage(data PreviewData) {
+	<div class="page-mid">
+		@components.PageHeader(components.PageHeaderProps{
+			Eyebrow:     "webui preview",
+			Title:       "公共组件预览",
+			Description: "本页只使用 go-web-base/webui 的公共组件与公共静态资源，用于人工验收和浏览器自动化测试。",
+			Actions:     previewHeaderActions(),
+		})
+
+		<section id="list">
+			@components.FilterBar(components.FilterBarProps{
+				Action: "/",
+				Left:   previewToolbarLeft(data.CanWrite),
+				Fields: previewFilters(data),
+			})
+			@components.Card(components.CardProps{Class: "ui-list-card", Body: previewList(data)})
+		</section>
+
+		<section id="forms">
+			@components.Card(components.CardProps{Body: previewFormCard()})
+			@components.FormFooter(components.FormFooterProps{
+				Form:        "preview-form",
+				Title:       "保存预览表单",
+				Hint:        "FormLayout 统一负责 CSRF、错误落点；保存条放在卡片外，吸底不遮挡。",
+				SubmitLabel: "保存",
+				CancelHref:  "/",
+			})
+		</section>
+
+		<div class="split">
+			@components.Card(components.CardProps{Body: previewEmpty()})
+			@components.Card(components.CardProps{Body: previewLoading()})
+		</div>
+
+		<section id="task">
+			@components.Card(components.CardProps{Body: previewTask(data)})
+		</section>
+
+		<section id="import">
+			@components.ImportPage(components.ImportPageProps{
+				Title:       "导入预览",
+				Description: "ImportPage、ImportForm、ImportSchema 组合示例；字段与真实导入页保持同一布局。",
+				Notice:      "这是预览页提示：导入文件只用于演示，不会写入任何数据。",
+				Intro:       previewImportIntro(),
+				Body: components.ImportForm(components.ImportFormProps{
+					Action:       "/preview/import",
+					CSRFName:     "_csrf",
+					CSRFValue:    "preview-csrf",
+					FileName:     "file",
+					FileLabel:    "CSV 文件",
+					Accept:       ".csv,.txt,text/csv,text/plain",
+					TemplateHref: "/preview/export",
+					TemplateText: "示例",
+					SubmitLabel:  "开始导入",
+					CancelHref:   "/",
+					Hint:         "分隔符自动识别；UTF-8、GBK、UTF-16 均可。",
+				}),
+			})
+		</section>
+
+		<section id="dialog">
+			@components.Card(components.CardProps{Body: previewDialogCard()})
+		</section>
+
+		@components.Dialog(components.DialogProps{
+			ID:          "preview-dialog",
+			Title:       "确认操作",
+			Tone:        components.ToneWarning,
+			AutoOpen:    false,
+			Dismissible: true,
+			Body:        previewDialogBody(),
+			Actions:     previewDialogActions(),
+		})
+
+		@components.Toast(components.ToastProps{Tone: "success", Message: "预览 Toast：操作已提交", Duration: 0})
+	</div>
+}
+
+templ previewHeaderActions() {
+	<a class="ui-btn ui-btn--secondary" href="/?readonly=1">只读列预览</a>
+	<a class="ui-btn ui-btn--secondary" href="/">可写列预览</a>
+	<button type="button" class="ui-btn ui-btn--secondary" data-dialog-open="preview-dialog">打开弹窗</button>
+}
+
+func previewColumnCount(canWrite bool) int {
+	if canWrite {
+		return 8 // 复选框 + 名称 + 类型 + 地址 + 状态 + 更新时间 + 备注 + 操作
+	}
+	return 7
+}
+
+templ previewList(data PreviewData) {
+	@components.DataTable(components.DataTableProps{
+		ID:          "preview-table",
+		ColumnCount: previewColumnCount(data.CanWrite),
+		Head:        previewTableHead(data.CanWrite),
+		Rows:        previewTableRows(data.Rows, data.CanWrite),
+		Empty:       len(data.Rows) == 0,
+		EmptyContent: components.EmptyState(components.EmptyStateProps{
+			Title:       "没有匹配的数据",
+			Description: "调整搜索词或筛选条件。",
+			Compact:     true,
+		}),
+	})
+	@components.ListFooter(components.ListFooterProps{
+		Left: previewBatch(data),
+		Right: components.Pagination(components.PaginationProps{
+			Action:     "/",
+			Query:      url.Values{"q": {data.Query}, "page_size": {strconv.Itoa(data.PageSize)}},
+			Page:       data.Page,
+			TotalPages: data.TotalPages,
+			Total:      data.Total,
+			PageSize:   data.PageSize,
+		}),
+	})
+}
+
+templ previewToolbarLeft(canWrite bool) {
+	<button type="button" class="ui-btn ui-btn--primary" data-dialog-open="preview-dialog">添加</button>
+	if canWrite {
+		<a class="ui-btn ui-btn--secondary" href="#import">导入</a>
+	}
+	@components.ExportAction(components.ExportActionProps{
+		BasePath: "/preview/export",
+		Query:    url.Values{"format": {"csv"}},
+		Label:    "导出",
+		Hint:     "导出当前预览数据（演示）",
+	})
+	@previewToolbarActions(canWrite)
+}
+
+templ previewBatch(data PreviewData) {
+	if data.CanWrite && len(data.Rows) > 0 {
+		@components.BatchSelect(components.BatchSelectProps{
+			ID:        "preview-batch",
+			Action:    "/preview/batch",
+			CSRFName:  "_csrf",
+			CSRFValue: "preview-csrf",
+			Unit:      "条",
+			Actions: []components.BatchAction{
+				{Label: "启用", Value: "enable", IconPath: "M9 12l2 2 4-4M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"},
+				{Label: "停用", Value: "disable", IconPath: "M4.9 4.9l14.2 14.2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"},
+				{Label: "删除", Value: "delete", Tone: components.ToneDanger, Confirm: "确定删除选中的 {count} 条？", IconPath: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"},
+			},
+		})
+	}
+}
+
+templ previewFilters(data PreviewData) {
+	<input
+		type="search"
+		name="q"
+		value={ data.Query }
+		data-ui-list-search="preview-table"
+		aria-label="搜索名称、类型或地址"
+		autocomplete="off"
+	/>
+	<input type="hidden" name="page_size" value={ strconv.Itoa(data.PageSize) }/>
+	@components.Popover(components.PopoverProps{
+		ID:    "preview-filter-panel",
+		Label: "筛选",
+		Title: "筛选样例",
+		Body:  previewFilterPanel(),
+	})
+	@components.Popover(components.PopoverProps{
+		ID:    "preview-columns-panel",
+		Label: "显示列",
+		Title: "选择显示列",
+		Body:  previewColumnPanel(),
+	})
+}
+
+templ previewFilterPanel() {
+	<div class="ui-popover-title">筛选条件</div>
+	<div class="ui-popover-field">
+		<label for="preview-status-filter">状态</label>
+		<select id="preview-status-filter" name="status">
+			<option value="">全部状态</option>
+			<option value="active">已启用</option>
+			<option value="disabled">已停用</option>
+		</select>
+	</div>
+	<div class="ui-popover-actions">
+		<a class="ui-btn ui-btn--secondary" href="/">重置</a>
+		<button type="submit" class="ui-btn ui-btn--primary">确定</button>
+	</div>
+}
+
+templ previewColumnPanel() {
+	<div class="ui-popover-title">显示列</div>
+	<div class="ui-column-options" data-ui-columns="preview-table">
+		<label><input type="checkbox" data-ui-column-toggle="name" checked/> 名称</label>
+		<label><input type="checkbox" data-ui-column-toggle="type" checked/> 类型</label>
+		<label><input type="checkbox" data-ui-column-toggle="address" checked/> 地址</label>
+		<label><input type="checkbox" data-ui-column-toggle="status" checked/> 状态</label>
+		<label><input type="checkbox" data-ui-column-toggle="updated" checked/> 更新时间</label>
+		<label><input type="checkbox" data-ui-column-toggle="note" checked/> 备注</label>
+		<label><input type="checkbox" data-ui-column-toggle="actions" checked/> 操作</label>
+	</div>
+}
+
+templ previewToolbarActions(canWrite bool) {
+	<button type="button" class="ui-btn ui-btn--secondary" data-dialog-open="preview-dialog">弹窗</button>
+	if !canWrite {
+		<span class="pill">只读列：7 列</span>
+	} else {
+		<span class="pill">可写列：8 列</span>
+	}
+}
+
+templ previewTableHead(canWrite bool) {
+	<tr>
+		if canWrite {
+			<th class="ui-check-col">
+				@components.BatchSelectAll(components.BatchSelectAllProps{For: "preview-batch", Label: "全选本页"})
+			</th>
+		}
+		<th data-col="name">名称</th><th data-col="type">类型</th><th data-col="address">地址</th><th data-col="status">状态</th><th data-col="updated">更新时间</th><th data-col="note">备注</th><th data-col="actions">操作</th>
+	</tr>
+}
+
+templ previewTableRows(rows []PreviewRow, canWrite bool) {
+	for _, row := range rows {
+		<tr data-ui-row data-ui-filter-text={ row.Name + " " + row.Address + " " + row.Type + " " + row.Status }>
+			if canWrite {
+				<td class="ui-check-col">
+					@components.RowSelect(components.RowSelectProps{
+						For: "preview-batch", Name: "ids", Value: row.ID, Label: row.Name,
+						Disabled: row.Disabled,
+					})
+				</td>
+			}
+			<td data-col="name"><strong>{ row.Name }</strong></td>
+			<td data-col="type">{ row.Type }</td>
+			<td data-col="address">{ row.Address }</td>
+			<td data-col="status">
+				<span class="ui-status-inline">
+					if row.Status == "active" {
+						<span class="ui-status-icon ui-status-icon--active" aria-hidden="true">
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 8"/></svg>
+						</span>
+					} else {
+						<span class="ui-status-icon ui-status-icon--disabled" aria-hidden="true">
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+						</span>
+					}
+					<span>{ row.StatusLabel }</span>
+				</span>
+			</td>
+			<td data-col="updated" class="nowrap">{ row.UpdatedAt }</td>
+			<td data-col="note">{ row.Note }</td>
+			<td data-col="actions">
+				<div class="ui-row-actions">
+					<a class="ui-link-btn" href={ templpkg.URL("/?edit=" + row.ID) }>编辑</a>
+					<button type="button" class="ui-link-btn" data-dialog-open="preview-dialog">详情</button>
+				</div>
+			</td>
+		</tr>
+	}
+}
+
+
+templ previewFormCard() {
+	<h2>表单组件</h2>
+	@components.FormLayout(components.FormLayoutProps{
+		ID:       "preview-form",
+		Action:   "/preview/action",
+		CSRFName: "_csrf",
+		CSRFValue: "preview-csrf",
+		Errors:   "",
+		Body:     previewFormBody(),
+	})
+}
+
+templ previewFormBody() {
+	@components.FormSection(components.FormSectionProps{
+		Index:       "01",
+		Title:       "基本信息",
+		Description: "FormSection + FormField 组合，字段宽度和错误位置统一。",
+		Body:        previewFormSectionBody(),
+	})
+}
+
+templ previewFormSectionBody() {
+	<div class="ui-form-grid">
+		@components.FormField(components.FormFieldProps{
+			Label: "名称", For: "preview-name", Required: true,
+			Control: previewNameInput(),
+		})
+		@components.FormField(components.FormFieldProps{
+			Label: "类型", For: "preview-type",
+			Control: previewTypeSelect(),
+		})
+		@components.FormField(components.FormFieldProps{
+			Label: "备注", For: "preview-note", Optional: true, Full: true,
+			Control: previewNoteInput(),
+		})
+	</div>
+}
+
+templ previewNameInput() {
+	<input id="preview-name" name="name" type="text" value="核心交换机" required/>
+}
+
+templ previewTypeSelect() {
+	<select id="preview-type" name="type">
+		<option value="switch">交换机</option>
+		<option value="router">路由器</option>
+	</select>
+}
+
+templ previewNoteInput() {
+	<input id="preview-note" name="note" type="text" value="表单预览字段"/>
+}
+
+templ previewEmpty() {
+	<h2>空状态</h2>
+	@components.EmptyState(components.EmptyStateProps{
+		Title:       "还没有数据",
+		Description: "EmptyState 用于列表无数据或普通页面错误内容。",
+		Actions:     previewEmptyAction(),
+	})
+}
+
+templ previewEmptyAction() {
+	<a class="ui-btn ui-btn--secondary" href="/">重新加载</a>
+}
+
+templ previewLoading() {
+	<h2>加载状态</h2>
+	@components.LoadingState(components.LoadingStateProps{Label: "正在加载预览数据…"})
+	@components.LoadingState(components.LoadingStateProps{Label: "行内加载中", Inline: true})
+}
+
+templ previewTask(data PreviewData) {
+	@components.TaskProgress(components.TaskProgressProps{
+		Title:          "任务进度预览",
+		TaskID:         "preview-task",
+		StateURL:       "/preview/task-state",
+		Initial:        data.Task,
+		ReloadOnFinish: false,
+		Hint:           "公共脚本按统一 TaskSnapshot JSON 轮询；完成后若存在行错误会显示“部分失败”。",
+	})
+}
+
+templ previewImportIntro() {
+	@components.ImportSchema(components.ImportSchemaProps{Fields: []components.ImportField{
+		{Name: "name", Required: true, Note: "设备名称"},
+		{Name: "address", Required: true, Note: "管理地址"},
+		{Name: "type", Required: false, Note: "设备类型，默认 switch"},
+	}})
+}
+
+templ previewDialogCard() {
+	<h2>弹窗与确认</h2>
+	<p class="muted">Dialog 只用于弹窗和确认；普通页面错误使用 Shell + PageHeader + EmptyState。</p>
+	<button type="button" class="ui-btn ui-btn--secondary" data-dialog-open="preview-dialog">打开示例弹窗</button>
+}
+
+templ previewDialogBody() {
+	<p class="muted">这是一个通过公共 Dialog 组件渲染的原生 dialog 弹窗。</p>
+	<div class="ui-field">
+		<label for="preview-dialog-note">备注</label>
+		<input id="preview-dialog-note" type="text" placeholder="弹窗内表单字段"/>
+	</div>
+}
+
+templ previewDialogActions() {
+	<button type="button" class="ui-btn ui-btn--secondary" data-dialog-close>取消</button>
+	<button type="button" class="ui-btn ui-btn--primary" data-dialog-close>确认</button>
+}

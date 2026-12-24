@@ -1,0 +1,21 @@
+package components
+
+import "strconv"
+
+templ PageSize(p PageSizeProps) {
+	<div class="ui-field ui-page-size">
+		<label for={ "page-size-" + p.Name }>{ defaultString(p.Label, "每页条数") }</label>
+		<select id={ "page-size-" + p.Name } name={ p.Name } data-ui-page-size>
+			for _, n := range pageSizeOptions(p.Options) {
+				<option value={ strconv.Itoa(n) } selected?={ p.Value == n }>{ strconv.Itoa(n) } 条</option>
+			}
+		</select>
+	</div>
+}
+
+func pageSizeOptions(options []int) []int {
+	if len(options) > 0 {
+		return options
+	}
+	return []int{10, 20, 50, 100}
+}

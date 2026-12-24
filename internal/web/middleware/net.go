@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/security"
 )
 
 // ResolveClientIP only honours forwarding headers when the direct peer is a

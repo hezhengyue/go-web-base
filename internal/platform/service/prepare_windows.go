@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"goweb/internal/config"
+	"github.com/your-org/go-web-base/internal/config"
 )
 
 // Prepare grants the LocalService account exactly the access it needs. The

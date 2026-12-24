@@ -17,16 +17,19 @@ import (
 	"strings"
 	"time"
 
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/backup"
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/jobs"
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/worker"
-	"goweb/internal/web/components"
-	"goweb/internal/web/flash"
-	"goweb/internal/web/httpx"
-	"goweb/internal/web/layouts"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/backup"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/jobs"
+	"github.com/your-org/go-web-base/internal/platform/safepath"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/worker"
+	"github.com/your-org/go-web-base/internal/web/applayout"
+	"github.com/your-org/go-web-base/internal/web/flash"
+	"github.com/your-org/go-web-base/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/web/routes"
+	"github.com/your-org/go-web-base/internal/web/taskview"
+	"github.com/your-org/go-web-base/webui/components"
 )
 
 const moduleName = "backup"
@@ -53,6 +56,15 @@ func backupDownloadTimeout(size int64) time.Duration {
 	return d
 }
 
+// Opener 打开一个已经通过 backup.Store.Path 校验的备份文件。生产实现走
+// safepath.OpenFile，测试可以注入 stub 来覆盖「打开失败」这类无法靠 OS
+// 共享语义稳定复现的分支。
+type Opener func(path string) (*os.File, error)
+
+func openBackup(path string) (*os.File, error) {
+	return safepath.OpenFile(path, os.O_RDONLY, 0, "备份文件")
+}
+
 // Handler serves /admin/backups.
 type Handler struct {
 	db      *sql.DB
@@ -61,18 +73,30 @@ type Handler struct {
 	jobs    *jobs.Manager
 	workers worker.Runner
 	log     *slog.Logger
+	opener  Opener
 }
 
 // New builds the handler. jobs and workers may be nil in tests; the create
 // endpoint then reports that backups are not available instead of panicking.
 func New(store *backup.Store, db *sql.DB, rec *audit.Recorder,
 	jm *jobs.Manager, workers worker.Runner, log *slog.Logger) *Handler {
-	return &Handler{db: db, store: store, rec: rec, jobs: jm, workers: workers, log: log}
+	return &Handler{db: db, store: store, rec: rec, jobs: jm, workers: workers, log: log, opener: openBackup}
+}
+
+// WithOpener overrides the file opener (tests and special deployments). A nil
+// opener restores the safe default instead of leaving a half-initialized
+// handler behind.
+func (h *Handler) WithOpener(opener Opener) *Handler {
+	if opener == nil {
+		opener = openBackup
+	}
+	h.opener = opener
+	return h
 }
 
 // Routes returns the backup sub-router.
-func (h *Handler) Routes() http.Handler {
-	mux := http.NewServeMux()
+func (h *Handler) Routes() *routes.Mux {
+	mux := routes.New()
 	mux.HandleFunc("GET /admin/backups", h.page)
 	mux.HandleFunc("GET /admin/backups/state", h.state)
 	mux.HandleFunc("POST /admin/backups", h.create)
@@ -92,24 +116,21 @@ type FileView struct {
 type PageData struct {
 	CSRF    string
 	Token   string
-	Job     *components.TaskProgressData
+	Job     *components.TaskProgressProps
 	Files   []FileView
 	Message string
 }
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	s := ctxutil.Session(r.Context())
-	var job *components.TaskProgressData
+	var job *components.TaskProgressProps
 	if id := r.URL.Query().Get("job"); id != "" && h.jobs != nil {
 		if snap, ok := h.jobs.Lookup(id, s.UserID); ok && snap.Module == moduleName {
-			job = &components.TaskProgressData{
+			job = &components.TaskProgressProps{
 				Title:          "创建备份",
 				TaskID:         snap.ID,
 				StateURL:       "/admin/backups/state?job=" + url.QueryEscape(snap.ID),
-				Total:          snap.Total,
-				Done:           snap.Done,
-				Status:         string(snap.Status),
-				Stats:          snap.Stats,
+				Initial:        taskview.ToSnapshot(snap),
 				ReloadOnFinish: true,
 				Hint:           "备份文件写入 data/backups；完成后本页会自动刷新，可在下方下载。",
 			}
@@ -137,7 +158,7 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := PageData{CSRF: s.CSRF, Token: token, Job: job, Files: views}
-	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("备份", r.URL.Path, s, Page(data))); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, applayout.Page("备份", r.URL.Path, s, Page(data))); err != nil {
 		h.log.Error("render backup page", "error", err)
 	}
 }
@@ -155,7 +176,7 @@ func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(snap); err != nil {
+	if err := json.NewEncoder(w).Encode(taskview.ToSnapshot(snap)); err != nil {
 		h.log.Error("write backup state", "error", err)
 	}
 }
@@ -264,8 +285,10 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 	}
 	// Open before writing the audit record. Another administrator can delete the
 	// file between Lstat and Open; if that happens, no file is sent and no
-	// success audit may be written.
-	f, err := os.Open(path)
+	// success audit may be written. safepath.OpenFile also rejects symlinks,
+	// junctions and extra hard links on the handle itself, so a swap between
+	// the path check and the open cannot redirect the archive outside data/.
+	f, err := h.opener(path)
 	if err != nil {
 		_ = h.recordDownload(r, name, 0, audit.OutcomeFailure, "open_failed", err)
 		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")

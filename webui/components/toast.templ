@@ -1,0 +1,10 @@
+package components
+
+import "strconv"
+
+templ Toast(p ToastProps) {
+	<div class={ "ui-toast " + p.Tone } role="status" data-toast data-duration={ strconv.Itoa(p.Duration) }>
+		<span class="toast-text">{ p.Message }</span>
+		<button type="button" class="toast-close" data-toast-close aria-label="关闭">×</button>
+	</div>
+}

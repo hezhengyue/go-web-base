@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/platform/backup"
+	"github.com/your-org/go-web-base/internal/platform/backup"
 )
 
 type deadlineRecorder struct {
@@ -60,5 +60,21 @@ func TestBackupDownloadExtendsWriteDeadline(t *testing.T) {
 	}
 	if rec.deadline.IsZero() || !rec.deadline.After(before.Add(time.Minute)) {
 		t.Fatalf("write deadline=%s, not extended for backup download", rec.deadline)
+	}
+}
+
+// 默认 opener 必须是 safepath.OpenFile：目录、符号链接、多硬链接都不能被
+// 当成归档打开。这里用目录覆盖最常见的一种，其他分支在 safepath 包内测试。
+func TestDefaultOpenerRejectsNonRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	store := backup.NewStore(dir)
+	if err := store.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	h := New(store, nil, nil, nil, nil, slog.Default())
+	f, err := h.opener(store.Dir())
+	if err == nil {
+		f.Close()
+		t.Fatal("default opener accepted a directory as a backup archive")
 	}
 }

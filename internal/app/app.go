@@ -12,42 +12,44 @@ import (
 	"sync"
 	"time"
 
-	"goweb/internal/auditview"
-	"goweb/internal/auth"
-	"goweb/internal/backupview"
-	"goweb/internal/config"
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/backup"
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/database"
-	"goweb/internal/platform/jobs"
-	"goweb/internal/platform/media"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/session"
-	"goweb/internal/platform/settings"
-	"goweb/internal/platform/tlsutil"
-	"goweb/internal/platform/worker"
-	"goweb/internal/settingsview"
-	"goweb/internal/store"
-	"goweb/internal/users"
-	"goweb/internal/web/branding"
-	"goweb/internal/web/flash"
-	"goweb/internal/web/layouts"
-	"goweb/internal/web/middleware"
-	"goweb/internal/web/static"
+	"github.com/your-org/go-web-base/internal/auditview"
+	"github.com/your-org/go-web-base/internal/auth"
+	"github.com/your-org/go-web-base/internal/backupview"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/appstate"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/backup"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/platform/jobs"
+	"github.com/your-org/go-web-base/internal/platform/media"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/platform/settings"
+	"github.com/your-org/go-web-base/internal/platform/timeouts"
+	"github.com/your-org/go-web-base/internal/platform/tlsutil"
+	"github.com/your-org/go-web-base/internal/platform/worker"
+	"github.com/your-org/go-web-base/internal/settingsview"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
+	"github.com/your-org/go-web-base/internal/web/applayout"
+	"github.com/your-org/go-web-base/internal/web/appstatic"
+	"github.com/your-org/go-web-base/internal/web/branding"
+	"github.com/your-org/go-web-base/internal/web/flash"
+	"github.com/your-org/go-web-base/internal/web/middleware"
+	webuistatic "github.com/your-org/go-web-base/webui/static"
 )
 
 // 连接层硬窗口。http.Server 的 ReadTimeout / WriteTimeout 是绝对值，
 // 按路由延长 request context 并不能延长它们：慢速上传会先被 ReadTimeout
 // 断开，handler 跑过 WriteTimeout 后连响应都写不出去。路由级预算必须落在
 // 这个窗口内并留出写响应的余量，否则声明的超时只是纸面数字。
+// 数值集中在 internal/platform/timeouts，避免在 app 与 settingsview 里靠
+// 注释对齐。别名保留是为了让现有启动期校验继续引用同一份常量。
 const (
-	serverReadTimeout  = 60 * time.Second
-	serverWriteTimeout = 40 * time.Second // 备份下载在 handler 内按文件大小单独延长 WriteDeadline
-	// maxRouteTimeout 供最长的路由（multipart 上传、SMTP 测试发信）使用，
-	// 比 WriteTimeout 少 10 秒，留给模板渲染与写响应。
-	maxRouteTimeout = 30 * time.Second
+	serverReadTimeout  = timeouts.ServerRead
+	serverWriteTimeout = timeouts.ServerWrite
+	maxRouteTimeout    = timeouts.MaxRoute
 )
 
 // Runtime owns the database, router and HTTP server for one process. Opening
@@ -106,7 +108,7 @@ func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, e
 		}
 	}
 	workers := worker.NewGroup()
-	handler, err := newHandler(cfg, db, log, workers)
+	handler, err := newHandler(cfg, db, log, workers, Options{})
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +241,7 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 		// maxRouteTimeout，连接层窗口必须能覆盖它并留出写响应时间。
 		ReadTimeout:  serverReadTimeout,
 		WriteTimeout: serverWriteTimeout,
-		IdleTimeout:  60 * time.Second,
+		IdleTimeout:  timeouts.ServerIdle,
 		// 请求上下文必须独立于 runCtx：收到停止信号时父 ctx 立刻 Done，
 		// 若把它作为 BaseContext，所有在途请求（尤其是写事务）会在
 		// Shutdown 之前就被取消并报 5xx。Shutdown 本身负责等待在途请求
@@ -317,8 +319,10 @@ func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 			idleCutoff := session.IdleCutoff(nowTime, idle)
 			// 总时限为 0 的会话也要按无操作时间回收，否则 expires_at=0 会
 			// 让会话行永久留在库里（登录时虽会被判定失效，但数据一直堆积）。
+			// 两个超时都关闭时还有 MaxAgeCutoff 兜底：以创建时间为准回收
+			// 超过 session.MaxLifetime 的行，sessions 表不会无限增长。
 			if err := q.DeleteStaleSessions(ctx, store.DeleteStaleSessionsParams{
-				Now: now, IdleCutoff: idleCutoff,
+				Now: now, IdleCutoff: idleCutoff, MaxAgeCutoff: session.MaxAgeCutoff(nowTime),
 			}); err != nil && ctx.Err() == nil {
 				log.Error("purge stale sessions", "error", err)
 			}
@@ -449,17 +453,43 @@ func buildUploadPolicy(cfg config.Config) (*middleware.UploadPolicy, error) {
 	return p, nil
 }
 
+// Options lets tests replace the filesystem boundary of backup downloads.
+// Production always uses the zero value, which keeps safepath.OpenFile as the
+// only opener for archives.
+type Options struct {
+	BackupOpener backupview.Opener
+}
+
 // NewHandler builds the full HTTP handler tree. It is exported so tests can
 // exercise the exact production routing and middleware chain with httptest.
 // 测试路径不绑定进程级 worker 生命周期：这里建一个独立的 worker.Group 即可。
 func NewHandler(cfg config.Config, db *sql.DB, log *slog.Logger) (http.Handler, error) {
-	return newHandler(cfg, db, log, worker.NewGroup())
+	return NewHandlerWithOptions(cfg, db, log, Options{})
 }
 
-func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker.Group) (http.Handler, error) {
+// NewHandlerWithOptions is NewHandler with explicit injection points; only the
+// test suite and special deployments should pass non-zero options.
+func NewHandlerWithOptions(cfg config.Config, db *sql.DB, log *slog.Logger, opts Options) (http.Handler, error) {
+	return newHandler(cfg, db, log, worker.NewGroup(), opts)
+}
+
+// assemblyMu serializes handler assembly: the process-wide appstate snapshot
+// is shared, so two concurrent assemblies must not interleave their publishes.
+var assemblyMu sync.Mutex
+
+func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker.Group, opts Options) (http.Handler, error) {
+	assemblyMu.Lock()
+	defer assemblyMu.Unlock()
 	q := store.New(db)
+	// Cookie 名带端口是为了同机多「进程」隔离；同一进程内的运行时状态是
+	// 单例。发现另一个地址时明确告警，避免误以为进程内可以多实例。
+	if previous := appstate.Current().BoundAddr; previous != "" && previous != cfg.Addr {
+		log.Warn("同一进程装配了不同监听地址的 handler；进程级运行时状态为单例，同机多实例请分别启动进程",
+			"previous", previous, "current", cfg.Addr)
+	}
 	// Flash 提示 Cookie 也要按端口区分，否则同机多实例会互相读到并清掉提示。
 	flash.UseAddr(cfg.Addr)
+	appstate.Update(func(s *appstate.Snapshot) { s.BoundAddr = cfg.Addr })
 	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
 	rec := audit.New(q, log)
 	limiter := middleware.NewBoundedLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst, 4096)
@@ -481,9 +511,17 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	// 配置刷新时把新值推给其他组件：口令复杂度、无操作自动退出。设置页保存
 	// 或恢复默认后都会重新 Load，所以改完立即生效，不需要重启进程。
 	settingsStore.Subscribe(func(st *settings.Store) {
-		security.SetPasswordPolicy(security.PasswordPolicy{
+		// 一次发布整份快照：站点名、品牌、口令策略不会出现半更新组合。
+		policy := security.NormalizePasswordPolicy(security.PasswordPolicy{
 			MinLength: st.PasswordMinLength(),
 			Classes:   st.PasswordClasses(),
+		})
+		appstate.Update(func(s *appstate.Snapshot) {
+			s.SiteName = st.Get("site_name")
+			s.Logo = appstate.SafeBrandName(st.Get("site_logo"))
+			s.Favicon = appstate.SafeBrandName(st.Get("site_favicon"))
+			s.PasswordMinLength = policy.MinLength
+			s.PasswordClasses = policy.Classes
 		})
 		var idle time.Duration
 		if minutes := st.SessionIdleMinutes(); minutes > 0 {
@@ -499,10 +537,8 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 			TotalTTL:    ttl,
 			MaxSessions: st.MaxSessionsPerUser(),
 		})
-		// 站点名称与品牌图片只在这里同步：设置页保存、恢复默认或 API 更新
-		// 都会走 Load → notify，不需要各 handler 再抄一遍。
-		layouts.SetSiteName(st.Get("site_name"))
-		layouts.SetBranding(st.Get("site_logo"), st.Get("site_favicon"))
+		// 站点名称与品牌图片已在上面的 appstate.Update 中同步：设置页保存、
+		// 恢复默认或 API 更新都会走 Load → notify，不需要各 handler 再抄一遍。
 	})
 	// 先把登记表里缺失的键写进库（只补缺、不覆盖），再读缓存：这样首次启动
 	// 就有完整的一行一配置，备份数据库时设置跟着走。
@@ -517,19 +553,22 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	// 批量导入依赖任务管理器与设置缓存：两者都显式注入，缺任意一个时
 	// 导入入口会明确报错。任务只存内存，进程重启后进度页显示"已失效"。
 	jobMgr := jobs.New(jobs.Options{})
-	usersH := users.New(db, q, sm, rec, cfg, log).
-		WithJobs(jobMgr).
-		WithWorkers(workers).
-		WithSettings(settingsStore)
+	usersH := users.New(db, q, sm, rec, cfg, log, jobMgr, workers, settingsStore)
 	auditH := auditview.New(q, rec, log)
 	// 媒体变更（Logo/favicon，以后的人脸照片）和备份快照共用一把协调锁：
 	// 上传先落新文件、再改库、最后删旧文件；备份在同一把共享锁内拍数据库
 	// 快照并暂存媒体集合，避免归档里出现“库指向旧图、媒体只有新图”。
 	mediaCoord := media.NewCoordinator()
-	settingsH := settingsview.New(db, q, settingsStore, log, branding.Dir(cfg.AppDir), mediaCoord)
+	settingsH, err := settingsview.New(db, q, settingsStore, log, branding.Dir(cfg.AppDir), mediaCoord)
+	if err != nil {
+		return nil, err
+	}
 	// 备份是系统级数据导出：只允许超级管理员，不新增权限点。数据库快照
 	// 用 VACUUM INTO，媒体与证书从 data/ 暂存，备份目录本身不递归打包。
 	backupH := backupview.New(backup.NewStore(cfg.DataDir, mediaCoord), db, rec, jobMgr, workers, log)
+	if opts.BackupOpener != nil {
+		backupH = backupH.WithOpener(opts.BackupOpener)
+	}
 	backupRoutes := backupH.Routes()
 	// ServeMux instances are immutable once built; reuse them instead of
 	// constructing a fresh one for every route prefix.
@@ -538,74 +577,25 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	settingsRoutes := settingsH.Routes()
 	auditRoutes := auditH.Routes()
 
-	business := http.NewServeMux()
 	authOnly := func(h http.Handler) http.Handler { return middleware.Require(sm, rec, "")(h) }
 	need := func(p string, h http.Handler) http.Handler { return middleware.Require(sm, rec, p)(h) }
 	adminOnly := func(h http.Handler) http.Handler { return middleware.RequireAdmin(sm, rec)(h) }
-	business.Handle("GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		target := "/account"
-		if !ctxutil.Session(r.Context()).Authenticated() {
-			target = "/login"
-		}
-		http.Redirect(w, r, target, http.StatusSeeOther)
-	}))
-	business.Handle("GET /login", authRoutes)
-	business.Handle("POST /login", authRoutes)
-	business.Handle("POST /logout", authOnly(authRoutes))
-
-	// 个人中心：当前账号信息与自助改密，任何已登录用户可用。
-	business.Handle("GET /account", authOnly(usersRoutes))
-	business.Handle("POST /account/password", authOnly(usersRoutes))
-
-	// 系统管理：统一收口到 /admin/*，与业务路由物理分层。
-	// 每个路由显式声明权限点，不设 catch-all：新加的子路由默认 404，
-	// 不会意外继承宽权限。
-	//
-	// 用户管理只有两个级别：users:read 看列表，users:write 管建号、改资料、
-	// 启停、重置密码、分配角色。跨账号的越权保护不靠权限点，而由服务层的
-	// guardTarget / assignableRole 统一裁决（不能动超级管理员、不能分配
-	// 超出自己有效权限的角色、不能改自己的角色）。
-	business.Handle("GET /admin/users", need(rbac.PermUsersRead, usersRoutes))
-	business.Handle("GET /admin/users/export", need(rbac.PermUsersRead, usersRoutes))
-	business.Handle("GET /admin/users/import", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("GET /admin/users/import/template", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("GET /admin/users/import/state", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("POST /admin/users/import", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("GET /admin/users/new", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("POST /admin/users", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("GET /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("POST /admin/users/{id}/edit", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("POST /admin/users/{id}/status", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("POST /admin/users/{id}/delete", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("POST /admin/users/{id}/unlock", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("GET /admin/users/{id}/password", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("GET /admin/users/{id}/password/dialog", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("POST /admin/users/{id}/password", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("GET /admin/users/{id}/roles", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("GET /admin/users/{id}/roles/dialog", need(rbac.PermUsersWrite, usersRoutes))
-	business.Handle("POST /admin/users/{id}/roles", need(rbac.PermUsersWrite, usersRoutes))
-	// 角色与权限定义属于系统安全配置：只允许超级管理员操作，不注册
-	// roles:write 之类的权限点，普通管理员只能在用户管理里分配现有角色。
-	business.Handle("GET /admin/roles", adminOnly(usersRoutes))
-	business.Handle("GET /admin/roles/new", adminOnly(usersRoutes))
-	business.Handle("POST /admin/roles", adminOnly(usersRoutes))
-	business.Handle("GET /admin/roles/{id}", adminOnly(usersRoutes))
-	business.Handle("POST /admin/roles/{id}", adminOnly(usersRoutes))
-	business.Handle("POST /admin/roles/{id}/delete", adminOnly(usersRoutes))
-	business.Handle("GET /admin/audit", need(rbac.PermAuditRead, auditRoutes))
-	business.Handle("GET /admin/audit/export", need(rbac.PermAuditRead, auditRoutes))
-	// 系统设置：读权限看表单，写权限才能保存或恢复默认。保存立即生效，无需重启。
-	business.Handle("GET /admin/settings", need(rbac.PermSettingsRead, settingsRoutes))
-	business.Handle("POST /admin/settings", need(rbac.PermSettingsWrite, settingsRoutes))
-	business.Handle("POST /admin/settings/reset", need(rbac.PermSettingsWrite, settingsRoutes))
-	business.Handle("POST /admin/settings/mail/test", need(rbac.PermSettingsWrite, settingsRoutes))
-
-	// 备份含全站数据库与证书，只有超级管理员可见、可下载、可删除。
-	business.Handle("GET /admin/backups", adminOnly(backupRoutes))
-	business.Handle("POST /admin/backups", adminOnly(backupRoutes))
-	business.Handle("GET /admin/backups/state", adminOnly(backupRoutes))
-	business.Handle("GET /admin/backups/{name}/download", adminOnly(backupRoutes))
-	business.Handle("POST /admin/backups/{name}/delete", adminOnly(backupRoutes))
+	// 权限声明与路由注册合并为一张表：漏写权限包装会在装配时直接报错，
+	// 而不是留下一条只登录即可访问的管理路由。
+	business, err := registerBusiness(
+		businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, backupRoutes),
+		guards{authOnly: authOnly, need: need, adminOnly: adminOnly},
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			target := "/account"
+			if !ctxutil.Session(r.Context()).Authenticated() {
+				target = "/login"
+			}
+			http.Redirect(w, r, target, http.StatusSeeOther)
+		}),
+	)
+	if err != nil {
+		return nil, err
+	}
 
 	isTrusted := cfg.IsTrustedProxy
 	// Order matters: resolve the client IP, then derive/validate the request
@@ -632,12 +622,25 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 		middleware.CSRF(sm),
 	)
 
+	// 公共链只覆盖"可观测性与 panic 兜底"：健康检查、静态资源和品牌文件
+	// 依然不进业务限流、会话与 CSRF，但同样有请求 ID、访问日志、Recover
+	// 与安全响应头。以前这些路径只有 SecurityHeaders，品牌文件读取既没有
+	// 访问日志也没有统一 panic 兜底。
+	publicChain := func(h http.Handler) http.Handler {
+		return middleware.Chain(h,
+			middleware.ClientIP(isTrusted),
+			middleware.RequestID(log, isTrusted),
+			middleware.RequestLogger(log),
+			middleware.Recover(log),
+			middleware.SecurityHeaders(cfg.CookieSecure),
+		)
+	}
 	root := http.NewServeMux()
-	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+	root.Handle("GET /healthz", publicChain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
-	})
-	root.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+	})))
+	root.Handle("GET /readyz", publicChain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), cfg.ConnTimeout)
 		defer cancel()
 		if err := db.PingContext(ctx); err != nil {
@@ -646,22 +649,23 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ready\n"))
-	})
-	// Health, readiness and static assets are mounted outside the business
-	// middleware chain and therefore outside rate limiting.
-	root.Handle("/static/", middleware.SecurityHeaders(cfg.CookieSecure)(static.Handler()))
+	})))
+	// Public webui assets and project-owned assets use separate, unambiguous
+	// path spaces; neither is subject to the business rate limiter.
+	root.Handle("GET /webui/static/", publicChain(webuistatic.Handler()))
+	root.Handle("GET /app-static/", publicChain(appstatic.Handler()))
 	// 品牌图片是公开资源（登录页也要显示 Logo），和静态资源一样挂在业务链
 	// 之外；文件名由程序生成且服务端只认平铺文件名，不暴露目录结构。
-	root.Handle("/branding/", middleware.SecurityHeaders(cfg.CookieSecure)(branding.Handler(branding.Dir(cfg.AppDir))))
+	root.Handle("/branding/", publicChain(branding.Handler(branding.Dir(cfg.AppDir))))
 	// 浏览器在没看到 <link rel="icon"> 时会自动请求 /favicon.ico：配置了图标
 	// 就跳过去，没配置保持 404，由浏览器显示默认图标。
-	root.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
-		if name := layouts.FaviconName(); name != "" {
+	root.Handle("GET /favicon.ico", publicChain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if name := applayout.FaviconName(); name != "" {
 			http.Redirect(w, r, "/branding/"+name, http.StatusFound)
 			return
 		}
 		http.NotFound(w, r)
-	})
+	})))
 	root.Handle("/", chain)
 	return root, nil
 }

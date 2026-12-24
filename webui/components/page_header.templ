@@ -1,0 +1,20 @@
+package components
+
+templ PageHeader(p PageHeaderProps) {
+	<header class="ui-page-header">
+		<div class="ui-page-header-main">
+			if p.Eyebrow != "" {
+				<span class="ui-eyebrow">{ p.Eyebrow }</span>
+			}
+			<h1>{ p.Title }</h1>
+			if p.Description != "" {
+				<p class="ui-page-desc">{ p.Description }</p>
+			}
+		</div>
+		if p.Actions != nil {
+			<div class="ui-page-actions">
+				@p.Actions
+			</div>
+		}
+	</header>
+}

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/platform/settings"
-	"goweb/internal/store"
-	"goweb/internal/users"
-	"goweb/internal/web/layouts"
+	"github.com/your-org/go-web-base/internal/platform/settings"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
+	"github.com/your-org/go-web-base/internal/web/applayout"
 )
 
 // 启动时补齐默认项：空库写入全部登记键，重复执行不会多写、也不会覆盖改过的值。
@@ -148,7 +148,7 @@ func TestSettingsSaveAppliesImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { layouts.SetSiteName("GoWeb") })
+	t.Cleanup(func() { applayout.SetSiteName("GoWeb") })
 
 	form := url.Values{"site_name": {"示例站点"}}
 	rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(form.Encode()), cookie, csrf, false)
@@ -160,10 +160,14 @@ func TestSettingsSaveAppliesImmediately(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'site_name'`).Scan(&stored); err != nil || stored != "示例站点" {
 		t.Fatalf("site_name stored = %q, %v", stored, err)
 	}
-	// 品牌名立即生效（布局读的是进程内缓存）。
+	// 品牌名立即生效（布局读的是进程内缓存），且只在顶栏出现一次。
 	dash := request(h, http.MethodGet, "/account", nil, cookie, "", false)
-	if dash.Code != http.StatusOK || !strings.Contains(dash.Body.String(), `<span class="brand">示例站点</span>`) {
+	if dash.Code != http.StatusOK || !strings.Contains(dash.Body.String(), `<span class="appbar-name">示例站点</span>`) {
 		t.Fatalf("account brand not refreshed: %d", dash.Code)
+	}
+	if strings.Contains(dash.Body.String(), `<span class="brand">`) ||
+		strings.Count(dash.Body.String(), `<span class="appbar-name">示例站点</span>`) != 1 {
+		t.Fatalf("site name/logo rendered more than once on the dashboard")
 	}
 	// 登录页保持干净：公告与联系方式两个配置项已下线。
 	login := request(h, http.MethodGet, "/login", nil, nil, "", false)
@@ -251,7 +255,7 @@ func TestSettingsResetDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { layouts.SetSiteName("GoWeb") })
+	t.Cleanup(func() { applayout.SetSiteName("GoWeb") })
 
 	form := url.Values{
 		"site_name":            {"临时站点"},
@@ -361,6 +365,16 @@ func TestSettingsPageGroups(t *testing.T) {
 	}
 	if !strings.Contains(body, "实际退出可能额外延后最多 1 分钟") {
 		t.Fatal("settings page missing idle timeout grace description")
+	}
+	// 左侧分组导航已移除：设置页改为单列，只保留按顺序渲染的分组卡片。
+	if strings.Contains(body, `class="settings-nav"`) {
+		t.Fatal("settings page still renders removed left group navigation")
+	}
+	if strings.Contains(body, `class="settings-tip muted"`) {
+		t.Fatal("settings page still renders removed settings-tip")
+	}
+	if !strings.Contains(body, `id="settings-group-0"`) {
+		t.Fatal("settings page missing group card anchor id")
 	}
 }
 

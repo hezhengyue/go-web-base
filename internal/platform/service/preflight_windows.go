@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"goweb/internal/platform/database"
-	"goweb/internal/platform/safepath"
+	"github.com/your-org/go-web-base/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/platform/safepath"
 )
 
 // PreflightInstallPath runs before app.Open. It rejects symlinks and directory

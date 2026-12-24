@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"goweb/internal/config"
+	"github.com/your-org/go-web-base/internal/config"
 )
 
 // data/ 被换成符号链接时不写 breadcrumb：这个目录本身就是不可用的路径，

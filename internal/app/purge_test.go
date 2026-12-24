@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/config"
-	"goweb/internal/platform/database"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // 删除过期审计和写清理审计必须同事务：审计插入失败时，已删的记录要回滚。

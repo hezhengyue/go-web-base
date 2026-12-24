@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"goweb/internal/web/middleware"
+	"github.com/your-org/go-web-base/internal/web/middleware"
 )
 
 func loopbackOnly(ip net.IP) bool { return ip != nil && ip.IsLoopback() }

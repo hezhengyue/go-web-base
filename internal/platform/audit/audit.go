@@ -9,9 +9,9 @@ import (
 	"log/slog"
 	"time"
 
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/security"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // 审计事件类型与结果使用统一常量。数据库的 CHECK 约束仍在，但错误应该在

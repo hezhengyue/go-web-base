@@ -10,7 +10,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 func testRecorder(t *testing.T) (*Recorder, *sql.DB) {

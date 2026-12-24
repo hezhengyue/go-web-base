@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/session"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // 会话总时限设成 0 时不写绝对截止时间，Cookie 也退化成浏览器会话 Cookie；

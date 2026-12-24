@@ -1,0 +1,55 @@
+package components
+
+import (
+	"net/url"
+	"strconv"
+
+	templpkg "github.com/a-h/templ"
+)
+
+templ Pagination(p PaginationProps) {
+	<div class="ui-pagination" role="navigation" aria-label={ defaultString(p.Label, "分页") }>
+		<span class="ui-pagination-total">共 <strong>{ strconv.Itoa(p.Total) }</strong> 条</span>
+		<form class="ui-pagination-size" method="get" action={ templpkg.URL(p.Action) }>
+			for _, h := range PaginationFilterHidden(p.Query) {
+				<input type="hidden" name={ h.Name } value={ h.Value }/>
+			}
+			<select name="page_size" data-ui-page-size aria-label="每页条数">
+				for _, n := range pageSizeOptions(p.PageSizeOptions) {
+					<option value={ strconv.Itoa(n) } selected?={ n == p.PageSize }>{ strconv.Itoa(n) } 条/页</option>
+				}
+			</select>
+		</form>
+		<div class="ui-pagination-links">
+			if PaginationPage(p.Page, p.TotalPages) > 1 {
+				<a class="ui-page-nav" href={ templpkg.URL(PageURL(p.Action, url.Values(p.Query), PaginationPage(p.Page, p.TotalPages)-1)) } aria-label="上一页">‹</a>
+			} else {
+				<span class="ui-page-nav is-disabled" aria-disabled="true" aria-label="上一页">‹</span>
+			}
+			for _, link := range PaginationWindow(PaginationPage(p.Page, p.TotalPages), paginationTotalPages(p)) {
+				if link.Label != "上一页" && link.Label != "下一页" {
+					if link.Ellipsis {
+						<span class="ui-pagination-ellipsis">…</span>
+					} else if link.Current {
+						<strong aria-current="page">{ link.Label }</strong>
+					} else {
+						<a href={ templpkg.URL(PageURL(p.Action, url.Values(p.Query), link.Page)) }>{ link.Label }</a>
+					}
+				}
+			}
+			if PaginationPage(p.Page, p.TotalPages) < paginationTotalPages(p) {
+				<a class="ui-page-nav" href={ templpkg.URL(PageURL(p.Action, url.Values(p.Query), PaginationPage(p.Page, p.TotalPages)+1)) } aria-label="下一页">›</a>
+			} else {
+				<span class="ui-page-nav is-disabled" aria-disabled="true" aria-label="下一页">›</span>
+			}
+		</div>
+		<form class="ui-pagination-jump" method="get" action={ templpkg.URL(p.Action) }>
+			for _, h := range PaginationHidden(p.Query, p.PageSize) {
+				<input type="hidden" name={ h.Name } value={ h.Value }/>
+			}
+			<span>前往</span>
+			<input type="number" name="page" value={ strconv.Itoa(PaginationPage(p.Page, p.TotalPages)) } min="1" max={ strconv.Itoa(paginationTotalPages(p)) } aria-label="跳转页码"/>
+			<span>页</span>
+		</form>
+	</div>
+}

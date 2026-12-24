@@ -1,0 +1,12 @@
+{
+  "name": "go-web-base-webui-preview",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Playwright browser tests for the go-web-base webui preview gallery.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

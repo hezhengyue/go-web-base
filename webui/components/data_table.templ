@@ -1,0 +1,44 @@
+package components
+
+import (
+	"strconv"
+)
+
+templ DataTable(p DataTableProps) {
+	<div class="ui-table-wrap" data-ui-table={ p.ID }>
+		<table id={ p.ID } class="ui-table" data-ui-table-id={ p.ID }>
+			<thead>
+				@p.Head
+			</thead>
+			<tbody>
+				if p.Empty {
+					<tr class="ui-empty-row">
+						<td colspan={ strconv.Itoa(columnCount(p.ColumnCount)) }>
+							if p.EmptyContent != nil {
+								@p.EmptyContent
+							} else {
+								<span class="muted">暂无数据</span>
+							}
+						</td>
+					</tr>
+				} else {
+					@p.Rows
+				}
+			</tbody>
+			if p.Footer != nil {
+				<tfoot>
+					@p.Footer
+				</tfoot>
+			}
+		</table>
+	</div>
+}
+
+// columnCount 兜底：调用方未显式提供列数时按 1 处理，避免产生非法 colspan。
+// 列数契约由调用方显式传入（见 DataTableProps.ColumnCount），不在渲染时解析 Head。
+func columnCount(n int) int {
+	if n < 1 {
+		return 1
+	}
+	return n
+}

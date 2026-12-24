@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/platform/audit"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // 审计页要显示来源 IP，并把「用户 #1」解析成用户名。

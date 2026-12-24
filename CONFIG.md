@@ -2,7 +2,7 @@
 
 ## 1. 设计原则
 
-运行配置只保留三项，避免过期环境变量在升级后静默改变安全行为。数据库路径、Session 时长、超时、限流、请求体上限、可信代理全部固定在代码中，修改需要改代码并重新构建。
+运行配置只保留三项基础设置，避免过期环境变量在升级后静默改变安全行为。数据库路径、Session 时长、超时、限流、请求体上限全部固定在代码中，修改需要改代码并重新构建。反向代理部署另有两个**可选且严格校验**的高级项（见 3.4），缺省即"同源 + 只信任回环代理"。
 
 ```dotenv
 APP_ENV=production
@@ -51,12 +51,31 @@ TLS_MODE=true
 - `true`：启动时检查/生成 `<AppDir>/data/certs/server.crt|server.key`，HTTP 服务使用 `ServeTLS`。
 - `false`：不生成证书，直接 HTTP。`production` 下 Cookie 仍为 Secure，必须由 HTTPS 反向代理终结 TLS。
 
+### 3.4 反向代理专用可选项（默认关闭）
+
+只在程序位于反向代理之后、且代理会改写 `Host` 或改写 `Origin`/`Sec-Fetch-Site` 时才需要配置。**不写这两项时行为与旧版本完全一致**：只信任同源请求，只信任回环代理提供的转发头。
+
+```dotenv
+TRUSTED_ORIGINS=https://gw.example.com,https://admin.example.com:8443
+TRUSTED_PROXY_CIDRS=10.0.0.0/8,2001:db8::/32
+```
+
+| 项 | 校验 | 作用 |
+| --- | --- | --- |
+| `TRUSTED_ORIGINS` | 逗号分隔的完整 origin（`https://host[:port]`），不得带路径、查询、片段或用户信息；生产/非回环地址必须 HTTPS，仅 `dev` 回环允许 HTTP；交给 `http.CrossOriginProtection.AddTrustedOrigin` 复核 | 加入跨源保护白名单。浏览器看到的 origin 与后端 `Host` 不一致时，POST 原本会返回 403「拒绝访问：跨站请求」 |
+| `TRUSTED_PROXY_CIDRS` | 逗号分隔的合法 CIDR | **追加**到默认 `127.0.0.1/32,::1/128` 之后，不会移除回环默认值。决定哪些直连对端可以提供 `X-Forwarded-For` 等转发头 |
+
+非法值会让启动失败，不会静默忽略。系统设置里的 `site_base_url` 只用于邀请邮件中的链接，**不参与跨源判定**；把它填成 `https://gw.example.com` 并不会自动信任该 origin，仍需配置 `TRUSTED_ORIGINS`。
+
+典型失败路径：`production + TLS_MODE=false` 放在另一台机器的 HTTPS 反代之后，若未配置 `TRUSTED_ORIGINS`，所有非安全方法的请求都会被跨源保护以 403 拒绝；若未配置 `TRUSTED_PROXY_CIDRS`，审计日志里的客户端 IP 会记成代理地址，登录保护也按代理地址限流。
+
 ## 4. 固定参数
 
 | 参数 | 固定值 |
 | --- | --- |
 | Session 总时限 | 默认 12 小时（系统设置可改，0 = 不设绝对时限；改小只影响新会话） |
 | Session 空闲超时 | 默认 30 分钟（系统设置可改，0 = 关闭） |
+| Session 最长寿命 | 30 天（硬上限，不可配置）。两项超时都设为 0 时，活跃会话仍以 `created_at` 为界回收，请求路径同步判定失效，避免 `sessions` 表无限堆积 |
 | 单账号在线会话数 | 默认 0 不限制（系统设置可改，0–20，超出挤掉较早会话） |
 | 口令长度/必含类别/有效期 | 默认 12 位、最长 32 位、必含大写+小写+数字（符号默认不强制）、90 天（系统设置可改：四类字符复选框，勾选即该类必须出现） |
 | 新建账号强制改密 | 建号表单逐账号勾选，默认勾选 |
@@ -68,12 +87,12 @@ TLS_MODE=true
 | 全站限流 | 20 rps，burst 40 |
 | 登录限流 | 1 rps，burst 5 |
 | 请求体上限 | 1 MiB |
-| 可信代理 | `127.0.0.1/32`、`::1/128` |
+| 可信代理 | 默认 `127.0.0.1/32`、`::1/128`；可用 `TRUSTED_PROXY_CIDRS` 追加（见 3.4） |
 | 初始管理员 | 账号 `admin`；首次初始化生成随机临时密码，登录后强制改密 |
 
 这些值不读取 `.env`。需要调整时改 `internal/config/config.go` 的常量并重新构建。
 
-可信代理只认回环地址：反向代理与程序同机时能拿到真实客户端 IP；代理在另一台机器时，需要把它的地址段加进 `DefaultTrustedProxyCIDRs` 后重新构建。程序不会信任任意请求自带的 `X-Forwarded-For`。
+可信代理默认只认回环地址：反向代理与程序同机时能拿到真实客户端 IP；代理在另一台机器时，在 `.env` 里追加 `TRUSTED_PROXY_CIDRS=<代理网段>` 后重启即可，不必改代码重新构建。程序不会信任任意请求自带的 `X-Forwarded-For`。
 
 ## 5. 路径
 
@@ -91,7 +110,7 @@ Backups  = <dir>/data/backups/                 # 页面创建的全站备份 ZIP
 Logs     = <dir>/data/logs/app-YYYYMMDD.log（按天分割，保留 180 天）
 ```
 
-`.env` 留在应用目录根部，不放进 `data/`：它只保存 `APP_ENV`、`ADDR`、`TLS_MODE` 三项部署配置，**不保存业务凭据**。SMTP 密码等敏感设置存放在 `data/` 下的数据库里，备份 `data/` 时按敏感数据保护。
+`.env` 留在应用目录根部，不放进 `data/`：它只保存 `APP_ENV`、`ADDR`、`TLS_MODE` 三项部署配置以及可选的 `TRUSTED_ORIGINS` / `TRUSTED_PROXY_CIDRS`，**不保存业务凭据**。SMTP 密码等敏感设置存放在 `data/` 下的数据库里，备份 `data/` 时按敏感数据保护。
 
 SQLite DSN 对 Windows 路径和特殊字符做 URL 转义，并使用 `file:` URI。数据库只支持本地磁盘；WAL 不能放在 NFS/SMB，也不能多实例共享。启动时会检查数据目录所在文件系统：Linux 拒绝 NFS、CIFS/SMB、AFS、Ceph、9P、FUSE（含 SSHFS/rclone）等，并拒绝 `data/` 本身或嵌套挂载点；Windows 拒绝 UNC 路径和网络映射驱动器。
 
@@ -110,6 +129,9 @@ SQLite DSN 对 Windows 路径和特殊字符做 URL 转义，并使用 `file:` U
 | `APP_ENV must be dev or production` | 写了 `staging`、拼写错误 | 改成 `dev` 或 `production` |
 | `ADDR host must be an IP address` | 写了域名或 `localhost` | 改成 IP；本机用 `127.0.0.1` |
 | `TLS_MODE must be true or false` | 写了 `1`、`yes`、`on` | 改成 `true` / `false` |
+| POST 返回 403「拒绝访问：跨站请求」 | 反代改写了 `Host`/`Origin`，但未声明可信 origin | 在 `.env` 配置 `TRUSTED_ORIGINS=https://浏览器看到的域名` 后重启 |
+| `TRUSTED_ORIGINS ...` 启动报错 | 带了路径/用户信息，或生产环境使用了 `http://` | 改成完整 HTTPS origin，例如 `https://gw.example.com` |
+| `TRUSTED_PROXY_CIDRS ...` 启动报错 | CIDR 格式非法 | 改成 `10.0.0.0/8` 这类网段 |
 | 启动提示端口被占用 | 已有实例或别的程序占用 | 结束进程或修改 `ADDR` |
 | 服务启动后立即退出 | `data/` 为空，服务模式拒绝自动初始化 | 先交互运行一次或执行 `service install` |
 | 修改 `.env` 不生效 | 进程环境变量覆盖了文件 | 检查 `APP_ENV` / `ADDR` / `TLS_MODE` 是否已导出 |

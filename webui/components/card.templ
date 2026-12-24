@@ -1,0 +1,9 @@
+package components
+
+import templpkg "github.com/a-h/templ"
+
+templ Card(p CardProps) {
+	<section id={ p.ID } class={ templpkg.Classes("ui-card", p.Class, templpkg.KV("ui-card--compact", p.Compact)) }>
+		@p.Body
+	</section>
+}

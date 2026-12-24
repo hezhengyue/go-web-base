@@ -9,10 +9,10 @@ import (
 	"log/slog"
 	"strings"
 
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/dberr"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/dberr"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // RoleInput 是创建/修改角色所需的数据。

@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/safepath"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/safepath"
 )
 
 // New builds the process logger writing to stdout only.

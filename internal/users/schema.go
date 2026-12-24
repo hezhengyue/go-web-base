@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"goweb/internal/platform/csvschema"
-	"goweb/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/csvschema"
+	"github.com/your-org/go-web-base/internal/platform/security"
 )
 
 // userSchema 是用户表在 CSV 里的唯一字段定义。导入解析、导出表头、导入模板

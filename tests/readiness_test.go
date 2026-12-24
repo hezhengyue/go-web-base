@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/app"
+	"github.com/your-org/go-web-base/internal/app"
 )
 
 func quietLogger() *slog.Logger {

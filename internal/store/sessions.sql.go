@@ -71,15 +71,18 @@ DELETE FROM sessions
 WHERE (expires_at > 0 AND expires_at <= CAST(?1 AS INTEGER))
    OR (CAST(?2 AS INTEGER) > 0
        AND COALESCE(NULLIF(last_seen_at, 0), created_at) <= CAST(?2 AS INTEGER))
+   OR (CAST(?3 AS INTEGER) > 0
+       AND created_at <= CAST(?3 AS INTEGER))
 `
 
 type DeleteStaleSessionsParams struct {
-	Now        int64
-	IdleCutoff int64
+	Now          int64
+	IdleCutoff   int64
+	MaxAgeCutoff int64
 }
 
 func (q *Queries) DeleteStaleSessions(ctx context.Context, arg DeleteStaleSessionsParams) error {
-	_, err := q.db.ExecContext(ctx, deleteStaleSessions, arg.Now, arg.IdleCutoff)
+	_, err := q.db.ExecContext(ctx, deleteStaleSessions, arg.Now, arg.IdleCutoff, arg.MaxAgeCutoff)
 	return err
 }
 

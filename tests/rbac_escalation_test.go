@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/config"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/platform/security"
-	"goweb/internal/store"
-	"goweb/internal/users"
-	"goweb/internal/web/labels"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
+	"github.com/your-org/go-web-base/internal/web/labels"
 )
 
 // seedRole 用管理员身份建一个角色（权限点已按目录校验）。

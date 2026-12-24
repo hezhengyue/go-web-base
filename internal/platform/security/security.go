@@ -1,6 +1,7 @@
 // Package security contains password, token and audit-detail primitives.
-// It depends only on the standard library and x/crypto so it can be used by
-// config, session and middleware without import cycles.
+// It depends only on the standard library, x/crypto and the tiny appstate
+// package (itself standard-library-only) so it can be used by config, session
+// and middleware without import cycles.
 package security
 
 import (
@@ -16,10 +17,10 @@ import (
 	"net/mail"
 	"net/netip"
 	"strings"
-	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/your-org/go-web-base/internal/platform/appstate"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -104,13 +105,23 @@ func DefaultPasswordPolicy() PasswordPolicy {
 	return PasswordPolicy{MinLength: MinPasswordLength, Classes: []string{ClassUpper, ClassLower, ClassDigit}}
 }
 
-// passwordPolicy 保存设置页下发的当前策略。用 atomic.Value 是为了让每个请求
-// 都能无锁读到最新值：保存设置后立即生效，不需要重启。
-var passwordPolicy atomic.Value
-
+// 口令策略保存在 appstate 的整份快照里，与其他由设置页下发的值一起原子
+// 发布：请求无锁读到最新值，保存设置后立即生效，不需要重启，也不会出现
+// 「新站点名 + 旧口令策略」这种半更新组合。
+//
 // SetPasswordPolicy 应用新的口令策略。越界的值一律收敛到安全区间，
 // 避免设置页写入 0 或 1000 之后把校验逻辑弄坏。
 func SetPasswordPolicy(p PasswordPolicy) {
+	p = NormalizePasswordPolicy(p)
+	appstate.Update(func(s *appstate.Snapshot) {
+		s.PasswordMinLength = p.MinLength
+		s.PasswordClasses = p.Classes
+	})
+}
+
+// NormalizePasswordPolicy 把设置页的原始值收敛到安全区间，供一次性发布整份
+// 运行时快照的调用方复用，避免各处各自 clamp 出不同结果。
+func NormalizePasswordPolicy(p PasswordPolicy) PasswordPolicy {
 	if p.MinLength < 6 {
 		p.MinLength = 6
 	}
@@ -122,15 +133,19 @@ func SetPasswordPolicy(p PasswordPolicy) {
 		classes = DefaultPasswordPolicy().Classes
 	}
 	p.Classes = classes
-	passwordPolicy.Store(p)
+	return p
 }
 
 // CurrentPasswordPolicy 返回当前生效的策略；未设置过时是内置默认。
 func CurrentPasswordPolicy() PasswordPolicy {
-	if v, ok := passwordPolicy.Load().(PasswordPolicy); ok {
-		return v
+	s := appstate.Current()
+	if s.PasswordMinLength == 0 || len(s.PasswordClasses) == 0 {
+		return DefaultPasswordPolicy()
 	}
-	return DefaultPasswordPolicy()
+	return PasswordPolicy{
+		MinLength: s.PasswordMinLength,
+		Classes:   append([]string(nil), s.PasswordClasses...),
+	}
 }
 
 // PasswordPolicyHint 是表单下方的提示文案，随策略变化，避免页面写着 12 位
@@ -594,6 +609,7 @@ var detailKeys = map[string]bool{
 	"role": true, "roles": true, "reason": true, "target": true,
 	"q": true, "page": true, "page_size": true, "field": true,
 	"count": true, "must_change_password": true, "error": true,
+	"email": true,
 	// 导出两段式：phase=started/written/write_failed。
 	"phase": true,
 	// 备份：记录文件名与体积，下载/创建/删除都能回溯。

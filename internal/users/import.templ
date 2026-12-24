@@ -1,91 +1,99 @@
 package users
 
 import (
-	"goweb/internal/platform/jobs"
-	"goweb/internal/web/components"
-	"goweb/internal/web/static"
+	"net/url"
+
+	"github.com/your-org/go-web-base/internal/platform/jobs"
+	"github.com/your-org/go-web-base/webui/components"
 )
 
 // ImportUsers 是导入的上传页。页面只保留四件事：说明规则、选择文件、按需
 // 指定编码、下载示例。分隔符仍由后端自动识别；编码默认自动识别，遇到
 // UTF-8/GBK 双方都合法的文件时要求用户明确选择，避免中文被静默解错。
 templ ImportUsers(csrf string, message string, mailReady bool, importToken string) {
-	<div class="narrow-lg">
-		<h1>导入用户</h1>
-		<div class="card">
-			@components.Errors(message)
-			<p class="muted">每行创建一个账号，随机初始密码会发送到该行邮箱；账号首次登录必须修改密码。发信失败的行会整行回滚，不会留下收不到密码的账号。单次最多 2000 行。</p>
-			if !mailReady {
-				<p class="notice">邮件服务尚未配置或未启用，导入不可用。请先到 <a href="/admin/settings">系统设置 → 邮件服务</a> 完成 SMTP 配置。</p>
-			}
-			<form method="post" action="/admin/users/import" enctype="multipart/form-data">
-				<input type="hidden" name="_csrf" value={ csrf }/>
-				<input type="hidden" name="import_token" value={ importToken }/>
-				<div class="settings-fields">
-					<div class="setting">
-						<label for="file">CSV 文件</label>
-						<div class="import-file-row">
-							<input id="file" name="file" type="file" accept=".csv,.txt,text/csv,text/plain" required/>
-							<a class="btn secondary" href="/admin/users/import/template">示例</a>
-						</div>
-						<p class="setting-help">分隔符（逗号、分号、Tab）自动识别；UTF-8、GBK、UTF-16 都能直接上传，Excel 的「Unicode 文本」(.txt，Tab 分隔) 也接受。</p>
-					</div>
-					<div class="setting">
-						<label for="encoding">文件编码</label>
-						<select id="encoding" name="encoding">
-							<option value="auto" selected>自动识别（默认）</option>
-							<option value="utf-8">UTF-8</option>
-							<option value="gbk">GBK（中文 Windows Excel 的 CSV）</option>
-							<option value="utf-16le">UTF-16LE（Excel「Unicode 文本」）</option>
-							<option value="utf-16be">UTF-16BE</option>
-						</select>
-						<p class="setting-help">没有 BOM 的文件如果 UTF-8 与 GBK 都能读通（例如 GBK 的「隆」在 UTF-8 下是「¡」，或末尾半个 UTF-8 字符正好是 GBK 汉字），自动识别会提示无法可靠判断。请按文件的实际编码选择，否则中文姓名可能被静默写成错字；文件真的被截断时，选 UTF-8 会继续提示不完整。</p>
-					</div>
-					<div class="setting">
-						<label for="role-hint">需要的列</label>
-						<div class="import-columns">
-							for _, col := range importColumnHints() {
-								<span class="pill">{ col.Header }</span><span class="muted">{ col.Note }</span>
-							}
-						</div>
-						<div class="import-notes">
-							<p class="setting-help">列顺序可以不同，表头大小写与首尾空格不影响识别；旧模板里的 username / display_name / email / role 仍然兼容。角色列填的是<b>角色名称</b>，即「角色与权限」页面里显示的那一列（例如「运营」「资产管理员」），不是角色代码；留空表示不分配角色。一行只能写一个角色，多角色请导入后在用户列表里逐个调整。</p>
-							<p class="setting-help">「示例」只说明字段格式：邮箱一列故意留空，上传前请替换为真实用户信息，尤其要填可正常收信的邮箱。</p>
-							<p class="setting-help">从用户列表导出的文件可以直接上传：ID、状态、创建时间属于只导出列，导入时会忽略（状态不会因为 CSV 改变；导入的账号一律启用，禁用状态不会保留）。只要有一行没有邮箱，整份文件会被拒绝。</p>
-						</div>
-					</div>
-				</div>
-				<div class="form-actions">
-					if mailReady {
-						<button type="submit">开始导入</button>
-					} else {
-						<button type="submit" disabled>开始导入</button>
-					}
-					<a class="btn secondary" href="/admin/users">返回用户列表</a>
-				</div>
-			</form>
-		</div>
+	@components.ImportPage(components.ImportPageProps{
+		Title:       "导入用户",
+		Description: "每行创建一个账号，随机初始密码会发送到该行邮箱；账号首次登录必须修改密码。发信失败的行会整行回滚，不会留下收不到密码的账号。单次最多 2000 行。",
+		Notice:      importNotice(mailReady),
+		Error:       message,
+		Intro:       importIntro(),
+		Body: components.ImportForm(components.ImportFormProps{
+			Action:       "/admin/users/import",
+			CSRFName:     "_csrf",
+			CSRFValue:    csrf,
+			FileName:     "file",
+			FileLabel:    "CSV 文件",
+			Accept:       ".csv,.txt,text/csv,text/plain",
+			TemplateHref: "/admin/users/import/template",
+			TemplateText: "示例",
+			ExtraFields:  importEncodingField(importToken),
+			SubmitLabel:  "开始导入",
+			CancelHref:   "/admin/users",
+			Disabled:     !mailReady,
+			Hint:         "分隔符（逗号、分号、Tab）自动识别；UTF-8、GBK、UTF-16 都能直接上传，Excel 的「Unicode 文本」(.txt，Tab 分隔) 也接受。",
+		}),
+	})
+}
+
+func importNotice(mailReady bool) string {
+	if mailReady {
+		return ""
+	}
+	return "邮件服务尚未配置或未启用，导入不可用。请先到「系统设置 → 邮件服务」完成 SMTP 配置。"
+}
+
+templ importIntro() {
+	<h2>需要的列</h2>
+	@components.ImportSchema(components.ImportSchemaProps{Fields: importSchemaFields()})
+	<div class="import-notes">
+		<p class="setting-help">列顺序可以不同，表头大小写与首尾空格不影响识别；旧模板里的 username / display_name / email / role 仍然兼容。角色列填的是<b>角色名称</b>，即「角色与权限」页面里显示的那一列（例如「运营」「资产管理员」），不是角色代码；留空表示不分配角色。一行只能写一个角色，多角色请导入后在用户列表里逐个调整。</p>
+		<p class="setting-help">「示例」只说明字段格式：邮箱一列故意留空，上传前请替换为真实用户信息，尤其要填可正常收信的邮箱。</p>
+		<p class="setting-help">从用户列表导出的文件可以直接上传：ID、状态、创建时间属于只导出列，导入时会忽略（状态不会因为 CSV 改变；导入的账号一律启用，禁用状态不会保留）。只要有一行没有邮箱，整份文件会被拒绝。</p>
+	</div>
+}
+
+func importSchemaFields() []components.ImportField {
+	hints := importColumnHints()
+	fields := make([]components.ImportField, 0, len(hints))
+	for _, h := range hints {
+		fields = append(fields, components.ImportField{Name: h.Header, Required: h.Required, Note: h.Note})
+	}
+	return fields
+}
+
+templ importEncodingField(importToken string) {
+	<input type="hidden" name="import_token" value={ importToken }/>
+	<div class="setting">
+		<label for="encoding">文件编码</label>
+		<select id="encoding" name="encoding">
+			<option value="auto" selected>自动识别（默认）</option>
+			<option value="utf-8">UTF-8</option>
+			<option value="gbk">GBK（中文 Windows Excel 的 CSV）</option>
+			<option value="utf-16le">UTF-16LE（Excel「Unicode 文本」）</option>
+			<option value="utf-16be">UTF-16BE</option>
+		</select>
+		<p class="setting-help">没有 BOM 的文件如果 UTF-8 与 GBK 都能读通（例如 GBK 的「隆」在 UTF-8 下是「¡」，或末尾半个 UTF-8 字符正好是 GBK 汉字），自动识别会提示无法可靠判断。请按文件的实际编码选择，否则中文姓名可能被静默写成错字；文件真的被截断时，选 UTF-8 会继续提示不完整。</p>
 	</div>
 }
 
 // ImportJob 是导入进度页。轮询与渲染完全交给通用 TaskProgress 组件，
 // 业务页面不重复实现计时器。note 是上传时的表头识别提示（可能为空）。
 templ ImportJob(csrf string, jobID string, total, done int, status, note string, stats []jobs.Stat) {
-	<script src={ static.Asset("task-progress.js") } defer></script>
 	<div class="narrow-lg">
-		<h1>导入进度</h1>
+		@components.PageHeader(components.PageHeaderProps{Title: "导入进度"})
 		if note != "" {
 			<p class="muted">{ note }</p>
 		}
-		@components.TaskProgress(components.TaskProgressData{
+		@components.TaskProgress(components.TaskProgressProps{
 			Title:    "导入用户",
 			TaskID:   jobID,
-			StateURL: "/admin/users/import/state?job=" + jobID,
-			Total:    total,
-			Done:     done,
-			Status:   status,
-			Stats:    stats,
-			Hint:     "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
+			StateURL: "/admin/users/import/state?job=" + url.QueryEscape(jobID),
+			Initial: components.TaskSnapshot{
+				Status: status, Total: total, Done: done,
+				Stats: taskStatsFromJobs(stats),
+				Errors: []components.TaskError{},
+			},
+			Hint: "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
 		})
 		<p><a href="/admin/users/import">再导入一个文件</a> · <a href="/admin/users">返回用户列表</a></p>
 	</div>

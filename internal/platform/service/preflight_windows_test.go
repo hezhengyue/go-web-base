@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	kservice "github.com/kardianos/service"
-	"goweb/internal/config"
+	"github.com/your-org/go-web-base/internal/config"
 )
 
 func TestReparsePointJunction(t *testing.T) {

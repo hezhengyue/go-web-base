@@ -11,25 +11,26 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/mail"
-	"goweb/internal/platform/media"
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/settings"
-	"goweb/internal/store"
-	"goweb/internal/web/branding"
-	"goweb/internal/web/flash"
-	"goweb/internal/web/httpx"
-	"goweb/internal/web/layouts"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/mail"
+	"github.com/your-org/go-web-base/internal/platform/media"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/settings"
+	"github.com/your-org/go-web-base/internal/platform/timeouts"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/web/applayout"
+	"github.com/your-org/go-web-base/internal/web/branding"
+	"github.com/your-org/go-web-base/internal/web/flash"
+	"github.com/your-org/go-web-base/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/web/routes"
 )
 
-// mailTestTimeout 与 app.maxRouteTimeout 对齐：路由层已把 request context
-// 放宽到 30 秒，这里再设一道 handler 自身的上限，避免这条 handler 被挂到
-// 普通路由时无界等待。它必须小于 http.Server 的 WriteTimeout（40s），
-// 否则发信成功了响应也写不出去。
-const mailTestTimeout = 30 * time.Second
+// mailTestTimeout 取自 timeouts.MailTest：路由层把 request context 放宽到
+// timeouts.MaxRoute（30s），这里再设一道更短的 handler 自身上限（20s），
+// 留出表单解析、模板渲染与写响应的时间。子预算真能先于父 ctx 到期，
+// 而不是一条纸面约束；数值关系由 timeouts 包的测试守住。
+const mailTestTimeout = timeouts.MailTest
 
 // errBrandingSave 区分“文件落盘失败”和“设置写库失败”，两者给用户的提示不同。
 var errBrandingSave = errors.New("save branding file")
@@ -45,16 +46,18 @@ type Handler struct {
 }
 
 // New 构建设置页处理器。brandDir 是 <应用目录>/data/media/branding。
-func New(db *sql.DB, q *store.Queries, st *settings.Store, log *slog.Logger, brandDir string, coord *media.Coordinator) *Handler {
+// coord 必须与备份、媒体上传共用同一个实例；缺失时直接报错，不能在这里
+// 偷偷新建一个孤立协调器（会破坏备份快照与品牌变更之间的一致性）。
+func New(db *sql.DB, q *store.Queries, st *settings.Store, log *slog.Logger, brandDir string, coord *media.Coordinator) (*Handler, error) {
 	if coord == nil {
-		coord = media.NewCoordinator()
+		return nil, errors.New("settingsview: 缺少 media.Coordinator，必须由 app 注入共享实例")
 	}
-	return &Handler{db: db, q: q, st: st, log: log, brandDir: brandDir, media: coord}
+	return &Handler{db: db, q: q, st: st, log: log, brandDir: brandDir, media: coord}, nil
 }
 
 // Routes 返回设置子路由。
-func (h *Handler) Routes() http.Handler {
-	mux := http.NewServeMux()
+func (h *Handler) Routes() *routes.Mux {
+	mux := routes.New()
 	mux.HandleFunc("GET /admin/settings", h.form)
 	mux.HandleFunc("POST /admin/settings", h.save)
 	mux.HandleFunc("POST /admin/settings/reset", h.reset)
@@ -110,7 +113,7 @@ func (h *Handler) form(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int, items []settings.Item, mailTestTo, message string) {
 	s := ctxutil.Session(r.Context())
 	view := Form(s.CSRF, items, s.HasPermission("settings:write"), message, mailTestTo)
-	if err := httpx.RenderOr500(w, r, status, layouts.Layout("系统设置", r.URL.Path, s, view)); err != nil {
+	if err := httpx.RenderOr500(w, r, status, applayout.Page("系统设置", r.URL.Path, s, view)); err != nil {
 		h.log.Error("render settings", "error", err)
 	}
 }
@@ -379,17 +382,28 @@ func validateImageData(ext string, data []byte) error {
 	if len(data) == 0 {
 		return errors.New("上传的文件是空的")
 	}
+	detected := http.DetectContentType(data)
 	switch ext {
 	case ".svg":
-		return errors.New("不再支持 SVG 上传，请使用 PNG、JPEG 或 ICO")
+		return errors.New("不再支持 SVG 上传，请使用 PNG、JPEG、WebP 或 ICO")
+	case ".png":
+		if detected != "image/png" {
+			return errors.New("PNG 文件内容无法识别")
+		}
+	case ".jpg", ".jpeg":
+		if detected != "image/jpeg" {
+			return errors.New("JPEG 文件内容无法识别")
+		}
+	case ".webp":
+		if detected != "image/webp" {
+			return errors.New("WebP 文件内容无法识别")
+		}
 	case ".ico":
 		if len(data) < 4 || !(data[0] == 0 && data[1] == 0 && data[2] == 1 && data[3] == 0) {
 			return errors.New("ICO 文件内容无法识别")
 		}
 	default:
-		if !strings.HasPrefix(http.DetectContentType(data), "image/") {
-			return errors.New("文件内容不是有效的图片")
-		}
+		return errors.New("文件内容不是有效的图片")
 	}
 	return nil
 }

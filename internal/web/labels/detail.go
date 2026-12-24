@@ -17,6 +17,7 @@ var detailOrder = []struct {
 }{
 	{"username", "用户名"},
 	{"display_name", "显示名"},
+	{"email", "邮箱"},
 	{"role", "角色"},
 	{"roles", "角色"},
 	{"previous_role", "原角色"},
@@ -31,6 +32,12 @@ var detailOrder = []struct {
 	{"previous_status", "原状态"},
 	{"new_status", "新状态"},
 	{"changed", "变更项"},
+	{"event_type", "事件类型"},
+	{"outcome", "结果"},
+	{"phase", "阶段"},
+	{"size_bytes", "大小（字节）"},
+	{"from", "起始日期"},
+	{"to", "结束日期"},
 	{"user_count", "账号数"},
 	{"target", "目标"},
 	{"reason", "原因"},
@@ -59,12 +66,17 @@ var detailTimeKeys = map[string]bool{
 // detailValues 把库里存的内部代码翻成界面文案。
 // 只翻译取值有限的枚举，其余原样显示，避免把角色代码等误译。
 var detailValues = map[string]string{
-	"active":   "启用中",
-	"disabled": "停用",
-	"success":  "成功",
-	"failure":  "失败",
-	"true":     "是",
-	"false":    "否",
+	"active":       "启用中",
+	"disabled":     "停用",
+	"success":      "成功",
+	"failure":      "失败",
+	"true":         "是",
+	"false":        "否",
+	"started":      "开始",
+	"written":      "写入完成",
+	"write_failed": "写入失败",
+	"open_failed":  "打开失败",
+	"changed":      "已变更",
 }
 
 // hiddenDetailKeys 只用于定位目标，已在「目标」列展示，不在明细里重复一遍。

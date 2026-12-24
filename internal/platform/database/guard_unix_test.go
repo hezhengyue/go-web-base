@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/config"
+	"github.com/your-org/go-web-base/internal/config"
 )
 
 // 数据库存在第二个硬链接时拒绝启动：chmod 0600 会连带改掉同一 inode 的

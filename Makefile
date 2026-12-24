@@ -19,7 +19,7 @@ GOTMPDIR := $(abspath $(GOTMPDIR))
 export GOTMPDIR
 endif
 
-.PHONY: all setup-tools assets gen build build-linux build-windows test test-race tidy run fmt vet clean
+.PHONY: all setup-tools assets gen build build-linux build-windows test test-race test-ui check-generated check-release tidy run fmt vet clean
 
 all: gen build test
 
@@ -30,11 +30,12 @@ setup-tools:
 
 ## Fetch htmx only when missing, always verify its SRI hash. No runtime download.
 assets:
-	@if [ ! -f internal/web/static/htmx.min.js ]; then \
-		curl -fsSL -o internal/web/static/htmx.min.js \
+	@if [ ! -f webui/static/vendor/htmx.min.js ]; then \
+		mkdir -p webui/static/vendor; \
+		curl -fsSL -o webui/static/vendor/htmx.min.js \
 			https://unpkg.com/htmx.org@$(HTMX_VERSION)/dist/htmx.min.js; \
 	fi
-	@actual=$$(openssl dgst -sha384 -binary internal/web/static/htmx.min.js | openssl base64 -A); \
+	@actual=$$(openssl dgst -sha384 -binary webui/static/vendor/htmx.min.js | openssl base64 -A); \
 	 expected="$(HTMX_SRI)"; expected=$${expected#sha384-}; \
 	 if [ "$$actual" != "$$expected" ]; then \
 		echo "htmx.min.js SRI mismatch: expected $$expected got $$actual"; exit 1; \
@@ -74,6 +75,36 @@ test:
 		go test ./...; \
 	fi
 	go vet ./...
+	@if command -v sqlc >/dev/null 2>&1 && command -v templ >/dev/null 2>&1; then \
+		$(MAKE) check-generated; \
+	else \
+		echo "generated-code drift check skipped (run make setup-tools first)"; \
+	fi
+
+## UI regression for the preview gallery. Requires Node and @playwright/test;
+## kept out of `make test` because it needs a browser and a running server.
+test-ui:
+	cd webui/preview && npx playwright test
+
+## Regenerate into a temporary comparison and fail when committed generated
+## code is stale. Uses git hash-object because it needs no git worktree.
+check-generated:
+	@files="$$(find . \( -name '*_templ.go' -o -name '*.sql.go' \) -not -path './bin/*' | sort)"; \
+	 before="$$(git hash-object $$files)"; \
+	 sqlc generate; \
+	 templ generate; \
+	 after="$$(git hash-object $$files)"; \
+	 if [ "$$before" != "$$after" ]; then \
+		echo "generated code is stale: run 'make gen' and commit the result"; exit 1; \
+	 fi; \
+	 echo "generated code is up to date"
+
+## Release checklist: the placeholder module path must be replaced before publishing.
+check-release:
+	@if grep -q '^module github.com/your-org/go-web-base' go.mod; then \
+		echo "go.mod still uses the placeholder module path; replace it and all import paths before publishing"; exit 1; \
+	fi
+	@echo "release checks passed"
 
 ## Unconditional race run for CI hosts that provide a C compiler.
 test-race:

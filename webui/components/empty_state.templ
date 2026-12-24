@@ -1,0 +1,18 @@
+package components
+
+import templpkg "github.com/a-h/templ"
+
+templ EmptyState(p EmptyStateProps) {
+	<div class={ templpkg.Classes("ui-empty-state", templpkg.KV("ui-empty-state--compact", p.Compact)) }>
+		<div class="ui-empty-icon" aria-hidden="true">∅</div>
+		<strong class="ui-empty-title">{ p.Title }</strong>
+		if p.Description != "" {
+			<p class="ui-empty-desc">{ p.Description }</p>
+		}
+		if p.Actions != nil {
+			<div class="ui-empty-actions">
+				@p.Actions
+			</div>
+		}
+	</div>
+}

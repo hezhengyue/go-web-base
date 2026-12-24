@@ -3,7 +3,7 @@ package users
 import (
 	"strconv"
 
-	"goweb/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
 )
 
 // 用户管理的所有子路径都挂在 /admin/users 下：系统模块与业务路由彻底分层。

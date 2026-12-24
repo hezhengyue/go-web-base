@@ -10,9 +10,10 @@ import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
 import (
-	"goweb/internal/platform/jobs"
-	"goweb/internal/web/components"
-	"goweb/internal/web/static"
+	"net/url"
+
+	"github.com/your-org/go-web-base/internal/platform/jobs"
+	"github.com/your-org/go-web-base/webui/components"
 )
 
 // ImportUsers 是导入的上传页。页面只保留四件事：说明规则、选择文件、按需
@@ -35,102 +36,115 @@ func ImportUsers(csrf string, message string, mailReady bool, importToken string
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"narrow-lg\"><h1>导入用户</h1><div class=\"card\">")
+		templ_7745c5c3_Err = components.ImportPage(components.ImportPageProps{
+			Title:       "导入用户",
+			Description: "每行创建一个账号，随机初始密码会发送到该行邮箱；账号首次登录必须修改密码。发信失败的行会整行回滚，不会留下收不到密码的账号。单次最多 2000 行。",
+			Notice:      importNotice(mailReady),
+			Error:       message,
+			Intro:       importIntro(),
+			Body: components.ImportForm(components.ImportFormProps{
+				Action:       "/admin/users/import",
+				CSRFName:     "_csrf",
+				CSRFValue:    csrf,
+				FileName:     "file",
+				FileLabel:    "CSV 文件",
+				Accept:       ".csv,.txt,text/csv,text/plain",
+				TemplateHref: "/admin/users/import/template",
+				TemplateText: "示例",
+				ExtraFields:  importEncodingField(importToken),
+				SubmitLabel:  "开始导入",
+				CancelHref:   "/admin/users",
+				Disabled:     !mailReady,
+				Hint:         "分隔符（逗号、分号、Tab）自动识别；UTF-8、GBK、UTF-16 都能直接上传，Excel 的「Unicode 文本」(.txt，Tab 分隔) 也接受。",
+			}),
+		}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = components.Errors(message).Render(ctx, templ_7745c5c3_Buffer)
+		return nil
+	})
+}
+
+func importNotice(mailReady bool) string {
+	if mailReady {
+		return ""
+	}
+	return "邮件服务尚未配置或未启用，导入不可用。请先到「系统设置 → 邮件服务」完成 SMTP 配置。"
+}
+
+func importIntro() templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<h2>需要的列</h2>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<p class=\"muted\">每行创建一个账号，随机初始密码会发送到该行邮箱；账号首次登录必须修改密码。发信失败的行会整行回滚，不会留下收不到密码的账号。单次最多 2000 行。</p>")
+		templ_7745c5c3_Err = components.ImportSchema(components.ImportSchemaProps{Fields: importSchemaFields()}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if !mailReady {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<p class=\"notice\">邮件服务尚未配置或未启用，导入不可用。请先到 <a href=\"/admin/settings\">系统设置 → 邮件服务</a> 完成 SMTP 配置。</p>")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<form method=\"post\" action=\"/admin/users/import\" enctype=\"multipart/form-data\"><input type=\"hidden\" name=\"_csrf\" value=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<div class=\"import-notes\"><p class=\"setting-help\">列顺序可以不同，表头大小写与首尾空格不影响识别；旧模板里的 username / display_name / email / role 仍然兼容。角色列填的是<b>角色名称</b>，即「角色与权限」页面里显示的那一列（例如「运营」「资产管理员」），不是角色代码；留空表示不分配角色。一行只能写一个角色，多角色请导入后在用户列表里逐个调整。</p><p class=\"setting-help\">「示例」只说明字段格式：邮箱一列故意留空，上传前请替换为真实用户信息，尤其要填可正常收信的邮箱。</p><p class=\"setting-help\">从用户列表导出的文件可以直接上传：ID、状态、创建时间属于只导出列，导入时会忽略（状态不会因为 CSV 改变；导入的账号一律启用，禁用状态不会保留）。只要有一行没有邮箱，整份文件会被拒绝。</p></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var2 string
-		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(csrf).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 22, Col: 50}
+		return nil
+	})
+}
+
+func importSchemaFields() []components.ImportField {
+	hints := importColumnHints()
+	fields := make([]components.ImportField, 0, len(hints))
+	for _, h := range hints {
+		fields = append(fields, components.ImportField{Name: h.Header, Required: h.Required, Note: h.Note})
+	}
+	return fields
+}
+
+func importEncodingField(importToken string) templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "\"> <input type=\"hidden\" name=\"import_token\" value=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var3 string
-		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(importToken).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 23, Col: 64}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "\"><div class=\"settings-fields\"><div class=\"setting\"><label for=\"file\">CSV 文件</label><div class=\"import-file-row\"><input id=\"file\" name=\"file\" type=\"file\" accept=\".csv,.txt,text/csv,text/plain\" required> <a class=\"btn secondary\" href=\"/admin/users/import/template\">示例</a></div><p class=\"setting-help\">分隔符（逗号、分号、Tab）自动识别；UTF-8、GBK、UTF-16 都能直接上传，Excel 的「Unicode 文本」(.txt，Tab 分隔) 也接受。</p></div><div class=\"setting\"><label for=\"encoding\">文件编码</label> <select id=\"encoding\" name=\"encoding\"><option value=\"auto\" selected>自动识别（默认）</option> <option value=\"utf-8\">UTF-8</option> <option value=\"gbk\">GBK（中文 Windows Excel 的 CSV）</option> <option value=\"utf-16le\">UTF-16LE（Excel「Unicode 文本」）</option> <option value=\"utf-16be\">UTF-16BE</option></select><p class=\"setting-help\">没有 BOM 的文件如果 UTF-8 与 GBK 都能读通（例如 GBK 的「隆」在 UTF-8 下是「¡」，或末尾半个 UTF-8 字符正好是 GBK 汉字），自动识别会提示无法可靠判断。请按文件的实际编码选择，否则中文姓名可能被静默写成错字；文件真的被截断时，选 UTF-8 会继续提示不完整。</p></div><div class=\"setting\"><label for=\"role-hint\">需要的列</label><div class=\"import-columns\">")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		for _, col := range importColumnHints() {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<span class=\"pill\">")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var4 string
-			templ_7745c5c3_Var4, templ_7745c5c3_Err = templ.JoinStringErrs(col.Header)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 48, Col: 39}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var4))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "</span><span class=\"muted\">")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var5 string
-			templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(col.Note)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 48, Col: 78}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</span>")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "</div><div class=\"import-notes\"><p class=\"setting-help\">列顺序可以不同，表头大小写与首尾空格不影响识别；旧模板里的 username / display_name / email / role 仍然兼容。角色列填的是<b>角色名称</b>，即「角色与权限」页面里显示的那一列（例如「运营」「资产管理员」），不是角色代码；留空表示不分配角色。一行只能写一个角色，多角色请导入后在用户列表里逐个调整。</p><p class=\"setting-help\">「示例」只说明字段格式：邮箱一列故意留空，上传前请替换为真实用户信息，尤其要填可正常收信的邮箱。</p><p class=\"setting-help\">从用户列表导出的文件可以直接上传：ID、状态、创建时间属于只导出列，导入时会忽略（状态不会因为 CSV 改变；导入的账号一律启用，禁用状态不会保留）。只要有一行没有邮箱，整份文件会被拒绝。</p></div></div></div><div class=\"form-actions\">")
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<input type=\"hidden\" name=\"import_token\" value=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if mailReady {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "<button type=\"submit\">开始导入</button> ")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "<button type=\"submit\" disabled>开始导入</button> ")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
+		var templ_7745c5c3_Var4 string
+		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(importToken).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 65, Col: 61}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<a class=\"btn secondary\" href=\"/admin/users\">返回用户列表</a></div></form></div></div>")
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\"><div class=\"setting\"><label for=\"encoding\">文件编码</label> <select id=\"encoding\" name=\"encoding\"><option value=\"auto\" selected>自动识别（默认）</option> <option value=\"utf-8\">UTF-8</option> <option value=\"gbk\">GBK（中文 Windows Excel 的 CSV）</option> <option value=\"utf-16le\">UTF-16LE（Excel「Unicode 文本」）</option> <option value=\"utf-16be\">UTF-16BE</option></select><p class=\"setting-help\">没有 BOM 的文件如果 UTF-8 与 GBK 都能读通（例如 GBK 的「隆」在 UTF-8 下是「¡」，或末尾半个 UTF-8 字符正好是 GBK 汉字），自动识别会提示无法可靠判断。请按文件的实际编码选择，否则中文姓名可能被静默写成错字；文件真的被截断时，选 UTF-8 会继续提示不完整。</p></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -157,56 +171,48 @@ func ImportJob(csrf string, jobID string, total, done int, status, note string, 
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<script src=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<div class=\"narrow-lg\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var7 string
-		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.Asset("task-progress.js")).ResolveURL(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 74, Col: 47}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" defer></script><div class=\"narrow-lg\"><h1>导入进度</h1>")
+		templ_7745c5c3_Err = components.PageHeader(components.PageHeaderProps{Title: "导入进度"}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if note != "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "<p class=\"muted\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<p class=\"muted\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var8 string
-			templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(note)
+			var templ_7745c5c3_Var6 string
+			templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(note)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 78, Col: 26}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 85, Col: 26}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = components.TaskProgress(components.TaskProgressData{
+		templ_7745c5c3_Err = components.TaskProgress(components.TaskProgressProps{
 			Title:    "导入用户",
 			TaskID:   jobID,
-			StateURL: "/admin/users/import/state?job=" + jobID,
-			Total:    total,
-			Done:     done,
-			Status:   status,
-			Stats:    stats,
-			Hint:     "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
+			StateURL: "/admin/users/import/state?job=" + url.QueryEscape(jobID),
+			Initial: components.TaskSnapshot{
+				Status: status, Total: total, Done: done,
+				Stats:  taskStatsFromJobs(stats),
+				Errors: []components.TaskError{},
+			},
+			Hint: "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
 		}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "<p><a href=\"/admin/users/import\">再导入一个文件</a> · <a href=\"/admin/users\">返回用户列表</a></p></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<p><a href=\"/admin/users/import\">再导入一个文件</a> · <a href=\"/admin/users\">返回用户列表</a></p></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

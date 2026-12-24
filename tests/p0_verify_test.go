@@ -14,13 +14,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"goweb/internal/config"
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/session"
-	"goweb/internal/store"
-	"goweb/internal/users"
-	"goweb/internal/web/layouts"
-	"goweb/internal/web/middleware"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
+	"github.com/your-org/go-web-base/internal/web/applayout"
+	"github.com/your-org/go-web-base/internal/web/middleware"
 )
 
 func makeSession(t *testing.T, db *sql.DB, cfg config.Config, username string) (*http.Cookie, string) {
@@ -112,7 +112,7 @@ func TestP0CreateHTMXRedirect(t *testing.T) {
 func TestP0LayoutHTMXConfig(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	var buf bytes.Buffer
-	if err := layouts.Layout("t", "/", session.SessionInfo{}, okComponent("x")).Render(req.Context(), &buf); err != nil {
+	if err := applayout.Page("t", "/", session.SessionInfo{}, okComponent("x")).Render(req.Context(), &buf); err != nil {
 		t.Fatal(err)
 	}
 	html := buf.String()
@@ -158,11 +158,11 @@ func TestP0StaticNoIndexAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := request(h, http.MethodGet, "/static/", nil, nil, "", false)
+	dir := request(h, http.MethodGet, "/webui/static/", nil, nil, "", false)
 	if dir.Code != http.StatusNotFound || strings.Contains(dir.Body.String(), "htmx.min.js") {
 		t.Fatalf("directory index exposed: %d %s", dir.Code, dir.Body.String())
 	}
-	asset := request(h, http.MethodGet, "/static/app.css", nil, nil, "", false)
+	asset := request(h, http.MethodGet, "/webui/static/css/components.css", nil, nil, "", false)
 	if asset.Code != http.StatusOK {
 		t.Fatalf("asset = %d", asset.Code)
 	}

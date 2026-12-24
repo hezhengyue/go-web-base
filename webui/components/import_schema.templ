@@ -1,0 +1,26 @@
+package components
+
+templ ImportSchema(p ImportSchemaProps) {
+	<div class="ui-table-wrap">
+		<table class="ui-table ui-import-schema">
+			<thead>
+				<tr><th>字段</th><th>必填</th><th>说明</th></tr>
+			</thead>
+			<tbody>
+				for _, field := range p.Fields {
+					<tr>
+						<td><span class="pill">{ field.Name }</span></td>
+						<td>
+							if field.Required {
+								<span class="pill active">必填</span>
+							} else {
+								<span class="muted">可选</span>
+							}
+						</td>
+						<td>{ field.Note }</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+}

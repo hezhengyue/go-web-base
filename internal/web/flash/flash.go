@@ -8,36 +8,32 @@ package flash
 import (
 	"net"
 	"net/http"
-	"sync"
+
+	"github.com/your-org/go-web-base/internal/platform/appstate"
 )
 
 const cookieNameBase = "gw_flash"
 
-// cookieName 默认不带端口；UseAddr 在启动时把它改成带监听端口的形式，
-// 与 Session、登录 CSRF Cookie 保持一致（Cookie 不区分端口）。
-var (
-	nameMu     sync.RWMutex
-	cookieName = cookieNameBase
-)
-
 // UseAddr 让 flash cookie 名带上监听端口，例如 gw_flash_8081。
-// 同一台机器跑多个实例时，A 写入的提示不会被 B 读到并清掉。
+// 同一台机器跑多个进程实例时，A 写入的提示不会被 B 读到并清掉。
 // 传空 addr（测试、一次性工具）时保留不带端口的名字。
+//
+// cookie 名与站点名、品牌、口令策略一起存在 appstate 的整份快照中，
+// 由一次原子发布生效，不再有本包独有的可变全局。
 func UseAddr(addr string) {
 	name := cookieNameBase
 	if _, port, err := net.SplitHostPort(addr); err == nil && port != "" {
 		name = cookieNameBase + "_" + port
 	}
-	nameMu.Lock()
-	cookieName = name
-	nameMu.Unlock()
+	appstate.Update(func(s *appstate.Snapshot) { s.FlashCookieName = name })
 }
 
 // currentCookieName 返回当前实例使用的 cookie 名。
 func currentCookieName() string {
-	nameMu.RLock()
-	defer nameMu.RUnlock()
-	return cookieName
+	if name := appstate.Current().FlashCookieName; name != "" {
+		return name
+	}
+	return cookieNameBase
 }
 
 // Notice 是一次性提示的完整信息：文案、语气和自动消失时间。
@@ -53,6 +49,9 @@ var messages = map[string]string{
 	"profile_saved":          "用户资料已保存。",
 	"status_saved":           "账号状态已更新。",
 	"user_deleted":           "用户已删除，该账号的登录会话已全部失效。",
+	"users_batch_enabled":    "已启用选中的账号。",
+	"users_batch_disabled":   "已停用选中的账号，相关登录会话已全部失效。",
+	"users_batch_deleted":    "已删除选中的账号。",
 	"user_unlocked":          "账号已解锁，可以立即登录。",
 	"password_reset":         "密码已重置，该账号的旧会话已全部失效。",
 	"role_assigned":          "角色已保存，对该账号立即生效。",

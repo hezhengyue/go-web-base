@@ -1,0 +1,35 @@
+package components
+
+import templpkg "github.com/a-h/templ"
+
+// FormFooter 是全站表单共用的吸底操作栏：说明在左侧，返回与主操作在右侧。
+// 必须放在页面主容器的最后一个流内位置，sticky 才能正确吸底而不遮挡。
+templ FormFooter(p FormFooterProps) {
+	<div class="ui-form-footer">
+		if p.Title != "" || p.Hint != "" {
+			<div class="ui-form-footer-copy">
+				if p.Title != "" {
+					<strong>{ p.Title }</strong>
+				}
+				if p.Hint != "" {
+					<p class="muted">{ p.Hint }</p>
+				}
+			</div>
+		}
+		if p.Extra != nil {
+			@p.Extra
+		}
+		<div class="ui-form-footer-actions">
+			if p.CancelHref != "" {
+				<a class="ui-btn ui-btn--secondary" href={ templpkg.URL(p.CancelHref) }>{ defaultString(p.CancelLabel, "返回") }</a>
+			}
+			if p.SubmitLabel != "" {
+				if p.Form != "" {
+					<button type="submit" form={ p.Form } class="ui-btn ui-btn--primary">{ p.SubmitLabel }</button>
+				} else {
+					<button type="submit" class="ui-btn ui-btn--primary">{ p.SubmitLabel }</button>
+				}
+			}
+		</div>
+	</div>
+}

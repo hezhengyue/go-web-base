@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	"goweb/internal/platform/logger"
-	"goweb/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/platform/logger"
+	"github.com/your-org/go-web-base/internal/web/httpx"
 )
 
 // Chain applies middlewares in order: the first entry is the outermost.

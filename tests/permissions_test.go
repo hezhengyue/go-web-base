@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/platform/rbac"
-	"goweb/internal/store"
-	"goweb/internal/users"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
 )
 
 // 登录后的落地页是个人中心；任何已登录用户都能进，但看不到系统管理入口。
@@ -133,6 +133,53 @@ func TestReadOnlyRoleCanLookButNotWrite(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("readonly %s %s = %d, want 403", tc.method, tc.path, rec.Code)
 		}
+	}
+}
+
+// 只读用户列表：页面正常渲染，但不出现任何批量勾选控件。
+// 验证「隐藏复选框」是真实 HTML 行为，而不是只校验权限接口返回 200。
+func TestReadOnlyUserListHidesBatchControls(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+
+	roleID, err := users.CreateRoleTx(ctx, db, q, nil, users.RoleInput{
+		Name: "只读用户", Description: "只能看用户列表",
+		Permissions: []string{"users:read"}, Actor: adminActor(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	u, err := q.CreateUser(ctx, store.CreateUserParams{
+		Username: "readonly2", DisplayName: "只读用户", PasswordHash: "unused",
+		Status: "active", MustChangePassword: 0, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: u.ID, RoleID: roleID}); err != nil {
+		t.Fatal(err)
+	}
+	cookie, _ := makeSession(t, db, cfg, "readonly2")
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := request(h, http.MethodGet, "/admin/users", nil, cookie, "", false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("readonly GET /admin/users = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "ui-check-col") {
+		t.Errorf("readonly user list must not render checkbox columns")
+	}
+	if strings.Contains(body, "users-batch") {
+		t.Errorf("readonly user list must not render batch select controls")
+	}
+	if !strings.Contains(body, "readonly2") {
+		t.Errorf("readonly user list should still render the user rows")
 	}
 }
 

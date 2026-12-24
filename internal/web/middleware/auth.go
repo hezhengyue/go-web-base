@@ -5,12 +5,12 @@ import (
 	"log/slog"
 	"net/http"
 
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/session"
-	"goweb/internal/web/flash"
-	"goweb/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/web/flash"
+	"github.com/your-org/go-web-base/internal/web/httpx"
 )
 
 // SessionLoad resolves the session cookie. Only a missing/expired session or

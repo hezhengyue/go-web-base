@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/store"
-	"goweb/internal/users"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
 )
 
 // 写操作成功后要有可见反馈：跳转回来的页面显示一次绿色提示，并立刻把提示
@@ -30,7 +30,7 @@ func TestActionFailureSendsToastTrigger(t *testing.T) {
 		t.Fatalf("status = %d, want 422", rec.Code)
 	}
 	trigger := rec.Header().Get("HX-Trigger")
-	if !strings.Contains(trigger, "gw:toast") || !strings.Contains(trigger, `"duration":0`) {
+	if !strings.Contains(trigger, "webui:toast") || !strings.Contains(trigger, `"duration":0`) {
 		t.Fatalf("missing persistent toast trigger: %q", trigger)
 	}
 	for _, r := range trigger {

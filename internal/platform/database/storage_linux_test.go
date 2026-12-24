@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"goweb/internal/config"
+	"github.com/your-org/go-web-base/internal/config"
 )
 
 func TestNetworkFilesystemNames(t *testing.T) {

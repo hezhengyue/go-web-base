@@ -1,0 +1,21 @@
+package components
+
+import templpkg "github.com/a-h/templ"
+
+templ FormField(p FormFieldProps) {
+	<div class={ templpkg.Classes("field ui-field", templpkg.KV("ui-field--full", p.Full)) }>
+		<label for={ p.For }>
+			{ p.Label }
+			if p.Required {
+				<span class="req" aria-hidden="true">*</span>
+			}
+			if p.Optional {
+				<span class="muted">（可选）</span>
+			}
+		</label>
+		@p.Control
+		if p.Hint != "" {
+			<p class="hint ui-field-hint">{ p.Hint }</p>
+		}
+	</div>
+}

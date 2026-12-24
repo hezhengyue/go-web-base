@@ -1,0 +1,32 @@
+package components
+
+import templpkg "github.com/a-h/templ"
+
+templ ImportForm(p ImportFormProps) {
+	<form method="post" action={ templpkg.URL(p.Action) } enctype="multipart/form-data" class="ui-import-form">
+		if p.CSRFName != "" {
+			<input type="hidden" name={ p.CSRFName } value={ p.CSRFValue }/>
+		}
+		if p.ExtraFields != nil {
+			@p.ExtraFields
+		}
+		<div class="ui-field">
+			<label for={ defaultString(p.FileName, "file") }>{ defaultString(p.FileLabel, "CSV 文件") }</label>
+			<div class="import-file-row ui-import-file-row">
+				<input id={ defaultString(p.FileName, "file") } name={ defaultString(p.FileName, "file") } type="file" accept={ p.Accept } required/>
+				if p.TemplateHref != "" {
+					<a class="ui-btn ui-btn--secondary" href={ templpkg.URL(p.TemplateHref) }>{ defaultString(p.TemplateText, "示例") }</a>
+				}
+			</div>
+			if p.Hint != "" {
+				<p class="setting-help ui-field-hint">{ p.Hint }</p>
+			}
+		</div>
+		<div class="ui-form-actions">
+			if p.CancelHref != "" {
+				<a class="ui-btn ui-btn--secondary" href={ templpkg.URL(p.CancelHref) }>返回</a>
+			}
+			<button type="submit" class="ui-btn ui-btn--primary" disabled?={ p.Disabled }>{ defaultString(p.SubmitLabel, "开始导入") }</button>
+		</div>
+	</form>
+}

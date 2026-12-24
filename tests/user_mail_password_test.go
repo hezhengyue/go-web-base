@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"goweb/internal/platform/jobs"
-	"goweb/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/jobs"
+	"github.com/your-org/go-web-base/internal/platform/security"
 )
 
 // 邮件里下发的初始密码必须与库里的哈希对得上，否则用户收到了密码却登不进去。

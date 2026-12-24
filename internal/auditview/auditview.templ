@@ -5,115 +5,179 @@ import (
 	"strconv"
 	"time"
 
-	"goweb/internal/store"
-	"goweb/internal/web/components"
-	"goweb/internal/web/labels"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/web/labels"
+	"github.com/your-org/go-web-base/webui/components"
 )
 
 // names 由 handler 预先解析：优先审计行里保存的目标名，其次当前库里的名称。
-templ List(rows []store.AuditLog, names map[string]string, q string, eventType string, outcome string, from string, to string, page int, totalPages int, total int64) {
-	<h1>审计日志</h1>
-	<div class="card">
-		<form method="get" action="/admin/audit" class="row">
-			<div><label for="q">搜索</label><input id="q" name="q" value={ q } placeholder="操作者、目标或用户名"/></div>
-			<div><label for="from">起始日期</label><input id="from" name="from" type="date" value={ from }/></div>
-			<div><label for="to">结束日期</label><input id="to" name="to" type="date" value={ to }/></div>
-			<div>
-				<label for="event_type">事件类型</label>
-				<select id="event_type" name="event_type">
-					<option value="" selected?={ eventType == "" }>全部</option>
-					<option value="authentication" selected?={ eventType == "authentication" }>登录认证</option>
-					<option value="authorization" selected?={ eventType == "authorization" }>权限校验</option>
-					<option value="data_change" selected?={ eventType == "data_change" }>数据变更</option>
-					<option value="security" selected?={ eventType == "security" }>安全事件</option>
-					<option value="system" selected?={ eventType == "system" }>系统事件</option>
-				</select>
-			</div>
-			<div>
-				<label for="outcome">结果</label>
-				<select id="outcome" name="outcome">
-					<option value="" selected?={ outcome == "" }>全部</option>
-					<option value="success" selected?={ outcome == "success" }>成功</option>
-					<option value="failure" selected?={ outcome == "failure" }>失败</option>
-				</select>
-			</div>
-			<div class="acts">
-				<button type="submit">筛选</button>
-				<a class="btn secondary" href="/admin/audit" title="清除全部筛选">默认</a>
-				<a class="btn secondary" href={ exportPath(q, eventType, outcome, from, to) } title="按当前筛选导出 CSV，最多最近 20000 条；超出时请用日期缩小范围">导出</a>
-			</div>
-		</form>
-		<p class="pill">共 { strconv.FormatInt(total, 10) } 条记录</p>
-		<table>
-			<thead><tr><th>时间</th><th>事件</th><th>动作</th><th>结果</th><th>操作者</th><th>来源 IP</th><th>目标</th><th>明细</th></tr></thead>
-			<tbody>
-				for _, row := range rows {
-					<tr>
-						<td class="nowrap">{ time.Unix(row.CreatedAt, 0).Format("2006-01-02 15:04:05") }</td>
-						<td>{ labels.EventType(row.EventType) }<span class="muted">{ labels.ModuleFor(row.EventType, row.Module) }</span></td>
-						<td>{ labels.Action(row.Action) }</td>
-						<td><span class={ "pill " + row.Outcome }>{ labels.Outcome(row.Outcome) }</span></td>
-						<td>{ row.ActorName }</td>
-						<td class="nowrap">
-							if row.Ip == "" {
-								<span class="muted">—</span>
-							} else {
-								{ row.Ip }
-							}
-						</td>
-						<td class="nowrap">
-							if row.TargetType == "" {
-								<span class="muted">—</span>
-							} else {
-								{ labels.TargetType(row.TargetType) }
-								// 能查到名称就只显示名称；ID 是内部标识，不往外露。
-								// 系统维护事件本来就没有具体目标（TargetID 为空），
-								// 不能把它误标成「已删除」。
-								if row.TargetID != "" {
-									if name := names[row.TargetType+":"+row.TargetID]; name != "" {
-										{ " " + name }
-									} else {
-										<span class="muted">（已删除）</span>
-									}
-								}
-							}
-						</td>
-						<td>
-							if text := labels.Detail(row.Detail); text == "" {
-								<span class="muted">—</span>
-							} else {
-								<span class="detail">{ text }</span>
-							}
-						</td>
-					</tr>
-				}
-			</tbody>
-		</table>
-		@components.Pagination("/admin/audit", url.Values{"q": {q}, "event_type": {eventType}, "outcome": {outcome}, "from": {from}, "to": {to}}, page, totalPages)
+templ List(rows []store.AuditLog, names map[string]string, q string, eventType string, outcome string, from string, to string, page int, pageSize int, totalPages int, total int64) {
+	@components.FilterBar(components.FilterBarProps{
+		Action: "/admin/audit",
+		Left:   auditFilterActions(q, eventType, outcome, from, to),
+		Fields: auditFilters(q, eventType, outcome, from, to, pageSize),
+	})
+	@components.Card(components.CardProps{
+		Class: "ui-list-card",
+		Body:  auditCard(rows, names, q, eventType, outcome, from, to, page, pageSize, totalPages, total),
+	})
+}
+
+templ auditCard(rows []store.AuditLog, names map[string]string, q string, eventType string, outcome string, from string, to string, page int, pageSize int, totalPages int, total int64) {
+	@components.DataTable(components.DataTableProps{
+		ID:          "audit-logs",
+		ColumnCount: 8,
+		Head:        auditTableHead(),
+		Rows:        auditTableRows(rows, names),
+		Empty:       len(rows) == 0,
+		EmptyContent: components.EmptyState(components.EmptyStateProps{
+			Title:       "没有符合条件的审计日志",
+			Description: "调整筛选条件或日期范围。",
+			Compact:     true,
+		}),
+	})
+	@components.ListFooter(components.ListFooterProps{
+		Right: auditPagination(q, eventType, outcome, from, to, page, pageSize, totalPages, total),
+	})
+}
+
+templ auditPagination(q, eventType, outcome, from, to string, page, pageSize, totalPages int, total int64) {
+	@components.Pagination(components.PaginationProps{
+		Action:     "/admin/audit",
+		Query:      url.Values{"q": {q}, "event_type": {eventType}, "outcome": {outcome}, "from": {from}, "to": {to}, "page_size": {strconv.Itoa(pageSize)}},
+		Page:       page,
+		TotalPages: totalPages,
+		Total:      int(total),
+		PageSize:   pageSize,
+	})
+}
+
+templ auditFilters(q, eventType, outcome, from, to string, pageSize int) {
+	<input
+		type="search"
+		name="q"
+		value={ q }
+		aria-label="搜索操作者、目标或用户名"
+		autocomplete="off"
+	/>
+	<input type="hidden" name="page_size" value={ strconv.Itoa(pageSize) }/>
+	@components.Popover(components.PopoverProps{
+		ID:    "audit-filter-panel",
+		Label: "筛选",
+		Title: "筛选审计日志",
+		Body:  auditFilterPanel(eventType, outcome, from, to),
+	})
+	@components.Popover(components.PopoverProps{
+		ID:    "audit-columns-panel",
+		Label: "显示列",
+		Title: "选择显示列",
+		Body:  auditColumnPanel(),
+	})
+}
+
+templ auditFilterPanel(eventType, outcome, from, to string) {
+	<div class="ui-popover-title">筛选条件</div>
+	<div class="ui-popover-field">
+		<label for="audit-from-filter">起始日期</label>
+		<input id="audit-from-filter" type="date" name="from" value={ from }/>
+	</div>
+	<div class="ui-popover-field">
+		<label for="audit-to-filter">结束日期</label>
+		<input id="audit-to-filter" type="date" name="to" value={ to }/>
+	</div>
+	<div class="ui-popover-field">
+		<label for="audit-event-filter">事件类型</label>
+		<select id="audit-event-filter" name="event_type">
+			<option value="" selected?={ eventType == "" }>全部事件</option>
+			<option value="authentication" selected?={ eventType == "authentication" }>登录认证</option>
+			<option value="authorization" selected?={ eventType == "authorization" }>权限校验</option>
+			<option value="data_change" selected?={ eventType == "data_change" }>数据变更</option>
+			<option value="security" selected?={ eventType == "security" }>安全事件</option>
+			<option value="system" selected?={ eventType == "system" }>系统事件</option>
+		</select>
+	</div>
+	<div class="ui-popover-field">
+		<label for="audit-outcome-filter">结果</label>
+		<select id="audit-outcome-filter" name="outcome">
+			<option value="" selected?={ outcome == "" }>全部结果</option>
+			<option value="success" selected?={ outcome == "success" }>成功</option>
+			<option value="failure" selected?={ outcome == "failure" }>失败</option>
+		</select>
+	</div>
+	<div class="ui-popover-actions">
+		<a class="ui-btn ui-btn--secondary" href="/admin/audit" title="清除全部筛选">重置</a>
+		<button type="submit" class="ui-btn ui-btn--primary">确定</button>
 	</div>
 }
 
-// exportPath 拼出带上当前筛选条件的导出地址；空条件不写进查询串。
-func exportPath(q, eventType, outcome, from, to string) string {
-	values := url.Values{}
-	if q != "" {
-		values.Set("q", q)
-	}
-	if eventType != "" {
-		values.Set("event_type", eventType)
-	}
-	if outcome != "" {
-		values.Set("outcome", outcome)
-	}
-	if from != "" {
-		values.Set("from", from)
-	}
-	if to != "" {
-		values.Set("to", to)
-	}
-	if encoded := values.Encode(); encoded != "" {
-		return "/admin/audit/export?" + encoded
-	}
-	return "/admin/audit/export"
+templ auditColumnPanel() {
+	<div class="ui-popover-title">显示列</div>
+	<div class="ui-column-options" data-ui-columns="audit-logs">
+		<label><input type="checkbox" data-ui-column-toggle="time" checked/> 时间</label>
+		<label><input type="checkbox" data-ui-column-toggle="event" checked/> 事件</label>
+		<label><input type="checkbox" data-ui-column-toggle="action" checked/> 动作</label>
+		<label><input type="checkbox" data-ui-column-toggle="outcome" checked/> 结果</label>
+		<label><input type="checkbox" data-ui-column-toggle="actor" checked/> 操作者</label>
+		<label><input type="checkbox" data-ui-column-toggle="ip" checked/> 来源 IP</label>
+		<label><input type="checkbox" data-ui-column-toggle="target" checked/> 目标</label>
+		<label><input type="checkbox" data-ui-column-toggle="detail" checked/> 明细</label>
+	</div>
 }
 
+templ auditFilterActions(q, eventType, outcome, from, to string) {
+	@components.ExportAction(components.ExportActionProps{
+		BasePath: "/admin/audit/export",
+		Query:    url.Values{"q": {q}, "event_type": {eventType}, "outcome": {outcome}, "from": {from}, "to": {to}},
+		Hint:     "按当前筛选导出 CSV，最多最近 20000 条；超出时请用日期缩小范围",
+	})
+}
+
+templ auditTableHead() {
+	<tr>
+		<th data-col="time">时间</th><th data-col="event">事件</th><th data-col="action">动作</th><th data-col="outcome">结果</th>
+		<th data-col="actor">操作者</th><th data-col="ip">来源 IP</th><th data-col="target">目标</th><th data-col="detail">明细</th>
+	</tr>
+}
+
+templ auditTableRows(rows []store.AuditLog, names map[string]string) {
+	for _, row := range rows {
+		<tr data-ui-row>
+			<td data-col="time" class="nowrap">{ time.Unix(row.CreatedAt, 0).Format("2006-01-02 15:04:05") }</td>
+			<td data-col="event">{ labels.EventType(row.EventType) }<span class="muted">{ labels.ModuleFor(row.EventType, row.Module) }</span></td>
+			<td data-col="action">{ labels.Action(row.Action) }</td>
+			<td data-col="outcome"><span class={ "pill " + row.Outcome }>{ labels.Outcome(row.Outcome) }</span></td>
+			<td data-col="actor">{ row.ActorName }</td>
+			<td data-col="ip" class="nowrap">
+				if row.Ip == "" {
+					<span class="muted">—</span>
+				} else {
+					{ row.Ip }
+				}
+			</td>
+			<td data-col="target" class="nowrap">
+				if row.TargetType == "" {
+					<span class="muted">—</span>
+				} else {
+					{ labels.TargetType(row.TargetType) }
+					// 能查到名称就只显示名称；ID 是内部标识，不往外露。
+					// 系统维护事件本来就没有具体目标（TargetID 为空），
+					// 不能把它误标成「已删除」。
+					if row.TargetID != "" {
+						if name := names[row.TargetType+":"+row.TargetID]; name != "" {
+							{ " " + name }
+						} else {
+							<span class="muted">（已删除）</span>
+						}
+					}
+				}
+			</td>
+			<td data-col="detail">
+				if text := labels.Detail(row.Detail); text == "" {
+					<span class="muted">—</span>
+				} else {
+					<span class="detail">{ text }</span>
+				}
+			</td>
+		</tr>
+	}
+}

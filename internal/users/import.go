@@ -15,16 +15,14 @@ import (
 	"strings"
 	"time"
 
-	"goweb/internal/platform/csvx"
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/jobs"
-	"goweb/internal/platform/mail"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/settings"
-	"goweb/internal/platform/worker"
-	"goweb/internal/store"
-	"goweb/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/platform/csvx"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/jobs"
+	"github.com/your-org/go-web-base/internal/platform/mail"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/web/httpx"
 )
 
 // ImportMaxRows 是一次批量导入的行数上限。上限的作用是保护内存和 SMTP：
@@ -76,26 +74,6 @@ type Invite struct {
 // Notifier 负责投递开通邮件。导入使用快照后的 InviteSender，测试可以用假实现。
 type Notifier interface {
 	SendInvite(ctx context.Context, in Invite) error
-}
-
-// WithWorkers 注入通用后台 worker 生命周期：服务停止时不再接收新导入，并
-// 等待正在跑的导入退出后再关闭数据库。业务模块不得自己起裸 goroutine 绕过它。
-func (h *Handler) WithWorkers(w worker.Runner) *Handler {
-	h.workers = w
-	return h
-}
-
-// WithJobs 注入任务管理器；没有任务管理器时批量导入直接报错，不静默退化。
-func (h *Handler) WithJobs(m *jobs.Manager) *Handler {
-	h.jobs = m
-	return h
-}
-
-// WithSettings 注入设置缓存：导入页要展示"邮件是否已配置"，导入启动时做
-// SMTP 静态校验并从缓存里快照一份配置。
-func (h *Handler) WithSettings(st *settings.Store) *Handler {
-	h.settings = st
-	return h
 }
 
 type importRow struct {
@@ -293,7 +271,7 @@ func (h *Handler) importStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !created {
-		http.Redirect(w, r, "/admin/users/import?job="+id, http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/users/import?job="+url.QueryEscape(id), http.StatusSeeOther)
 		return
 	}
 	// 快照这份配置：运行期间管理员改 SMTP 设置不会影响本批用户。
@@ -333,7 +311,7 @@ func (h *Handler) importState(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(snap); err != nil {
+	if err := json.NewEncoder(w).Encode(toTaskSnapshot(snap)); err != nil {
 		h.log.Error("write import state", "error", err)
 	}
 }
@@ -642,8 +620,9 @@ func (h *Handler) importTemplate(w http.ResponseWriter, r *http.Request) {
 
 // importColumnHint 是上传页"需要的列"里的一行说明。
 type importColumnHint struct {
-	Header string
-	Note   string
+	Header   string
+	Required bool
+	Note     string
 }
 
 // importColumnHints 从 userSchema 的导入字段生成说明。表头、方向、数值规则
@@ -652,7 +631,7 @@ func importColumnHints() []importColumnHint {
 	fields := userSchema.ImportFields()
 	out := make([]importColumnHint, 0, len(fields))
 	for _, f := range fields {
-		out = append(out, importColumnHint{Header: f.Header, Note: f.Description})
+		out = append(out, importColumnHint{Header: f.Header, Required: f.Required, Note: f.Description})
 	}
 	return out
 }

@@ -8,12 +8,12 @@ import (
 
 	"github.com/pressly/goose/v3"
 
-	dbfiles "goweb/db"
-	"goweb/internal/platform/database"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/platform/session"
-	"goweb/internal/store"
-	"goweb/internal/users"
+	dbfiles "github.com/your-org/go-web-base/db"
+	"github.com/your-org/go-web-base/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
 )
 
 func TestMigrationAndIdempotentSeed(t *testing.T) {

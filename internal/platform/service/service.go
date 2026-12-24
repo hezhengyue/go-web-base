@@ -19,11 +19,11 @@ import (
 
 	kservice "github.com/kardianos/service"
 
-	"goweb/internal/app"
-	"goweb/internal/config"
-	"goweb/internal/platform/database"
-	"goweb/internal/platform/logger"
-	"goweb/internal/platform/safepath"
+	"github.com/your-org/go-web-base/internal/app"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/platform/logger"
+	"github.com/your-org/go-web-base/internal/platform/safepath"
 )
 
 const (

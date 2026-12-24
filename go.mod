@@ -1,4 +1,4 @@
-module goweb
+module github.com/your-org/go-web-base
 
 go 1.26.0
 

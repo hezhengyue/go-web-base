@@ -11,23 +11,37 @@ import (
 	"strings"
 
 	"github.com/a-h/templ"
-	"goweb/internal/config"
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/dberr"
-	"goweb/internal/platform/jobs"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/platform/session"
-	"goweb/internal/platform/settings"
-	"goweb/internal/platform/worker"
-	"goweb/internal/store"
-	"goweb/internal/web/components"
-	"goweb/internal/web/flash"
-	"goweb/internal/web/httpx"
-	"goweb/internal/web/layouts"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/dberr"
+	"github.com/your-org/go-web-base/internal/platform/jobs"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/platform/settings"
+	"github.com/your-org/go-web-base/internal/platform/worker"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/web/applayout"
+	"github.com/your-org/go-web-base/internal/web/flash"
+	"github.com/your-org/go-web-base/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/web/routes"
+	"github.com/your-org/go-web-base/webui/components"
 )
 
-const pageSize = 10
+const defaultPageSize = 10
+
+func parsePageSize(raw string) int {
+	switch raw {
+	case "20":
+		return 20
+	case "50":
+		return 50
+	case "100":
+		return 100
+	default:
+		return defaultPageSize
+	}
+}
 
 // Handler owns user, role and self-service password routes.
 type Handler struct {
@@ -45,10 +59,19 @@ type Handler struct {
 	settings *settings.Store
 }
 
-// New builds the users handler.
+// New builds the users handler. All dependencies are required at construction
+// time: there is no With* phase that leaves a half-initialized handler able to
+// serve requests and only report "not enabled" at runtime.
 func New(db *sql.DB, q *store.Queries, sm *session.Manager, rec *audit.Recorder,
-	cfg config.Config, log *slog.Logger) *Handler {
-	return &Handler{db: db, q: q, sm: sm, rec: rec, cfg: cfg, log: log}
+	cfg config.Config, log *slog.Logger, jm *jobs.Manager, workers worker.Runner,
+	st *settings.Store) *Handler {
+	if jm == nil || workers == nil || st == nil || q == nil || sm == nil || rec == nil || db == nil || log == nil {
+		panic("users.New: 缺少必需依赖，必须由 app 一次性注入")
+	}
+	return &Handler{
+		db: db, q: q, sm: sm, rec: rec, cfg: cfg, log: log,
+		jobs: jm, workers: workers, settings: st,
+	}
 }
 
 // Routes returns the users sub-router.
@@ -56,8 +79,8 @@ func New(db *sql.DB, q *store.Queries, sm *session.Manager, rec *audit.Recorder,
 // 权限只有模块级的 read/write：用户管理下的建号、改资料、启停、重置密码、
 // 分配角色都属于 users:write；角色与权限的配置只对超级管理员开放（路由层
 // 用 middleware.RequireAdmin 守住），没有 roles:* 权限点。
-func (h *Handler) Routes() http.Handler {
-	mux := http.NewServeMux()
+func (h *Handler) Routes() *routes.Mux {
+	mux := routes.New()
 	mux.HandleFunc("GET /admin/users", h.list)
 	mux.HandleFunc("GET /admin/users/export", h.exportUsers)
 	mux.HandleFunc("GET /admin/users/import", h.importForm)
@@ -66,6 +89,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /admin/users/import/state", h.importState)
 	mux.HandleFunc("GET /admin/users/new", h.newForm)
 	mux.HandleFunc("POST /admin/users", h.create)
+	mux.HandleFunc("POST /admin/users/batch", h.batch)
 	mux.HandleFunc("GET /admin/users/{id}/edit", h.editForm)
 	mux.HandleFunc("POST /admin/users/{id}/edit", h.updateProfile)
 	mux.HandleFunc("GET /admin/users/{id}/password", h.resetForm)
@@ -101,7 +125,7 @@ func (h *Handler) actor(r *http.Request) Actor {
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request, title string, view templ.Component) {
 	s := ctxutil.Session(r.Context())
-	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout(title, r.URL.Path, s, view)); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, applayout.Page(title, r.URL.Path, s, view)); err != nil {
 		h.log.Error("render page", "title", title, "error", err)
 	}
 }
@@ -141,18 +165,19 @@ func (h *Handler) assignableRoles(r *http.Request) ([]store.Role, error) {
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	keyword, status := values.Get("q"), values.Get("status")
+	ps := parsePageSize(values.Get("page_size"))
 	count, err := h.q.CountUsersFiltered(r.Context(), store.CountUsersFilteredParams{Q: keyword, Status: status})
 	if err != nil {
 		h.backendError(w, r, err)
 		return
 	}
-	totalPages := int((count + pageSize - 1) / pageSize)
+	totalPages := int((count + int64(ps) - 1) / int64(ps))
 	if totalPages < 1 {
 		totalPages = 1
 	}
 	page := components.ParsePage(values.Get("page"), totalPages)
 	rows, err := h.q.ListUsersFiltered(r.Context(), store.ListUsersFilteredParams{
-		Q: keyword, Status: status, Limit: pageSize, Offset: int64((page - 1) * pageSize),
+		Q: keyword, Status: status, Limit: int64(ps), Offset: int64((page - 1) * ps),
 	})
 	if err != nil {
 		h.backendError(w, r, err)
@@ -160,7 +185,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	a := h.actor(r)
 	s := ctxutil.Session(r.Context())
-	h.page(w, r, "用户管理", List(rows, s.CSRF, keyword, status, page, totalPages, count,
+	h.page(w, r, "用户管理", List(rows, s.CSRF, keyword, status, ps, page, totalPages, count,
 		a.Can(rbac.PermUsersWrite), a.ID))
 }
 
@@ -253,6 +278,9 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	v.Set("q", r.PostFormValue("q"))
 	v.Set("status", r.PostFormValue("status"))
 	v.Set("page", r.PostFormValue("page"))
+	if ps := r.PostFormValue("page_size"); ps != "" {
+		v.Set("page_size", ps)
+	}
 	h.flash(w, r, "status_saved")
 	h.redirectAfterWrite(w, r, "/admin/users?"+v.Encode())
 }
@@ -276,8 +304,54 @@ func (h *Handler) deleteUser(w http.ResponseWriter, r *http.Request) {
 	v.Set("q", r.PostFormValue("q"))
 	v.Set("status", r.PostFormValue("status"))
 	v.Set("page", r.PostFormValue("page"))
+	if ps := r.PostFormValue("page_size"); ps != "" {
+		v.Set("page_size", ps)
+	}
 	h.flash(w, r, "user_deleted")
 	h.redirectAfterWrite(w, r, "/admin/users?"+v.Encode())
+}
+
+// batch 处理用户列表底部的批量启用、停用和删除。
+func (h *Handler) batch(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	rawIDs := r.PostForm["ids"]
+	ids := make([]int64, 0, len(rawIDs))
+	for _, raw := range rawIDs {
+		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || id <= 0 {
+			h.actionError(w, r, fmt.Errorf("%w：账号编号不合法", ErrInvalidInput))
+			return
+		}
+		ids = append(ids, id)
+	}
+	action := r.PostFormValue("batch_action")
+	if action == "" {
+		action = r.PostFormValue("action")
+	}
+	if _, err := BatchUsers(r.Context(), h.db, h.q, h.log, ids, action, h.actor(r)); err != nil {
+		h.actionError(w, r, err)
+		return
+	}
+	code := "users_batch_enabled"
+	if action == "disable" {
+		code = "users_batch_disabled"
+	} else if action == "delete" {
+		code = "users_batch_deleted"
+	}
+	h.flash(w, r, code)
+	v := url.Values{}
+	for _, key := range []string{"q", "status", "page", "page_size"} {
+		if val := r.PostFormValue(key); val != "" {
+			v.Set(key, val)
+		}
+	}
+	target := "/admin/users"
+	if encoded := v.Encode(); encoded != "" {
+		target += "?" + encoded
+	}
+	h.redirectAfterWrite(w, r, target)
 }
 
 // unlock 清除登录锁定，不修改密码。HTMX 请求回 HX-Redirect + Toast。
@@ -299,6 +373,9 @@ func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
 	v.Set("q", r.PostFormValue("q"))
 	v.Set("status", r.PostFormValue("status"))
 	v.Set("page", r.PostFormValue("page"))
+	if ps := r.PostFormValue("page_size"); ps != "" {
+		v.Set("page_size", ps)
+	}
 	h.redirectAfterWrite(w, r, "/admin/users?"+v.Encode())
 }
 
@@ -714,7 +791,7 @@ func describeError(err error) (int, string, bool) {
 		return http.StatusForbidden, err.Error(), true
 	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrLastAdmin), errors.Is(err, ErrPasswordMismatch),
 		errors.Is(err, ErrSystemRole), errors.Is(err, ErrRoleInUse), errors.Is(err, ErrRoleNameImmutable),
-		errors.Is(err, ErrDeleteAdmin):
+		errors.Is(err, ErrDeleteAdmin), errors.Is(err, ErrBatchSuperAdmin):
 		return http.StatusBadRequest, err.Error(), true
 	case errors.Is(err, ErrUserNotFound), errors.Is(err, ErrRoleNotFound), dberr.IsNotFound(err):
 		return http.StatusNotFound, "", false

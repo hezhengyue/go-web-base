@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/app"
-	"goweb/internal/config"
-	"goweb/internal/platform/database"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/store"
-	"goweb/internal/users"
+	"github.com/your-org/go-web-base/internal/app"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
 )
 
 // testPassword 必须是默认策略（12 位，大写 + 小写 + 数字）的合规样本；
@@ -77,8 +77,15 @@ func newDB(t *testing.T) (*sql.DB, config.Config) {
 
 // buildHandler produces the exact production router with a quiet logger.
 func buildHandler(cfg config.Config, db *sql.DB) (http.Handler, error) {
+	return buildHandlerWithOptions(cfg, db, app.Options{})
+}
+
+// buildHandlerWithOptions is the same router with explicit injection points,
+// used where an OS-level failure cannot be reproduced reliably (Windows share
+// modes, for example).
+func buildHandlerWithOptions(cfg config.Config, db *sql.DB, opts app.Options) (http.Handler, error) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return app.NewHandler(cfg, db, log)
+	return app.NewHandlerWithOptions(cfg, db, log, opts)
 }
 
 func mustExec(t *testing.T, db *sql.DB, query string, args ...any) {

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"syscall"
 
-	"goweb/internal/config"
-	"goweb/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/database"
 )
 
 const serviceUser = "goweb"

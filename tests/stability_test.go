@@ -13,13 +13,13 @@ import (
 	"strings"
 	"testing"
 
-	"goweb/internal/app"
-	"goweb/internal/config"
-	"goweb/internal/platform/database"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/store"
-	"goweb/internal/users"
-	"goweb/internal/web/middleware"
+	"github.com/your-org/go-web-base/internal/app"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
+	"github.com/your-org/go-web-base/internal/web/middleware"
 )
 
 // P0 #1: each key owns its own bucket; a flooded key must not deny a quiet one.

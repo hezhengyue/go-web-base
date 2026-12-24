@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"goweb/internal/platform/safepath"
+	"github.com/your-org/go-web-base/internal/platform/safepath"
 )
 
 // logKeepDays 保留最近 180 天的按天日志。日志不压缩：文件名本身就是日期，

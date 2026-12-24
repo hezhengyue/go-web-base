@@ -1,0 +1,30 @@
+package components
+
+templ ListToolbar(p ListToolbarProps) {
+	<div class="ui-list-toolbar" data-ui-list-toolbar>
+		<div class="ui-list-toolbar-main">
+			if p.Title != "" {
+				<h2>{ p.Title }</h2>
+			}
+			if p.CountText != "" {
+				<span class="pill ui-count">{ p.CountText }</span>
+			}
+		</div>
+		if p.Search != nil {
+			<div class="ui-list-search">
+				<input
+					type="search"
+					value=""
+					placeholder={ p.Search.Placeholder }
+					aria-label={ defaultString(p.Search.Label, "搜索列表") }
+					data-ui-list-search={ p.Search.Target }
+				/>
+			</div>
+		}
+		if p.Actions != nil {
+			<div class="ui-list-actions">
+				@p.Actions
+			</div>
+		}
+	</div>
+}

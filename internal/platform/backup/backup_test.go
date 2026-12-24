@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"goweb/internal/platform/media"
+	"github.com/your-org/go-web-base/internal/platform/media"
 
 	_ "modernc.org/sqlite"
 )

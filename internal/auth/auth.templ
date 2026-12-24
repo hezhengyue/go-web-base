@@ -1,20 +1,47 @@
 package auth
 
-import "goweb/internal/web/components"
+import "github.com/your-org/go-web-base/webui/components"
 
 // Login 渲染登录页。
 templ Login(csrf string, message string) {
-	<div class="card narrow">
-		<h1>登录</h1>
-		<p class="muted">请使用管理员分配的账号登录。</p>
-		@components.Errors(message)
-		<form method="post" action="/login" hx-post="/login" hx-target="#form-errors" hx-swap="outerHTML">
-			<input type="hidden" name="_csrf" value={ csrf }/>
-			<label for="username">用户名</label>
-			<input id="username" name="username" type="text" autocomplete="username" required/>
-			<label for="password">密码</label>
-			<input id="password" name="password" type="password" autocomplete="current-password" required/>
-			<p><button type="submit">登录</button></p>
-		</form>
-	</div>
+	@components.Card(components.CardProps{
+		Class: "narrow",
+		Body:  loginBody(csrf, message),
+	})
+}
+
+templ loginBody(csrf string, message string) {
+	@components.PageHeader(components.PageHeaderProps{
+		Title:       "登录",
+		Description: "请使用管理员分配的账号登录。",
+	})
+	@components.FormLayout(components.FormLayoutProps{
+		Action:    "/login",
+		HXPost:    "/login",
+		HXTarget:  "#form-errors",
+		CSRFName:  "_csrf",
+		CSRFValue: csrf,
+		Errors:    message,
+		Body:      loginFields(),
+	})
+}
+
+templ loginFields() {
+	@components.FormField(components.FormFieldProps{
+		Label: "用户名", For: "username", Required: true,
+		Control: loginUsernameInput(),
+	})
+	@components.FormField(components.FormFieldProps{
+		Label: "密码", For: "password", Required: true,
+		Control: loginPasswordInput(),
+	})
+	<p><button type="submit" class="ui-btn ui-btn--primary">登录</button></p>
+}
+
+templ loginUsernameInput() {
+	<input id="username" name="username" type="text" autocomplete="username" required/>
+}
+
+templ loginPasswordInput() {
+	<input id="password" name="password" type="password" autocomplete="current-password" required/>
 }

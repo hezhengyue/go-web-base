@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"goweb/internal/platform/rbac"
-	"goweb/internal/platform/security"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // ErrSessionNotFound means there is no usable session (missing, expired, or
@@ -27,6 +27,10 @@ const (
 	// maxTouchEvery 是活动时间写库的最大间隔。每个请求都写一次会产生大量
 	// 无意义的写，一分钟一次足够精确表达「最近活动」。
 	maxTouchEvery = time.Minute
+	// MaxLifetime 是会话行的硬上限，与两个可配置超时独立：即使
+	// session_total_hours 与 session_idle_minutes 都被设为 0（关闭），
+	// 活跃会话最多存活 30 天，sessions 表也不会无限堆积。
+	MaxLifetime = 30 * 24 * time.Hour
 )
 
 // SessionInfo is the fully hydrated session used by handlers.
@@ -214,6 +218,10 @@ func IdleCutoff(now time.Time, idle time.Duration) int64 {
 	return now.Add(-(idle + touchInterval(idle))).Unix()
 }
 
+// MaxAgeCutoff 返回后台清理使用的创建时间截止点：早于它的会话行一律回收，
+// 无论当前配置的绝对时限和空闲超时是否开启。
+func MaxAgeCutoff(now time.Time) int64 { return now.Add(-MaxLifetime).Unix() }
+
 // CookieName is the name of the session cookie for this environment.
 func (m *Manager) CookieName() string { return m.cookieName }
 
@@ -320,8 +328,15 @@ func (m *Manager) GetSession(ctx context.Context, token string) (SessionInfo, er
 		}
 		return SessionInfo{}, fmt.Errorf("lookup session: %w", err)
 	}
-	if row.ExpiresAt > 0 && row.ExpiresAt <= time.Now().Unix() {
+	now := time.Now()
+	if row.ExpiresAt > 0 && row.ExpiresAt <= now.Unix() {
 		// Expiry is a normal outcome; a best-effort cleanup is enough.
+		_ = m.q.DeleteSessionByTokenHash(ctx, row.TokenHash)
+		return SessionInfo{}, ErrSessionNotFound
+	}
+	// 两个可配置超时都关闭时的硬上限：以创建时间为准，活跃续期不能绕过它。
+	// 与后台清理共用 MaxLifetime，请求路径和清理任务不会给出不同结论。
+	if row.CreatedAt > 0 && row.CreatedAt <= MaxAgeCutoff(now) {
 		_ = m.q.DeleteSessionByTokenHash(ctx, row.TokenHash)
 		return SessionInfo{}, ErrSessionNotFound
 	}
@@ -329,7 +344,6 @@ func (m *Manager) GetSession(ctx context.Context, token string) (SessionInfo, er
 	// 与绝对时限二选一不冲突：两者谁先到都会让会话结束。
 	// 注意：即使当前关闭了空闲超时，也要按 touchInterval 续期 last_seen_at。
 	// 否则关闭几小时后重新打开，会把一直活跃的会话按旧时间戳立刻注销。
-	now := time.Now()
 	last := row.LastSeenAt
 	if last <= 0 {
 		last = row.CreatedAt

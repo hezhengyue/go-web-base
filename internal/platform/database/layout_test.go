@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/config"
+	"github.com/your-org/go-web-base/internal/config"
 )
 
 // 建符号链接需要特权：Windows 上非管理员会被系统策略拦下，而且个别机器上

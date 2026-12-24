@@ -78,6 +78,12 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 - 备份持 `Snapshot` 共享锁期间，任何媒体写入都必须等待 `Mutate`，不能绕开协调器。
 - 该契约面向单进程、单实例部署；多进程共享 `data/` 不在支持范围。
 
+### 进程级运行时状态
+
+由设置页下发的值（站点名、Logo/favicon、口令策略、flash Cookie 名）统一保存在 `internal/platform/appstate` 的一份不可变快照里，一次原子发布，不再由 `applayout`、`security`、`flash` 各自持有可变全局。`settings.Store` 的订阅回调负责发布整份快照；`session.Manager` 的会话限制是实例级状态，不进快照。
+
+Cookie 名带监听端口是为了同机多**进程**隔离；同一进程内的 `appstate` 快照与 worker、任务管理器、媒体协调器都是单例。`app.NewHandler` 每次调用都会重新绑定这份快照，因此不支持在同一进程里装配两个不同实例；装配本身串行化，检测到不同监听地址时会打警告。
+
 `settingsview` 是 Base 内的参考实现：保存 Logo/favicon 时在 `Mutate` 内完成写文件、写数据库、删旧文件。Face 接入时从 `app` 注入同一个 coordinator，不要复制这套锁。
 
 媒体文件按不可变对象处理，更新顺序固定：

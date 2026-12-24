@@ -40,7 +40,7 @@ data/certs/server.key
 
 ## 三个配置项
 
-应用根目录的 `.env` 只保留三项，其他参数全部固定在代码里：
+应用根目录的 `.env` 只保留三项基础配置，其他参数固定在代码里；反向代理部署另有两个可选且严格校验的高级项（`TRUSTED_ORIGINS`、`TRUSTED_PROXY_CIDRS`，见 [CONFIG.md](CONFIG.md) 3.4）：
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -195,8 +195,14 @@ sudo -u goweb /opt/goweb/server reset-admin admin
 ```bash
 make gen       # 首次会自动把 sqlc/templ 安装到 ./bin，再生成代码（改代码后）
 make build     # CGO_ENABLED=0，产出 bin/server
-make test      # go test ./...；有 C 编译器时优先 -race，随后 go vet
+make test      # go test ./...；有 C 编译器时优先 -race，随后 go vet + 生成物漂移检查
+make check-generated  # 重新生成 SQL/templ 代码，若与提交版本不一致则失败
+make check-release     # 发布检查：go.mod 不得仍为占位模块路径
 ```
+
+`sqlc` / `templ` 生成物（`internal/store/*.sql.go`、`*_templ.go`）随源码提交；`make test` 在工具可用时会重新生成一次并比较内容，防止源文件改了、生成物没跟上。`webui/preview` 的 8 条 Playwright 用例不在 `make test` 链里（需要 Node 与浏览器），用 `make test-ui` 单独运行。
+
+正式发布前把 `go.mod` 里的占位路径 `github.com/your-org/go-web-base` 替换为真实仓库地址，并同步替换所有导入路径；`make check-release` 会拦住未替换的发布。
 
 > Windows 上若 `go test` 报 `fork/exec ...\xxx.test.exe: Access is denied`，
 > 是系统策略禁止执行 `%TEMP%` 下刚生成的测试程序，与代码无关。把 Go 的临时
@@ -253,8 +259,8 @@ go build -o .\dist\goweb-linux-arm64 .\cmd\server
 - RBAC 仍是「用户 → 一个角色 → 模块权限（无/只读/管理）」；角色配置只对超级管理员开放。角色名称创建后不可修改；重名判断使用独立的 `name_key` + 唯一索引，键按 Unicode 简单折叠（与 `strings.EqualFold` 同一套规则）计算，`Å`/`å`、`Σ`/`ς` 这类变体在并发创建时也只会成功一个。升级旧库时先整体检测新的重名冲突；若旧数据里同时存在 `Σ` 和 `ς`，启动会指出冲突角色 ID/名称，Go 回填不改任何角色行，按提示直接改数据库中的角色名称再重启即可。
 - Logo 与浏览器图标在设置页选择文件或勾选清除后，随整张设置表单一起提交；文件存 `<AppDir>/data/media/branding/`，数据库只记文件名；保存成功后旧文件自动删除。新上传只接受 PNG / JPEG / WebP / ICO，SVG 不再接收（历史 SVG 文件仍可正常显示）；媒体文件统一放在 `data/media/` 下，以后新增图片类型按用途建子目录。
 - 后台任务统一通过 `internal/platform/worker` 的 `Runner` 注入：服务停止后 `Go` 返回 false，运行中的任务收到取消 context，`Stop` 后 `Wait` 等全部退出再关数据库。`platform/jobs.Manager` 只保存进程内进度/结果，不是持久化队列；进程重启后任务状态会丢失，需要崩溃恢复的业务必须自建数据库任务表或 Outbox。
-- 「系统管理 → 备份」只对超级管理员开放：点「立即备份」后后台生成 `data/backups/backup-*.zip`（SQLite `VACUUM INTO` 一致性快照、`media/`、`certs/`，不含日志与历史备份），页面可看进度、下载、删除；创建/下载/删除都写审计。备份单任务运行，临时文件放在独立 staging 目录；恢复步骤见 [docs/backup-restore.md](docs/backup-restore.md)。
-- `/healthz`、`/readyz`、`/static/` 不进入业务限流；`/readyz` 会 Ping 数据库。
+- 「系统管理 → 备份」只对超级管理员开放：点「立即备份」后后台生成 `data/backups/backup-*.zip`（SQLite `VACUUM INTO` 一致性快照、`media/`、`certs/`，不含日志与历史备份），页面可看进度、下载、删除；创建/下载/删除都写审计，下载用 `safepath.OpenFile` 做句柄级校验、删除用 `safepath.File` 复核整条路径链。备份单任务运行，临时文件放在独立 staging 目录；恢复步骤见 [docs/backup-restore.md](docs/backup-restore.md)。
+- `/healthz`、`/readyz`、`/webui/static/`、`/app-static/`、`/branding/` 不进入业务限流，但仍走公共中间件链（客户端 IP、请求 ID、访问日志、panic 兜底、安全响应头）；`/readyz` 会 Ping 数据库。反向代理部署的可信 origin / 代理网段见 [CONFIG.md](CONFIG.md) 3.4。
 
 ## 文档
 
@@ -265,3 +271,4 @@ go build -o .\dist\goweb-linux-arm64 .\cmd\server
 - [docs/import-export.md](docs/import-export.md)：CSV 导入导出与后台任务的基础能力、接线清单。
 - [docs/development.md](docs/development.md)：Base 开发规范（Worker 注入、jobs 边界、审计常量、导出两段式、上传策略）。
 - [docs/backup-restore.md](docs/backup-restore.md)：备份 ZIP 结构、停服务恢复步骤与 SQLite WAL 清理。
+- [webui/docs/README.md](webui/docs/README.md)：唯一公共 UI（webui）目录、Shell 自动资源、组件约定、TaskSnapshot 协议、调用示例与测试方法。

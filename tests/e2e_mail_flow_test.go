@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"goweb/internal/platform/jobs"
-	"goweb/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/jobs"
+	"github.com/your-org/go-web-base/internal/platform/security"
 )
 
 // TestMailEndToEnd 走通「测试发信 → CSV 导入 → 进度 → 导出 → 初始密码登录 →

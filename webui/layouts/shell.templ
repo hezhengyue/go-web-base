@@ -1,0 +1,140 @@
+package layouts
+
+import (
+	"fmt"
+
+	templpkg "github.com/a-h/templ"
+	"github.com/your-org/go-web-base/webui/components"
+	"github.com/your-org/go-web-base/webui/static"
+)
+
+// htmxConfig opts 422 responses into swapping so validation errors reach
+// #form-errors. The 422 rule must precede the [45].. catch-all.
+const htmxConfig = `{"allowEval":false,"includeIndicatorStyles":false,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}`
+
+// Shell is the single global HTML shell for every project that imports webui.
+// It always loads public CSS/JS itself; callers only add project-owned assets
+// through ExtraStyles and ExtraScripts.
+templ Shell(p ShellProps) {
+	<!doctype html>
+	<html lang={ shellLang(p) }>
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="htmx-config" content={ htmxConfig }/>
+			<title>{ pageTitle(p) }</title>
+			if p.Site.FaviconURL != "" {
+				<link rel="icon" href={ p.Site.FaviconURL }/>
+			}
+			for _, style := range shellStyles(p) {
+				if style.Href != "" {
+					<link rel="stylesheet" href={ style.Href }/>
+				}
+			}
+			<script src={ static.Asset("vendor/htmx.min.js") } integrity={ static.HTMXSRI } crossorigin="anonymous"></script>
+			for _, script := range shellScripts(p) {
+				if script.Src != "" {
+					if script.Module {
+						<script type="module" src={ script.Src }></script>
+					} else {
+						<script src={ script.Src } defer></script>
+					}
+				}
+			}
+		</head>
+		<body class={ authBodyClass(p) } hx-headers={ fmt.Sprintf(`{"X-CSRF-Token":%q}`, p.CSRFValue) }>
+			if p.User != nil {
+				<div class="appbar">
+					<div class="appbar-left">
+						if len(p.Nav) > 0 {
+							<button type="button" class="appbar-toggle" data-nav-toggle aria-controls="main-nav" aria-expanded="true" aria-label="收起导航" title="收起导航">☰</button>
+						}
+						<a class="appbar-brand" href={ templpkg.URL(siteHome(p)) }>
+							if p.Site.LogoURL != "" {
+								<img class="appbar-logo" src={ p.Site.LogoURL } alt={ siteName(p) }/>
+							} else {
+								<span class="appbar-name">{ siteName(p) }</span>
+							}
+						</a>
+					</div>
+					if p.Title != "" {
+						<h1 class="appbar-title" title={ p.Title }>{ p.Title }</h1>
+					}
+					<div class="appbar-right">
+						<details class="acct" data-menu>
+							<summary class="acct-summary" title="账号菜单">
+								<span class="acct-name">{ p.User.DisplayName }</span>
+								<svg class="acct-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+							</summary>
+							<div class="acct-menu">
+								if p.User.AccountHref != "" {
+									<a href={ templpkg.URL(p.User.AccountHref) } class={ "acct-item " + navClass(p.CurrentPath, p.User.AccountHref) }>个人中心</a>
+								}
+								if p.User.LogoutHref != "" {
+									<form method="post" action={ templpkg.URL(p.User.LogoutHref) }>
+										if p.CSRFName != "" {
+											<input type="hidden" name={ p.CSRFName } value={ p.CSRFValue }/>
+										}
+										<button type="submit" class="acct-item acct-logout">退出登录</button>
+									</form>
+								}
+							</div>
+						</details>
+					</div>
+				</div>
+			}
+			if p.User != nil && len(p.Nav) > 0 {
+				<!-- 品牌只在上方 .appbar 渲染一次；这里只放主导航，避免已登录时
+				     站点名/Logo 出现两遍。未登录页面用下方的 .auth-brand。 -->
+				<header class="top">
+					<nav class="nav" id="main-nav" aria-label="主导航">
+						for _, g := range p.Nav {
+							if len(g.Items) > 0 {
+								if g.Separator {
+									<span class="nav-sep" aria-hidden="true"></span>
+								}
+								<div class="nav-group">
+									if g.Label != "" {
+										<span class="nav-group-title">{ g.Label }</span>
+									}
+									for _, item := range g.Items {
+										<a href={ templpkg.URL(item.Href) } class={ navClass(p.CurrentPath, item.Href) } title={ item.Label }>
+											if item.IconPath != "" {
+												<span class="nav-ico" aria-hidden="true">
+													<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={ item.IconPath }/></svg>
+												</span>
+											}
+											<span>{ item.Label }</span>
+										</a>
+									}
+								</div>
+							}
+						}
+					</nav>
+				</header>
+			}
+			if p.User == nil {
+				<div class="auth-brand">
+					<a href={ templpkg.URL(siteHome(p)) } aria-label={ siteName(p) }>
+						if p.Site.LogoURL != "" {
+							<img class="brand-logo" src={ p.Site.LogoURL } alt={ siteName(p) }/>
+						} else {
+							<span class="brand-name">{ siteName(p) }</span>
+						}
+					</a>
+				</div>
+			}
+			<main class="wrap">
+				<div id="toast-stack" class="toast-stack" aria-live="polite">
+					if p.Flash != nil && p.Flash.Message != "" {
+						@components.Toast(components.ToastProps{Tone: p.Flash.Tone, Message: p.Flash.Message, Duration: p.Flash.Duration})
+					}
+				</div>
+				if p.Body != nil {
+					@p.Body
+				}
+				<div id="dialog-slot"></div>
+			</main>
+		</body>
+	</html>
+}

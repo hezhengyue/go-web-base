@@ -1,0 +1,48 @@
+package components
+
+import templpkg "github.com/a-h/templ"
+
+templ FormLayout(p FormLayoutProps) {
+	if p.HXPost != "" {
+		<form
+			id={ p.ID }
+			method={ defaultString(p.Method, "post") }
+			action={ templpkg.URL(p.Action) }
+			if p.Multipart {
+				enctype="multipart/form-data"
+				hx-encoding="multipart/form-data"
+			}
+			hx-post={ templpkg.URL(p.HXPost) }
+			hx-target={ defaultString(p.HXTarget, "#form-errors") }
+			hx-swap={ defaultString(p.HXSwap, "outerHTML") }
+			class="ui-form-layout"
+		>
+			@formLayoutBody(p)
+		</form>
+	} else {
+		<form
+			id={ p.ID }
+			method={ defaultString(p.Method, "post") }
+			action={ templpkg.URL(p.Action) }
+			if p.Multipart {
+				enctype="multipart/form-data"
+			}
+			class="ui-form-layout"
+		>
+			@formLayoutBody(p)
+		</form>
+	}
+}
+
+templ formLayoutBody(p FormLayoutProps) {
+	if p.CSRFName != "" {
+		<input type="hidden" name={ p.CSRFName } value={ p.CSRFValue }/>
+	}
+	if p.Body != nil {
+		@p.Body
+	}
+	@Errors(p.Errors)
+	if p.Footer != nil {
+		@p.Footer
+	}
+}

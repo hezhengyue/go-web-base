@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"goweb/internal/config"
+	"github.com/your-org/go-web-base/internal/config"
 )
 
 // service-error.log 超过上限时必须被截断，否则反复启动失败会让文件无限增长。

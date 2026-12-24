@@ -1,0 +1,151 @@
+/* go-web-base 项目专属样式：系统设置、品牌图片、个人中心头像等管理页布局。
+ * 设计令牌（--line / --primary / --muted 等）来自公共 app.css 的 :root，
+ * 本文件只承载 Base 业务页面自己的视觉，不作为公共 UI 提供给其他项目。
+ * 通过 ShellProps.ExtraStyles 加载，公共组件永不依赖这里的类。 */
+
+/* 系统设置：按功能分组显示卡片，每项一行表单，避免多列输入框和说明文字高低错落。 */
+.settings-shell {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.settings-main { min-width: 0; }
+.settings-group { margin-bottom: 14px; padding: 0; overflow: hidden; scroll-margin-top: 76px; }
+.settings-group-head {
+  padding: 17px 20px 15px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+}
+.settings-group-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 5px;
+  font-size: 15px;
+}
+.settings-group-head h2::before {
+  width: 3px;
+  height: 15px;
+  background: var(--primary);
+  border-radius: 2px;
+  content: "";
+}
+.settings-group-head .muted { max-width: 760px; margin: 0 0 0 11px; font-size: 12px; line-height: 1.65; }
+.settings-fields { display: block; padding: 0; }
+.setting {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 24px;
+  min-width: 0;
+  padding: 17px 20px;
+  border-top: 1px solid #f1f4f8;
+}
+.settings-fields .setting:first-child { border-top: 0; }
+.setting > label { grid-column: 1; grid-row: 1; margin: 0; padding-top: 7px; color: #344054; font-size: 13px; font-weight: 600; line-height: 1.45; }
+.setting > input,
+.setting > textarea,
+.setting > .class-grid,
+.setting > .media-row { grid-column: 2; grid-row: 1; }
+.setting > .setting-help { grid-column: 2; grid-row: 2; }
+.setting > .mail-test-row { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.setting .mail-test-row input[type=text] { width: 100%; max-width: 360px; }
+/* .import-file-row 的 flex 布局在公共 app.css（import_form 组件也要用），
+ * 这里只补它在 .setting 网格里的定位。 */
+.setting > .import-file-row { grid-column: 2; grid-row: 1; }
+.import-columns { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 12px; }
+.import-columns .pill { margin: 0; justify-self: start; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+/* 多段说明要各占一行：.setting-help 被固定到 grid-row 2，两段叠在同一格里会糊成一团 */
+.import-notes { grid-column: 2; grid-row: 2; display: grid; gap: 6px; }
+.import-notes .setting-help { margin: 0; }
+.setting label.check { padding: 0; }
+.setting input[type=text], .setting input[type=password], .setting input[type=number], .setting select { width: 100%; max-width: 520px; }
+.setting input[type=number] { max-width: 220px; }
+.setting textarea { width: 100%; max-width: 560px; min-height: 104px; }
+.class-grid { display: flex; gap: 8px; flex-wrap: wrap; max-width: 520px; }
+.class-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 7px 11px;
+  color: #475467;
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
+}
+.class-option:hover { background: #fafcff; border-color: #b9cdf2; }
+.class-option:has(input:checked) { color: var(--primary); background: var(--primary-soft); border-color: #9bbaf5; }
+.class-option input { width: 15px; height: 15px; margin: 0; }
+.switch-row { color: var(--text); font-weight: 600; }
+.media-setting { margin-top: 0; padding-top: 17px; border-top: 1px solid #f1f4f8; }
+.media-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; min-height: 37px; }
+.media-preview { display: flex; align-items: center; min-height: 37px; }
+.media-preview img.logo-preview { max-width: 200px; max-height: 38px; border-radius: 4px; }
+.media-preview img.icon-preview { width: 30px; height: 30px; border-radius: 4px; }
+.media-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.media-actions .branding-file { width: auto; max-width: 300px; min-height: 36px; padding: 6px 10px; font-size: 12px; }
+.clear-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 7px 10px;
+  color: #b42318;
+  background: #fff;
+  border: 1px solid #f1c0bb;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.clear-choice:has(input:checked) { background: #fff1f0; border-color: #eaa29a; }
+.clear-choice input { width: 15px; height: 15px; margin: 0; }
+.media-preview.is-clearing { opacity: .35; filter: grayscale(1); }
+.settings-savebar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+  margin: 8px 0 0;
+  padding: 14px 18px;
+  overflow: visible;
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .13);
+}
+.settings-acts { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.settings-acts button { min-height: 38px; padding-inline: 16px; }
+.settings-acts .ui-btn--primary { min-width: 112px; }
+.settings-acts form { margin: 0; }
+
+/* 个人中心：当前头像预览。 */
+.current-photo { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; }
+.current-photo img { max-height: 120px; }
+
+@media (max-width: 980px) {
+  .settings-fields { display: block; padding: 0; }
+  .setting { grid-template-columns: 1fr; gap: 5px; padding: 15px 16px; }
+  .setting > label { grid-column: 1; grid-row: auto; padding-top: 0; }
+  .setting > input, .setting > textarea, .setting > .class-grid, .setting > .media-row, .setting > .setting-help,
+  .setting > .import-file-row, .setting > .import-columns, .setting > .import-notes, .setting > .mail-test-row { grid-column: 1; grid-row: auto; }
+  .settings-group-head { padding: 14px 16px 11px; }
+  .settings-savebar { padding: 12px 14px; gap: 12px 16px; }
+}
+
+@media (max-width: 520px) {
+  .settings-savebar { padding: 10px 11px; gap: 10px; }
+  .settings-acts { width: 100%; }
+  .settings-acts form, .settings-acts button { flex: 1 1 0; min-width: 0; }
+  .media-actions { align-items: stretch; }
+  .media-actions .branding-file { width: 100%; max-width: none; }
+}

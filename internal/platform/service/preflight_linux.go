@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"goweb/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/platform/database"
 )
 
 // PreflightInstallPath runs before app.Open (and therefore before database,

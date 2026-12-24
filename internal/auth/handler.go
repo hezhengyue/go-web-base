@@ -12,18 +12,19 @@ import (
 	"strings"
 	"time"
 
-	"goweb/internal/config"
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/platform/dberr"
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/session"
-	"goweb/internal/platform/settings"
-	"goweb/internal/store"
-	"goweb/internal/web/components"
-	"goweb/internal/web/httpx"
-	"goweb/internal/web/layouts"
-	"goweb/internal/web/middleware"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/platform/dberr"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/platform/settings"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/web/applayout"
+	"github.com/your-org/go-web-base/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/web/middleware"
+	"github.com/your-org/go-web-base/internal/web/routes"
+	"github.com/your-org/go-web-base/webui/components"
 )
 
 // dummyPasswordHash keeps failed logins on the same bcrypt path regardless of
@@ -56,8 +57,8 @@ func New(db *sql.DB, q *store.Queries, sm *session.Manager, rec *audit.Recorder,
 }
 
 // Routes returns the auth sub-router.
-func (h *Handler) Routes() http.Handler {
-	mux := http.NewServeMux()
+func (h *Handler) Routes() *routes.Mux {
+	mux := routes.New()
 	mux.HandleFunc("GET /login", h.form)
 	mux.HandleFunc("POST /login", h.login)
 	mux.HandleFunc("POST /logout", h.logout)
@@ -90,7 +91,7 @@ func (h *Handler) form(w http.ResponseWriter, r *http.Request) {
 		Name: h.loginCookieName(), Value: token, Path: "/", HttpOnly: true,
 		Secure: h.cfg.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: 600,
 	})
-	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("登录", r.URL.Path, session.SessionInfo{}, Login(token, ""))); err != nil {
+	if err := httpx.RenderOr500(w, r, http.StatusOK, applayout.Page("登录", r.URL.Path, session.SessionInfo{}, Login(token, ""))); err != nil {
 		h.log.Error("render login", "error", err)
 	}
 }

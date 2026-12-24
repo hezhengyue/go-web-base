@@ -1,0 +1,29 @@
+package components
+
+import (
+	"net/url"
+
+	templpkg "github.com/a-h/templ"
+)
+
+templ ExportAction(p ExportActionProps) {
+	if p.Disabled {
+		<span class="ui-btn ui-btn--secondary is-disabled" aria-disabled="true" title={ p.Hint }>{ defaultString(p.Label, "导出") }</span>
+	} else {
+		<a class="ui-btn ui-btn--secondary" href={ templpkg.URL(exportURL(p.BasePath, p.Query)) } title={ p.Hint }>{ defaultString(p.Label, "导出") }</a>
+	}
+}
+
+func exportURL(basePath string, query map[string][]string) string {
+	values := make(url.Values, len(query))
+	for k, vs := range query {
+		if k == "page" || k == "page_size" {
+			continue
+		}
+		values[k] = append([]string(nil), vs...)
+	}
+	if encoded := values.Encode(); encoded != "" {
+		return basePath + "?" + encoded
+	}
+	return basePath
+}

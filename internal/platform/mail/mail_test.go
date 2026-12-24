@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/platform/mail/mailtest"
+	"github.com/your-org/go-web-base/internal/platform/mail/mailtest"
 )
 
 func TestConfigValidate(t *testing.T) {

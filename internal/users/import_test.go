@@ -14,13 +14,13 @@ import (
 	"strings"
 	"testing"
 
-	"goweb/internal/config"
-	"goweb/internal/platform/csvx"
-	"goweb/internal/platform/database"
-	"goweb/internal/platform/jobs"
-	"goweb/internal/platform/mail"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/csvx"
+	"github.com/your-org/go-web-base/internal/platform/database"
+	"github.com/your-org/go-web-base/internal/platform/jobs"
+	"github.com/your-org/go-web-base/internal/platform/mail"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 func TestParseImportCSVUsernameCaseSensitive(t *testing.T) {

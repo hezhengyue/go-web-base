@@ -1,0 +1,22 @@
+package components
+
+templ ImportPage(p ImportPageProps) {
+	<div class="page-mid ui-import-page">
+		@PageHeader(PageHeaderProps{Title: p.Title, Description: p.Description})
+		if p.Error != "" {
+			@Errors(p.Error)
+		}
+		if p.Notice != "" {
+			<p class="notice ui-notice">{ p.Notice }</p>
+		}
+		if p.Intro != nil {
+			@p.Intro
+		}
+		@Card(CardProps{Body: p.Body})
+		if p.Footer != nil {
+			<div class="ui-import-footer">
+				@p.Footer
+			</div>
+		}
+	</div>
+}

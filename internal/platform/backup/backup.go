@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"goweb/internal/platform/media"
-	"goweb/internal/platform/safepath"
+	"github.com/your-org/go-web-base/internal/platform/media"
+	"github.com/your-org/go-web-base/internal/platform/safepath"
 )
 
 const (
@@ -144,20 +144,21 @@ func (s *Store) List() ([]File, error) {
 }
 
 // Delete removes one completed backup. The name is validated before any
-// filesystem operation.
+// filesystem operation, and safepath.File re-checks the whole path chain
+// (symlinks, junctions, extra hard links) before remove: os.Remove follows
+// the same path resolution as os.Open, so download and delete must share
+// this check. No handle is opened here because Windows cannot remove an
+// open file.
 func (s *Store) Delete(name string) error {
 	path, err := s.Path(name)
 	if err != nil {
 		return err
 	}
-	info, err := os.Lstat(path)
+	clean, err := safepath.File(path, "备份文件")
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return errors.New("备份文件不是普通文件")
-	}
-	return os.Remove(path)
+	return os.Remove(clean)
 }
 
 // Progress receives completed file counts. total is the number of archive

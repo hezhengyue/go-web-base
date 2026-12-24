@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"goweb/internal/platform/rbac"
-	"goweb/internal/platform/security"
-	"goweb/internal/store"
-	"goweb/internal/users"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/users"
 )
 
 var csrfField = regexp.MustCompile(`name="_csrf" value="([^"]+)"`)
@@ -97,10 +97,24 @@ func TestHealthProbes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/healthz", "/readyz"} {
+	// 公共路径不进业务限流，但必须有请求 ID、访问日志与统一 panic 兜底
+	// 所用的公共中间件链（X-Request-ID 由该链写入）。
+	for _, path := range []string{
+		"/healthz", "/readyz", "/app-static/settings.js", "/favicon.ico",
+	} {
 		rec := request(h, http.MethodGet, path, nil, nil, "", false)
-		if rec.Code != http.StatusOK {
+		if path == "/favicon.ico" {
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("%s = %d, want 404 without a configured favicon", path, rec.Code)
+			}
+		} else if rec.Code != http.StatusOK {
 			t.Fatalf("%s = %d", path, rec.Code)
+		}
+		if rec.Header().Get("X-Request-ID") == "" {
+			t.Fatalf("%s missing X-Request-ID: public chain not applied", path)
+		}
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s missing security headers", path)
 		}
 	}
 }

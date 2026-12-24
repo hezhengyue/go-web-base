@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"goweb/internal/platform/safepath"
+	"github.com/your-org/go-web-base/internal/platform/safepath"
 )
 
 // EnsureCertificate makes certFile/keyFile a valid ECDSA P-256 self-signed

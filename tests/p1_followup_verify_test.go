@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/platform/security"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // 会话被撤销后，CSRF 中间件必须给 HTMX 写请求 HX-Redirect；纯文本 403 在
@@ -59,7 +59,7 @@ func TestP1ForbiddenHTMXShowsToast(t *testing.T) {
 			t.Fatalf("%s = %d, want 403", path, rec.Code)
 		}
 		trigger := rec.Header().Get("HX-Trigger")
-		if !strings.Contains(trigger, `"gw:toast"`) || !strings.Contains(trigger, `"tone":"error"`) {
+		if !strings.Contains(trigger, `"webui:toast"`) || !strings.Contains(trigger, `"tone":"error"`) {
 			t.Fatalf("%s htmx 403 has no error toast trigger: %q", path, trigger)
 		}
 		if !strings.Contains(trigger, `"duration":0`) {

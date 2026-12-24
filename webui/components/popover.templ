@@ -1,0 +1,33 @@
+package components
+
+import templpkg "github.com/a-h/templ"
+
+// Popover toggles a panel from a toolbar button. popover.js handles open/close,
+// outside click and Escape, and keeps column checkboxes in sync with the table.
+templ Popover(p PopoverProps) {
+	<div class="ui-popover" data-ui-popover>
+		<button
+			type="button"
+			class="ui-btn ui-btn--secondary ui-popover-trigger"
+			data-ui-popover-trigger
+			aria-haspopup="true"
+			aria-expanded="false"
+			aria-controls={ p.ID }
+			title={ p.Title }
+		>
+			<span>{ p.Label }</span>
+			<svg class="ui-popover-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+		</button>
+		<div class="ui-popover-panel" id={ p.ID } data-ui-popover-panel hidden>
+			@p.Body
+		</div>
+	</div>
+}
+
+// PopoverField is a labeled control inside a Popover panel.
+templ PopoverField(label, forID string, control templpkg.Component) {
+	<div class="ui-popover-field">
+		<label for={ forID }>{ label }</label>
+		@control
+	</div>
+}

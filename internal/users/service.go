@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/dberr"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/session"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/dberr"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // Sentinel errors map cleanly onto 4xx responses.

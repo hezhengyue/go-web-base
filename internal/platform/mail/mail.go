@@ -99,7 +99,7 @@ var ErrDeliveryUnknown = errors.New("邮件投递结果未知")
 // Send 建立一次连接发送一封邮件。不连接池化：账号导入的场景是每分钟几十封，
 // 每次重连最简单，也不会把半死连接留到下一次。
 func (s *SMTP) Send(ctx context.Context, msg Message) error {
-	if msg.To == "" || strings.ContainsAny(msg.To, "\r\n") {
+	if msg.To == "" || strings.ContainsAny(msg.To, "\r\n \t<>") {
 		return errors.New("收件人地址为空或不合法")
 	}
 	raw, err := buildMessage(s.cfg, msg)
@@ -362,7 +362,9 @@ func (c *client) auth(user, pass string, caps map[string]string) error {
 		if _, err := c.write("AUTH PLAIN " + token); err != nil {
 			return err
 		}
-		if code, text, err := c.read(); err != nil || code != 235 {
+		if code, text, err := c.read(); err != nil {
+			return fmt.Errorf("读取 AUTH PLAIN 响应失败: %w", err)
+		} else if code != 235 {
 			return fmt.Errorf("SMTP 认证失败: %d %s", code, text)
 		}
 		return nil
@@ -391,19 +393,25 @@ func (c *client) authLogin(user, pass string) error {
 	if _, err := c.write("AUTH LOGIN"); err != nil {
 		return err
 	}
-	if code, text, err := c.read(); err != nil || code != 334 {
+	if code, text, err := c.read(); err != nil {
+		return fmt.Errorf("读取 AUTH LOGIN 挑战失败: %w", err)
+	} else if code != 334 {
 		return fmt.Errorf("SMTP AUTH LOGIN 未进入挑战: %d %s", code, text)
 	}
 	if _, err := c.write(base64.StdEncoding.EncodeToString([]byte(user))); err != nil {
 		return err
 	}
-	if code, text, err := c.read(); err != nil || code != 334 {
+	if code, text, err := c.read(); err != nil {
+		return fmt.Errorf("读取 SMTP 用户名响应失败: %w", err)
+	} else if code != 334 {
 		return fmt.Errorf("SMTP 用户名未被接受: %d %s", code, text)
 	}
 	if _, err := c.write(base64.StdEncoding.EncodeToString([]byte(pass))); err != nil {
 		return err
 	}
-	if code, text, err := c.read(); err != nil || code != 235 {
+	if code, text, err := c.read(); err != nil {
+		return fmt.Errorf("读取 SMTP 密码响应失败: %w", err)
+	} else if code != 235 {
 		return fmt.Errorf("SMTP 认证失败: %d %s", code, text)
 	}
 	return nil
@@ -457,7 +465,7 @@ func normaliseCRLF(s string) string {
 
 // dotStuff 按 RFC 5321 给行首的点加一个点，并保证以 CRLF 结尾。
 func dotStuff(raw []byte) []byte {
-	s := normaliseCRLF(string(raw))
+	s := strings.TrimSuffix(normaliseCRLF(string(raw)), "\r\n")
 	var b strings.Builder
 	for _, line := range strings.Split(s, "\r\n") {
 		if strings.HasPrefix(line, ".") {

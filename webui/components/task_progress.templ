@@ -1,0 +1,121 @@
+package components
+
+import (
+	"strconv"
+
+	templpkg "github.com/a-h/templ"
+)
+
+func taskCountLabel(total, done int) string {
+	if total > 0 {
+		return strconv.Itoa(done) + " / " + strconv.Itoa(total)
+	}
+	return "已处理 " + strconv.Itoa(done)
+}
+
+// taskStatusText keeps the server-rendered first paint consistent with
+// task-progress.js. A succeeded task with row errors is shown as partial
+// failure because the task itself finished while some records failed.
+func taskStatusText(s TaskSnapshot) string {
+	switch s.Status {
+	case "succeeded":
+		if s.ErrorTotal > 0 {
+			return "已完成 · 部分失败"
+		}
+		return "已完成"
+	case "failed":
+		return "失败"
+	default:
+		return "进行中"
+	}
+}
+
+func taskStatusClass(s TaskSnapshot) string {
+	switch s.Status {
+	case "succeeded":
+		if s.ErrorTotal > 0 {
+			return "task-status-partial"
+		}
+		return "task-status-succeeded"
+	case "failed":
+		return "task-status-failed"
+	default:
+		return "task-status-running"
+	}
+}
+
+func taskPercent(total, done int, status string) int {
+	if total <= 0 {
+		if status == "succeeded" {
+			return 100
+		}
+		return 0
+	}
+	ratio := float64(done) / float64(total)
+	if ratio >= 1 {
+		return 100
+	}
+	if ratio <= 0 {
+		return 0
+	}
+	return int(ratio * 100)
+}
+
+templ TaskProgress(p TaskProgressProps) {
+	@taskProgressCard(p, Normalize(p.Initial))
+}
+
+templ taskProgressCard(p TaskProgressProps, d TaskSnapshot) {
+	<section
+		class="ui-task-progress"
+		data-task-progress="1"
+		data-task-id={ p.TaskID }
+		data-state-url={ templpkg.URL(p.StateURL) }
+		data-task-total={ strconv.Itoa(d.Total) }
+		data-task-initial-status={ d.Status }
+		data-task-reload-on-finish?={ p.ReloadOnFinish }
+	>
+		<header class="task-head">
+			<h2>{ p.Title }</h2>
+			<span class={ "pill task-status " + taskStatusClass(d) } data-task-status="1" aria-live="polite">{ taskStatusText(d) }</span>
+		</header>
+		<div
+			class="task-bar"
+			data-task-bar="1"
+			role="progressbar"
+			aria-valuemin="0"
+			aria-valuemax="100"
+			aria-valuenow={ strconv.Itoa(taskPercent(d.Total, d.Done, d.Status)) }
+			aria-label="任务进度"
+			hidden?={ d.Total <= 0 }
+		>
+			<span class="task-bar-fill" data-task-fill="1" style={ "width: " + strconv.Itoa(taskPercent(d.Total, d.Done, d.Status)) + "%" }></span>
+		</div>
+		<p class="task-meta">
+			<span data-task-count>{ taskCountLabel(d.Total, d.Done) }</span>
+			<span class="muted" data-task-percent hidden?={ d.Total <= 0 }>{ strconv.Itoa(taskPercent(d.Total, d.Done, d.Status)) }%</span>
+		</p>
+		if len(d.Stats) > 0 {
+			<ul class="task-stats" data-task-stats>
+				for _, s := range d.Stats {
+					<li>
+						<span class="task-stat-label">{ s.Label }</span>
+						<strong>{ strconv.Itoa(s.Value) }</strong>
+					</li>
+				}
+			</ul>
+		} else {
+			<ul class="task-stats" data-task-stats hidden></ul>
+		}
+		<div class="task-errors" data-task-errors hidden>
+			<strong class="task-errors-title" data-task-errors-title>错误明细</strong>
+			<ul class="task-error-list" data-task-error-list></ul>
+		</div>
+		if p.Hint != "" {
+			<p class="muted task-hint">{ p.Hint }</p>
+		}
+		<p class="muted task-expired" data-task-expired hidden>
+			任务状态已失效（可能已过期或服务已重启），请刷新页面查看结果。
+		</p>
+	</section>
+}

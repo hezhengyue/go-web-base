@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"goweb/internal/platform/safepath"
+	"github.com/your-org/go-web-base/internal/platform/safepath"
 )
 
 // 单文件上限：Logo 2 MiB、图标 512 KiB。再大的图片对导航栏没有意义，

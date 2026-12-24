@@ -16,7 +16,7 @@
         ├── internal/platform/csvschema 字段定义、表头映射、模板、导出表头
         ├── internal/platform/jobs      任务状态、进度、统计、错误
         ├── internal/web/middleware    上传路由的体积/超时放宽（UploadPolicy）
-        └── internal/web/components     通用进度组件 + static/task-progress.js
+        └── webui/components            通用进度组件 + webui/static/js/task-progress.js
 ```
 
 参考实现有两处：`internal/auditview/handler.go` 的 CSV 导出，以及用户模块的
@@ -415,22 +415,25 @@ if created {
 
 ## 3. 任务进度组件
 
-路径：`internal/web/components/task_progress.templ`、
-`internal/web/static/task-progress.js`、样式在 `app.css` 的 `.task-progress` 段。
+路径：`webui/components/task_progress.templ`、
+`webui/static/js/task-progress.js`、样式在 `webui/static/css/components.css` 的 `.task-progress` 段。
 
-业务页面里这样用：
+Base 页面里这样用（`initial` 由 `internal/web/taskview.ToSnapshot` 从 `jobs.Snapshot` 转换）：
 
 ```go
-components.TaskProgress(components.TaskProgressData{
+components.TaskProgress(components.TaskProgressProps{
     Title:    "人员导入",
     TaskID:   taskID,
     StateURL: "/persons/import/jobs/" + taskID,
-    Total:    total, // 0 表示总量未知：首屏不画进度条和百分比
-    Done:     done,  // 首屏已处理数量，刷新已完成任务页时必须传真实值
-    Status:   status, // jobs.Status 的字符串值：running / succeeded / failed
-    Stats: []jobs.Stat{
-        {Key: "created", Label: "新增", Value: created},
-        {Key: "failed", Label: "失败", Value: failed},
+    Initial:  components.TaskSnapshot{
+        Status: "running", // 统一值：running / succeeded / failed
+        Total:  total,     // 0 表示总量未知：首屏不画进度条和百分比
+        Done:   done,      // 首屏已处理数量，刷新已完成任务页时必须传真实值
+        Stats: []components.TaskStat{
+            {Key: "created", Label: "新增", Value: created},
+            {Key: "failed", Label: "失败", Value: failed},
+        },
+        Errors: []components.TaskError{},
     },
     Hint:     "可以关闭页面，任务会在后台继续执行。",
 })
@@ -438,17 +441,12 @@ components.TaskProgress(components.TaskProgressData{
 
 `Stats` 首屏要显示数值时必须带 `Value`；只写 `Key`/`Label` 会按 0 渲染。
 刷新一个已完成任务页时，应直接传任务快照的 `snap.Stats`，不要只传标签。
+状态接口必须返回统一 `TaskSnapshot` JSON（`status/total/done/stats/errors/error_total`，
+`stats`、`errors` 空值必须是 `[]` 而不是 `null`）；`status=succeeded` 且 `error_total>0`
+显示“已完成 · 部分失败”。详见 [webui/docs/README.md](../webui/docs/README.md)。
 
-页面 `<head>` 里要引入脚本（和 app.css 一样走指纹地址）：
-
-```go
-<script src={ static.Asset("task-progress.js") } defer></script>
-```
-
-`layouts.Layout` 只加载全站通用脚本，**不会**自动引入 `task-progress.js`；
-使用组件的页面必须自己加这一行，且只在实际使用组件的页面加，避免全站多一个
-请求。漏了这行不会报错，首屏仍按传入的 `Status`/`Done` 显示正确状态，但之后
-不会继续更新。
+`webui/layouts.Shell` 会自动加载 `task-progress.js` 等全部公共脚本，业务页面**不需要**
+再手写 `<script>` 标签，也不能重复加载公共脚本。
 
 ### 显示规则
 
@@ -541,14 +539,14 @@ func (h *Handler) importJob(w http.ResponseWriter, r *http.Request) {
 | `internal/app/app.go` | 注册路由：`GET /xxx/import`（write 权限）、`POST /xxx/import`、`GET /xxx/import/jobs/{id}`、`GET /xxx/export`；导入 POST 加一条 `middleware.UploadRoute` |
 | 上传策略 | `NewUploadPolicy` 的登记表由 `MaxBody` 与 `RequestTimeoutWithUpload` 共用，一处登记两边同时生效 |
 | `internal/platform/rbac` | 导出用现有 `xxx:read`，导入必须用 `xxx:write`；不要为导入新造权限点 |
-| `internal/web/layouts/nav.go` | 按需：新增顶级菜单才动，子页面不加菜单 |
+| `internal/web/appnav/nav.go` | 按需：新增顶级菜单才动，子页面不加菜单 |
 | `internal/web/labels` | 动作名（`import` / `export`）、目标类型、模块名，审计页直接显示 |
 | `internal/platform/security` + 审计写入 | 批次汇总审计只放聚合统计（导入 5000、新增 4800、失败 200）；若业务动作本身就是逐条写库（如用户导入的逐账号建号/删除），保留这些业务审计，不与批次汇总互斥 |
 | `internal/web/flash` | 按需：用跳转提示时加一条消息码 |
-| 页面 | 导入入口（表单 `enctype="multipart/form-data"`）、导出按钮、CSV 模板下载；进度页放 `components.TaskProgress` 并引入脚本 |
+| 页面 | 导入入口（表单 `enctype="multipart/form-data"`）、导出按钮、CSV 模板下载；进度页放 `components.TaskProgress`（Shell 会自动加载公共脚本，不再手写 `<script>`） |
 | 上传物识别 | 解析 CSV 前调用 `csvx.WorkbookKind(data)`，不要在每个模块重写 xlsx/xls 文件头判断 |
 | 幂等令牌 | 上传令牌沿用 32 位十六进制 + `-` 白名单（参考 `internal/users/import.go` 的 `newImportToken`/`isImportToken`）；只有一个模块使用时不要提前抽公共包，出现第二个使用方再下沉到 `jobs` |
-| 静态资源 | 进度页引入 `static.Asset("task-progress.js")`；htmx 局部替换不需要额外脚本 |
+| 静态资源 | 公共脚本由 `webui/layouts.Shell` 自动加载；业务专属资源才放 `/app-static/`，htmx 局部替换不需要额外脚本 |
 
 ### 上传路由的登记方式
 

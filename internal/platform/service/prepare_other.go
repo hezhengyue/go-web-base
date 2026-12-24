@@ -2,7 +2,7 @@
 
 package service
 
-import "goweb/internal/config"
+import "github.com/your-org/go-web-base/internal/config"
 
 // Prepare is a no-op on platforms without an implemented service backend.
 func Prepare(cfg config.Config) error { return nil }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"goweb/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/web/httpx"
 )
 
 type failingComponent struct{}

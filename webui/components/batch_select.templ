@@ -1,0 +1,90 @@
+package components
+
+import (
+	templpkg "github.com/a-h/templ"
+)
+
+templ BatchSelectAll(p BatchSelectAllProps) {
+	<label class="ui-check-all">
+		<input type="checkbox" data-ui-batch-all={ p.For } aria-label={ defaultString(p.Label, "全选本页") }/>
+		if p.ShowLabel {
+			<span>{ defaultString(p.Label, "全选本页") }</span>
+		}
+	</label>
+}
+
+templ RowSelect(p RowSelectProps) {
+	<input
+		type="checkbox"
+		name={ p.Name }
+		value={ p.Value }
+		form={ p.For }
+		disabled?={ p.Disabled }
+		data-ui-batch-row={ p.For }
+		aria-label={ p.Label }
+	/>
+}
+
+templ BatchSelect(p BatchSelectProps) {
+	<form
+		id={ p.ID }
+		method="post"
+		action={ templpkg.URL(p.Action) }
+		class={ templpkg.Classes("ui-batch-form", templpkg.KV("ui-batch-form--fixed", p.Fixed)) }
+		data-ui-batch-form={ p.ID }
+		data-ui-batch-unit={ defaultString(p.Unit, "项") }
+		data-ui-batch-confirm={ p.Confirm }
+		data-ui-batch-tone={ string(p.Tone) }
+		data-ui-batch-forbidden-message={ p.ForbiddenMessage }
+	>
+		if p.CSRFName != "" {
+			<input type="hidden" name={ p.CSRFName } value={ p.CSRFValue }/>
+		}
+		for _, h := range p.Hidden {
+			<input type="hidden" name={ h.Name } value={ h.Value }/>
+		}
+		<div class={ templpkg.Classes("ui-batch-bar", templpkg.KV("ui-batch-bar--fixed", p.Fixed)) } data-ui-batch-bar={ p.ID }>
+			if len(p.Actions) > 0 {
+				<div class="ui-batch-actions">
+					for _, a := range p.Actions {
+						<button
+							type="submit"
+							name="batch_action"
+							value={ a.Value }
+							class={ batchActionClass(a.Tone) }
+							data-ui-batch-submit
+							data-ui-batch-action-confirm={ a.Confirm }
+							data-ui-batch-action-tone={ string(a.Tone) }
+							disabled
+						>
+							if a.IconPath != "" {
+								<svg class="ui-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={ a.IconPath }/></svg>
+							}
+							<span>{ a.Label }</span>
+						</button>
+					}
+				</div>
+			} else {
+				<div class="ui-batch-actions">
+					<button type="submit" class={ templpkg.Classes("ui-btn", templpkg.KV("ui-btn--danger-outline", p.Tone == ToneDanger)) } data-ui-batch-submit disabled>
+						{ defaultString(p.SubmitLabel, "执行批量操作") }
+					</button>
+				</div>
+			}
+			<span class="ui-batch-count" data-ui-batch-count>已选 0 { defaultString(p.Unit, "项") }</span>
+			if p.ForbiddenMessage != "" {
+				<span class="ui-batch-error" data-ui-batch-error role="alert" hidden>{ p.ForbiddenMessage }</span>
+			}
+			if p.Hint != "" {
+				<span class="ui-batch-hint">{ p.Hint }</span>
+			}
+		</div>
+	</form>
+}
+
+func batchActionClass(tone Tone) string {
+	if tone == ToneDanger {
+		return "ui-btn ui-btn--danger-outline"
+	}
+	return "ui-btn ui-btn--outline"
+}

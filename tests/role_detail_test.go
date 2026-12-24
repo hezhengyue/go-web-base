@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"goweb/internal/platform/rbac"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // 超级管理员详情页要显示“代码里注册的全部权限”，而不是库里那几条旧记录，

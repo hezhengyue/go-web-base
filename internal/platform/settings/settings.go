@@ -23,10 +23,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/mail"
-	"goweb/internal/platform/security"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/mail"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 // ErrInvalidSetting 表示提交的值不符合登记规则（空值、超长等）。
@@ -92,7 +92,7 @@ var definitions = []Definition{
 	},
 	{
 		Key: "site_logo", Label: "站点 Logo",
-		Help:     "显示在导航左上角，替换默认的文字站点名。支持 PNG / JPG / WebP / SVG，建议高度 28–40px 的透明底图片，不超过 2MB。留空或不设置时显示站点名称文字。",
+		Help:     "显示在导航左上角，替换默认的文字站点名。支持 PNG / JPG / WebP，建议高度 28–40px 的透明底图片，不超过 2MB。留空或不设置时显示站点名称文字。",
 		Kind:     KindImage,
 		MaxRunes: 100,
 		MaxBytes: 2 << 20,
@@ -101,7 +101,7 @@ var definitions = []Definition{
 	},
 	{
 		Key: "site_favicon", Label: "浏览器图标",
-		Help:     "浏览器标签页、书签栏里的小图标（favicon）。支持 ICO / PNG / SVG，建议正方形 32×32 或 64×64，不超过 512KB。留空时浏览器使用默认图标。",
+		Help:     "浏览器标签页、书签栏里的小图标（favicon）。支持 ICO / PNG，建议正方形 32×32 或 64×64，不超过 512KB。留空时浏览器使用默认图标。",
 		Kind:     KindImage,
 		MaxRunes: 100,
 		MaxBytes: 512 << 10,
@@ -197,7 +197,7 @@ var definitions = []Definition{
 	},
 	{
 		Key: "mail_enabled", Label: "启用邮件发送",
-		Help:    "关闭时不会发送任何邮件；批量导入账号也会跳过发信并记为失败行。",
+		Help:    "关闭时不会发送任何邮件；关闭状态下无法开始批量导入，配置并测试通过后再启用。",
 		Kind:    KindBool,
 		Default: "0",
 		Group:   GroupMail,

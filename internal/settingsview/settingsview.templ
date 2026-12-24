@@ -4,91 +4,90 @@ import (
 	"strconv"
 	"strings"
 
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/settings"
-	"goweb/internal/web/components"
-	"goweb/internal/web/static"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/settings"
+	"github.com/your-org/go-web-base/webui/components"
 )
 
-// Form 是系统设置页。左侧是分组导航，右侧按功能分组渲染卡片，每项一行，
-// 底部是保存条。
+// Form 是系统设置页。按功能分组的卡片，每项一行，底部保存条吸底可见。
+// 分组锚点从 groupItems 生成，新增分组自动出现。
 //
 // 所有输入框和图片文件都通过 form="settings-form" 归属到同一个 multipart
 // 表单：选图、清除图片和文字配置一起提交，只有点「保存设置」才会生效。
 templ Form(csrf string, items []settings.Item, canWrite bool, message string, mailTestTo string) {
-	<h1>系统设置</h1>
-	<script src={ static.Asset("settings.js") } defer></script>
 	<div class="settings-shell">
-		<aside class="settings-nav">
-			<div class="settings-nav-title">设置分组</div>
-			<nav>
-				for i, g := range groupItems(items) {
-					<a href={ "#settings-group-" + strconv.Itoa(i) }>{ g.Name }</a>
-				}
-			</nav>
-		</aside>
 		<div class="settings-main">
-			<p class="muted settings-tip">配置按功能分组，修改后点底部「保存设置」即可生效。</p>
 			@components.Errors(message)
 			<form id="settings-form" method="post" action="/admin/settings" enctype="multipart/form-data">
 				<input type="hidden" name="_csrf" value={ csrf }/>
 			</form>
 			for i, g := range groupItems(items) {
-				<section class="card settings-group" id={ "settings-group-" + strconv.Itoa(i) }>
-					<div class="settings-group-head">
-						<h2>{ g.Name }</h2>
-						<p class="muted">{ groupIntro(g.Name) }</p>
-					</div>
-					<div class="settings-fields">
-						for _, it := range g.Items {
-							if it.Kind == settings.KindImage {
-								@imageSetting(it, canWrite)
-							} else {
-								@textSetting(it, canWrite)
-							}
-						}
-					</div>
-					if g.Name == settings.GroupMail {
-						if canWrite {
-							<form method="post" action="/admin/settings/mail/test">
-								<input type="hidden" name="_csrf" value={ csrf }/>
-								<div class="setting">
-									<label for="mail_test_to">测试发信</label>
-									<div class="mail-test-row">
-										<input id="mail_test_to" name="to" type="text" inputmode="email" autocomplete="email" spellcheck="false" placeholder="收件地址，例如 you@example.com" value={ mailTestTo }/>
-										<button type="submit" class="secondary">发送测试邮件</button>
-									</div>
-									<p class="setting-help">用本卡片已保存的 SMTP 配置发送一封测试邮件；请先点底部「保存设置」保存邮箱配置，未保存的改动不会参与本次测试。</p>
-								</div>
-							</form>
-						} else {
-							<div class="setting">
-								<label>测试发信</label>
-								<p class="setting-help">当前账号没有 settings:write，不能发送测试邮件。</p>
-							</div>
-						}
-					}
-				</section>
+				@components.Card(components.CardProps{
+					ID:    "settings-group-" + strconv.Itoa(i),
+					Class: "settings-group",
+					Body:  settingsGroupBody(g, csrf, canWrite, mailTestTo),
+				})
 			}
-			<div class="card settings-savebar">
-				<div class="settings-savebar-text">
-					<strong>保存设置</strong>
-					<p class="muted">「恢复默认配置」会清空上面所有分组，已上传的图片也会删除。</p>
-				</div>
-				if canWrite {
-					<div class="settings-acts">
-						<form method="post" action="/admin/settings/reset" data-confirm="确认把所有系统设置恢复为默认值？当前的白名单、锁定策略、站点名称和已上传的图标都会被清除。" data-confirm-tone="danger">
-							<input type="hidden" name="_csrf" value={ csrf }/>
-							<button type="submit" class="secondary">恢复默认配置</button>
-						</form>
-						<button type="submit" form="settings-form">保存设置</button>
-					</div>
-				} else {
-					<p class="muted">当前账号只有查看权限（settings:read）。</p>
-				}
-			</div>
+			@components.Card(components.CardProps{
+				Class: "settings-savebar",
+				Body:  settingsSavebar(csrf, canWrite),
+			})
 		</div>
 	</div>
+}
+
+templ settingsGroupBody(g itemGroup, csrf string, canWrite bool, mailTestTo string) {
+	<div class="settings-group-head">
+		<h2>{ g.Name }</h2>
+		<p class="muted">{ groupIntro(g.Name) }</p>
+	</div>
+	<div class="settings-fields">
+		for _, it := range g.Items {
+			if it.Kind == settings.KindImage {
+				@imageSetting(it, canWrite)
+			} else {
+				@textSetting(it, canWrite)
+			}
+		}
+	</div>
+	if g.Name == settings.GroupMail {
+		if canWrite {
+			<form method="post" action="/admin/settings/mail/test">
+				<input type="hidden" name="_csrf" value={ csrf }/>
+				<div class="setting">
+					<label for="mail_test_to">测试发信</label>
+					<div class="mail-test-row">
+						<input id="mail_test_to" name="to" type="text" inputmode="email" autocomplete="email" spellcheck="false" placeholder="收件地址，例如 you@example.com" value={ mailTestTo }/>
+						<button type="submit" class="ui-btn ui-btn--secondary">发送测试邮件</button>
+					</div>
+					<p class="setting-help">用本卡片已保存的 SMTP 配置发送一封测试邮件；请先点底部「保存设置」保存邮箱配置，未保存的改动不会参与本次测试。</p>
+				</div>
+			</form>
+		} else {
+			<div class="setting">
+				<label>测试发信</label>
+				<p class="setting-help">当前账号没有 settings:write，不能发送测试邮件。</p>
+			</div>
+		}
+	}
+}
+
+templ settingsSavebar(csrf string, canWrite bool) {
+	<div class="ui-form-footer-copy">
+		<strong>系统设置</strong>
+		<p class="muted">保存后，以上更改将应用到系统。</p>
+	</div>
+	if canWrite {
+		<div class="settings-acts ui-form-footer-actions">
+			<form method="post" action="/admin/settings/reset" data-confirm="确认把所有系统设置恢复为默认值？当前的白名单、锁定策略、站点名称和已上传的图标都会被清除。" data-confirm-tone="danger">
+				<input type="hidden" name="_csrf" value={ csrf }/>
+				<button type="submit" class="ui-btn ui-btn--secondary">恢复默认配置</button>
+			</form>
+			<button type="submit" class="ui-btn ui-btn--primary" form="settings-form">保存设置</button>
+		</div>
+	} else {
+		<p class="muted">当前账号只有查看权限（settings:read）。</p>
+	}
 }
 
 // textSetting 渲染一个普通输入项。form 属性把它挂到页面顶部的 settings-form，
@@ -204,6 +203,8 @@ func groupIntro(name string) string {
 		return "空闲退出、会话总时限和单账号并发会话都在这一组。"
 	case settings.GroupAudit:
 		return "日志保留 180–3650 天，每天自动清理过期记录。"
+	case settings.GroupMail:
+		return "配置 SMTP 后先保存再发送测试邮件；未启用或测试未通过前，批量导入不会开始。"
 	default:
 		return ""
 	}

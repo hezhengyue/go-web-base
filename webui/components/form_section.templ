@@ -1,0 +1,20 @@
+package components
+
+templ FormSection(p FormSectionProps) {
+	<section class="ui-form-section">
+		<header class="ui-form-section-head">
+			if p.Index != "" {
+				<span class="ui-form-section-index">{ p.Index }</span>
+			}
+			<div>
+				<h2>{ p.Title }</h2>
+				if p.Description != "" {
+					<p class="muted">{ p.Description }</p>
+				}
+			</div>
+		</header>
+		<div class="ui-form-section-body">
+			@p.Body
+		</div>
+	</section>
+}

@@ -113,7 +113,7 @@ func Outcome(v string) string {
 // TargetType 目标对象类型。
 func TargetType(v string) string {
 	switch v {
-	case "user":
+	case "user", "users":
 		return "用户"
 	case "role":
 		return "角色"
@@ -123,6 +123,8 @@ func TargetType(v string) string {
 		return "会话"
 	case "route":
 		return "路由"
+	case "backup":
+		return "备份"
 	case "audit_log":
 		return "审计记录"
 	default:

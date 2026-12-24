@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"goweb/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/web/httpx"
 )
 
 // MultipartOverhead 是 multipart 报文的固定开销预留：boundary、每个 part

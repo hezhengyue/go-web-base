@@ -1,0 +1,8 @@
+package components
+
+templ LoadingState(p LoadingStateProps) {
+	<div id={ p.ID } class={ templ.Classes("ui-loading", templ.KV("ui-loading--inline", p.Inline)) } role="status" aria-live="polite">
+		<span class="ui-spinner" aria-hidden="true"></span>
+		<span>{ p.Label }</span>
+	</div>
+}

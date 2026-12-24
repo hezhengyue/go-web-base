@@ -5,7 +5,7 @@ package ctxutil
 import (
 	"context"
 
-	"goweb/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/platform/session"
 )
 
 type key int

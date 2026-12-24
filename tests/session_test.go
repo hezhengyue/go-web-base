@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"goweb/internal/platform/security"
-	"goweb/internal/platform/session"
-	"goweb/internal/store"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/platform/session"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 func TestSessionCreateResolveAndStorage(t *testing.T) {
@@ -313,5 +313,78 @@ func TestSessionRevokeAndBackendError(t *testing.T) {
 	}
 	if _, err := sm.GetSession(ctx, token); err == nil || errors.Is(err, session.ErrSessionNotFound) {
 		t.Fatalf("backend failure misclassified: %v", err)
+	}
+}
+
+// 两个会话超时都关闭时（expires_at=0、idle_cutoff=0），后台清理仍必须靠
+// 最长寿命兜底回收旧行，否则 sessions 表会无限堆积。
+func TestDeleteStaleSessionsReclaimsWhenTimeoutsDisabled(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	user, err := q.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldToken, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshToken, _, err := sm.Create(ctx, user.ID, "127.0.0.1", "fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nowTime := time.Now()
+	now := nowTime.Unix()
+	old := now - int64(session.MaxLifetime/time.Second) - 3600
+	mustExec(t, db, `UPDATE sessions SET expires_at = 0, created_at = ?, last_seen_at = ? WHERE token_hash = ?`,
+		old, now, security.SHA256Hex(oldToken))
+	mustExec(t, db, `UPDATE sessions SET expires_at = 0, last_seen_at = ? WHERE token_hash = ?`,
+		now, security.SHA256Hex(freshToken))
+	if err := q.DeleteStaleSessions(ctx, store.DeleteStaleSessionsParams{
+		Now: now, IdleCutoff: 0, MaxAgeCutoff: session.MaxAgeCutoff(nowTime),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var oldCount, freshCount int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ?`, security.SHA256Hex(oldToken)).Scan(&oldCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ?`, security.SHA256Hex(freshToken)).Scan(&freshCount); err != nil {
+		t.Fatal(err)
+	}
+	if oldCount != 0 || freshCount != 1 {
+		t.Fatalf("max-age purge: old=%d fresh=%d, want 0/1", oldCount, freshCount)
+	}
+}
+
+// 请求路径与后台清理必须给出同样的结论：超龄会话即使一直续期也会被注销。
+func TestGetSessionRejectsBeyondMaxLifetime(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	user, err := q.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := sm.Create(ctx, user.ID, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	old := now - int64(session.MaxLifetime/time.Second) - 3600
+	mustExec(t, db, `UPDATE sessions SET expires_at = 0, created_at = ?, last_seen_at = ? WHERE token_hash = ?`,
+		old, now, security.SHA256Hex(token))
+	if _, err := sm.GetSession(ctx, token); !errors.Is(err, session.ErrSessionNotFound) {
+		t.Fatalf("over-age session: %v, want ErrSessionNotFound", err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE token_hash = ?`, security.SHA256Hex(token)).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("over-age session row count=%d, want 0", count)
 	}
 }

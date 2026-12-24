@@ -11,16 +11,19 @@ import (
 	"strings"
 
 	"github.com/a-h/templ"
-	"goweb/internal/web/static"
+	"github.com/your-org/go-web-base/internal/web/applayout"
 )
 
 // Toast 通过 HX-Trigger 让前端弹一条 Toast，不切换当前页面。
 // duration 为毫秒，0 表示常驻，需要用户手动关闭。
 //
+// 事件名 webui:toast 是公共 UI 的正式契约：message 为文案、tone 为
+// success/error/warn、duration 为展示毫秒数（0 常驻）。
+//
 // HTTP 头按 ISO-8859-1 解释，直接塞中文会变乱码；这里用 QuoteToASCII
 // 把文案转成 \uXXXX，保证头部只含 ASCII。
 func Toast(w http.ResponseWriter, message, tone string, duration int) {
-	payload := fmt.Sprintf(`{"gw:toast":{"message":%s,"tone":%q,"duration":%d}}`,
+	payload := fmt.Sprintf(`{"webui:toast":{"message":%s,"tone":%q,"duration":%d}}`,
 		strconv.QuoteToASCII(message), tone, duration)
 	w.Header().Set("HX-Trigger", payload)
 }
@@ -89,46 +92,31 @@ func writeFormError(w http.ResponseWriter, err error) {
 	http.Error(w, "请求参数不合法", http.StatusBadRequest)
 }
 
-// Error writes a minimal, information-free error page. htmx requests get only
-// the error fragment: htmx-config marks 4xx/5xx responses as non-swappable,
-// so shipping a whole document is pointless, and a fragment stays harmless if
-// a future config ever allows one of those responses to be swapped. The
-// fragment matches components.Errors so it can replace #form-errors via
-// outerHTML without nesting a document inside the page.
+// Error writes a minimal, information-free error response. htmx requests get
+// only the #form-errors fragment; full-page errors use the public
+// Shell + PageHeader + EmptyState layout, never Dialog as a page substitute.
 func Error(w http.ResponseWriter, r *http.Request, status int, message string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	msg := htmlEscape(message)
 	if IsHTMX(r) {
-		// 表单校验错误落在 #form-errors 上，显示在字段下方。
-		_, _ = fmt.Fprintf(w, `<div id="form-errors" class="errors" role="alert">%s</div>`, msg)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `<div id="form-errors" class="errors ui-errors" role="alert">%s</div>`, htmlEscape(message))
 		return
 	}
-	// 整页错误也走弹框，和成功提示、二次确认保持一致的观感。
-	title := "操作未完成"
-	tone := "warn"
-	switch status {
-	case http.StatusForbidden:
-		title, tone = "没有权限", "error"
-	case http.StatusNotFound:
-		title = "页面不存在"
-	case http.StatusServiceUnavailable:
-		title, tone = "服务暂时不可用", "error"
+	var buf bytes.Buffer
+	page := applayout.ErrorPage(status, message)
+	if err := page.Render(r.Context(), &buf); err != nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>%d</title></head><body><h1>%s</h1></body></html>`,
+			status, htmlEscape(message))
+		return
 	}
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">`+
-		`<meta name="viewport" content="width=device-width, initial-scale=1">`+
-		`<title>%d · %s</title><link rel="stylesheet" href="%s">`+
-		`<script src="%s" defer></script></head>`+
-		`<body><dialog class="modal %s" data-auto-open><div class="modal-card">`+
-		`<div class="modal-head"><span class="modal-icon" aria-hidden="true">!</span><strong>%s</strong></div>`+
-		`<p class="modal-body">%s</p>`+
-		`<div class="modal-acts"><a class="btn" href="/">返回首页</a></div>`+
-		`</div></dialog></body></html>`,
-		status, htmlEscape(title), static.Asset("app.css"), static.Asset("dialog.js"), tone, htmlEscape(title), msg)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes())
 }
 
 // IsHTMX reports whether the request was issued by htmx.
-// IsHTMX reports whether the request came from htmx.
 func IsHTMX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
 
 // IsMultipartForm 用 MIME 解析判断 Content-Type 是否为 multipart/form-data。

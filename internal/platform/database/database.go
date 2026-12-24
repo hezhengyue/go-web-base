@@ -17,13 +17,13 @@ import (
 	"github.com/pressly/goose/v3"
 	"modernc.org/sqlite"
 
-	dbfiles "goweb/db"
-	"goweb/internal/config"
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/rbac"
-	"goweb/internal/platform/safepath"
-	"goweb/internal/platform/security"
-	"goweb/internal/store"
+	dbfiles "github.com/your-org/go-web-base/db"
+	"github.com/your-org/go-web-base/internal/config"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/safepath"
+	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/your-org/go-web-base/internal/store"
 )
 
 var strictOnce sync.Once

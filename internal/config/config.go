@@ -1,16 +1,21 @@
 // Package config loads the three runtime settings that are allowed to differ
 // between installations, and derives every other setting from safe defaults.
 //
-// Only three values come from the environment / application-root .env:
+// Three base values come from the environment / application-root .env:
 //
 //	APP_ENV    dev | production
 //	ADDR       host:port, default 0.0.0.0:24443
 //	TLS_MODE   true | false, default true
 //
-// Everything else (database path, session lifetime, body limit, rate limits,
-// trusted proxies) is fixed in code. That keeps the deployment surface tiny and
-// prevents a stale environment variable from silently changing security
-// behaviour.
+// Two optional, strictly validated values exist for reverse-proxy deployments
+// only (both default to empty, i.e. same-origin + loopback-only proxy):
+//
+//	TRUSTED_ORIGINS      comma-separated origins trusted by CrossOriginProtection
+//	TRUSTED_PROXY_CIDRS  comma-separated CIDRs appended to the loopback proxy list
+//
+// Everything else (database path, session lifetime, body limit, rate limits)
+// is fixed in code. That keeps the deployment surface tiny and prevents a
+// stale environment variable from silently changing security behaviour.
 package config
 
 import (
@@ -244,12 +249,20 @@ func LoadFrom(get func(string) string) (Config, error) {
 	c.MaxBodyBytes = DefaultMaxBodyBytes
 	c.UploadBodyBytes = DefaultUploadBodyBytes
 	c.ImportBodyBytes = DefaultImportBodyBytes
-	c.TrustedOrigins = nil
-
-	// Same-origin deployment is the default. Only loopback peers may supply
-	// forwarding headers; a public reverse proxy must be added deliberately in
-	// code rather than by an untracked environment variable.
-	for _, raw := range splitList(DefaultTrustedProxyCIDRs) {
+	// Same-origin deployment remains the default. A reverse proxy that rewrites
+	// Host (or terminates TLS on another machine) must be declared explicitly;
+	// an unvalidated value here would silently disable CSRF origin checking.
+	for _, raw := range splitList(get("TRUSTED_ORIGINS")) {
+		origin, err := normalizeTrustedOrigin(raw, c.AppEnv)
+		if err != nil {
+			add(fmt.Errorf("TRUSTED_ORIGINS %q: %w", raw, err))
+			continue
+		}
+		c.TrustedOrigins = append(c.TrustedOrigins, origin)
+	}
+	// Loopback peers are always trusted for forwarding headers. The optional
+	// list only appends peer ranges; it can never remove the safe default.
+	for _, raw := range append(splitList(DefaultTrustedProxyCIDRs), splitList(get("TRUSTED_PROXY_CIDRS"))...) {
 		_, n, err := net.ParseCIDR(raw)
 		if err != nil {
 			add(fmt.Errorf("trusted proxy CIDR %q: %w", raw, err))
@@ -259,6 +272,41 @@ func LoadFrom(get func(string) string) (Config, error) {
 	}
 
 	return c, errors.Join(errs...)
+}
+
+// normalizeTrustedOrigin keeps the origin allowlist from becoming a CSRF
+// bypass: only a bare https://host[:port] is accepted. Plain http is allowed
+// solely for loopback development, and the final check is delegated to the same
+// CrossOriginProtection implementation used at runtime. The returned string is
+// the normalized origin actually added to that implementation.
+func normalizeTrustedOrigin(raw, appEnv string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("必须是完整 origin（https://host[:port]），不能带路径、查询、片段或用户信息")
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return "", fmt.Errorf("scheme 只能是 http 或 https，得到 %q", u.Scheme)
+	}
+	host := u.Hostname()
+	if u.Scheme == "http" && !(appEnv == "dev" && isLoopbackHost(host)) {
+		return "", errors.New("生产环境或非回环地址必须使用 https")
+	}
+	cop := http.NewCrossOriginProtection()
+	if err := cop.AddTrustedOrigin(u.String()); err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // SetAppDir anchors every storage path at the application directory.

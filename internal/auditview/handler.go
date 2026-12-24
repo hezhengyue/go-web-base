@@ -11,17 +11,31 @@ import (
 	"strings"
 	"time"
 
-	"goweb/internal/platform/audit"
-	"goweb/internal/platform/csvx"
-	"goweb/internal/platform/ctxutil"
-	"goweb/internal/store"
-	"goweb/internal/web/components"
-	"goweb/internal/web/httpx"
-	"goweb/internal/web/labels"
-	"goweb/internal/web/layouts"
+	"github.com/your-org/go-web-base/internal/platform/audit"
+	"github.com/your-org/go-web-base/internal/platform/csvx"
+	"github.com/your-org/go-web-base/internal/platform/ctxutil"
+	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/web/applayout"
+	"github.com/your-org/go-web-base/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/web/labels"
+	"github.com/your-org/go-web-base/internal/web/routes"
+	"github.com/your-org/go-web-base/webui/components"
 )
 
-const pageSize = 20
+const defaultPageSize = 20
+
+func parsePageSize(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return defaultPageSize
+	}
+	switch n {
+	case 10, 20, 50, 100:
+		return n
+	default:
+		return defaultPageSize
+	}
+}
 
 // exportLimit 是单次导出的行数上限：给筛选条件留出收窄空间，也避免把
 // 一次请求的全部结果都堆进内存。超出时请用日期或关键词缩小范围。
@@ -40,8 +54,8 @@ func New(q store.Querier, rec *audit.Recorder, log *slog.Logger) *Handler {
 }
 
 // Routes returns the audit sub-router.
-func (h *Handler) Routes() http.Handler {
-	mux := http.NewServeMux()
+func (h *Handler) Routes() *routes.Mux {
+	mux := routes.New()
 	mux.HandleFunc("GET /admin/audit", h.list)
 	mux.HandleFunc("GET /admin/audit/export", h.export)
 	return mux
@@ -165,7 +179,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusServiceUnavailable, "服务暂时不可用，请稍后重试")
 		return
 	}
-	totalPages := int((count + pageSize - 1) / pageSize)
+	pageSize := parsePageSize(values.Get("page_size"))
+	totalPages := int((count + int64(pageSize) - 1) / int64(pageSize))
 	if totalPages < 1 {
 		totalPages = 1
 	}
@@ -173,7 +188,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.q.ListAuditLogsFiltered(r.Context(), store.ListAuditLogsFilteredParams{
 		Q: q, EventType: eventType, Outcome: outcome,
 		CreatedFrom: createdFrom, CreatedTo: createdTo,
-		Limit: pageSize, Offset: int64((page - 1) * pageSize),
+		Limit: int64(pageSize), Offset: int64((page - 1) * pageSize),
 	})
 	if err != nil {
 		h.log.Error("audit list", "error", err)
@@ -182,8 +197,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	s := ctxutil.Session(r.Context())
 	names := h.resolveTargets(r.Context(), rows)
-	view := List(rows, names, q, eventType, outcome, from, to, page, totalPages, count)
-	if err := httpx.RenderOr500(w, r, http.StatusOK, layouts.Layout("审计日志", r.URL.Path, s, view)); err != nil {
+	view := List(rows, names, q, eventType, outcome, from, to, page, pageSize, totalPages, count)
+	if err := httpx.RenderOr500(w, r, http.StatusOK, applayout.Page("审计日志", r.URL.Path, s, view)); err != nil {
 		h.log.Error("render audit", "error", err)
 	}
 }

@@ -1,0 +1,45 @@
+package components
+
+import templpkg "github.com/a-h/templ"
+
+templ FilterBar(p FilterBarProps) {
+	if p.Left != nil {
+		<div class="ui-toolbar" data-ui-list-toolbar>
+			<div class="ui-toolbar-left">
+				@p.Left
+			</div>
+			<form method="get" action={ templpkg.URL(p.Action) } class="ui-toolbar-right ui-filter-bar">
+				@p.Fields
+				if p.SubmitLabel != "" {
+					<button type="submit" class="ui-btn ui-btn--secondary ui-toolbar-submit">{ p.SubmitLabel }</button>
+				}
+				if p.ResetHref != "" {
+					<a class="ui-btn ui-btn--secondary" href={ templpkg.URL(p.ResetHref) } title={ p.ResetTitle }>{ defaultString(p.ResetLabel, "重置") }</a>
+				}
+				if p.Actions != nil {
+					@p.Actions
+				}
+			</form>
+		</div>
+	} else {
+		<form method="get" action={ templpkg.URL(p.Action) } class="row ui-filter-bar">
+			@p.Fields
+			<div class="acts ui-filter-actions">
+				<button type="submit" class="ui-btn ui-btn--primary">{ defaultString(p.SubmitLabel, "筛选") }</button>
+				if p.ResetHref != "" {
+					<a class="ui-btn ui-btn--secondary" href={ templpkg.URL(p.ResetHref) } title={ p.ResetTitle }>{ defaultString(p.ResetLabel, "重置") }</a>
+				}
+				if p.Actions != nil {
+					@p.Actions
+				}
+			</div>
+		</form>
+	}
+}
+
+func defaultString(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
