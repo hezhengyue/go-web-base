@@ -525,6 +525,46 @@ tr.empty-row:hover { background: transparent; }
 .empty-row td { padding: 44px 10px; text-align: center; }
 .empty-hint { margin: 0 0 4px; color: var(--muted); font-weight: 650; }
 td .actions { gap: 6px; }
+
+/* 任务详情：信息表直接贴齐卡片，去掉列表卡片内 table 的全局上边距造成的白色空带。 */
+.ui-card.ui-list-card > table.kv {
+  margin-top: 0;
+}
+.ui-card.ui-list-card > table.kv th:first-child { border-radius: 0; }
+.ui-card.ui-list-card > table.kv tr:first-child th,
+.ui-card.ui-list-card > table.kv tr:first-child td { border-top: 0; }
+.ui-card.ui-list-card > table.kv tr:first-child td:last-child { border-radius: 0; }
+.task-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--table-border);
+}
+.task-detail-head .ui-list-toolbar-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  flex-wrap: wrap;
+}
+.task-detail-head h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.task-detail-head .ui-count {
+  margin: 0;
+  min-height: 22px;
+  padding: 2px 9px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.task-detail-empty { margin: 0; padding: 16px; }
 td .actions form { margin: 0; }
 td .row-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 td .row-actions a { font-size: 13px; white-space: nowrap; }

@@ -352,12 +352,14 @@ templ detailInfo(v DetailView) {
 }
 
 templ detailEvents(v DetailView) {
-	<div class="ui-list-toolbar-main">
-		<h2>阶段事件</h2>
-		<span class="pill ui-count">{ strconv.Itoa(len(v.Events)) } 条</span>
+	<div class="task-detail-head">
+		<div class="ui-list-toolbar-main">
+			<h2>阶段事件</h2>
+			<span class="pill ui-count">{ strconv.Itoa(len(v.Events)) } 条</span>
+		</div>
 	</div>
 	if len(v.Events) == 0 {
-		<p class="muted">暂无事件</p>
+		<p class="muted task-detail-empty">暂无事件</p>
 	} else {
 		<div class="ui-table-wrap">
 			<table class="ui-table">

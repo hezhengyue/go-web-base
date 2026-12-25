@@ -5,10 +5,11 @@
 
 /* 系统设置：按功能分组显示卡片，每项一行表单，避免多列输入框和说明文字高低错落。 */
 .settings-shell {
-  max-width: 1180px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
 }
-.settings-main { min-width: 0; }
+.settings-main { width: 100%; min-width: 0; }
 .settings-group { margin-bottom: 14px; padding: 0; overflow: hidden; scroll-margin-top: 76px; }
 .settings-group-head {
   padding: 17px 20px 15px;
