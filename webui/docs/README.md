@@ -75,7 +75,7 @@ internal/业务包  ──► webui/components
 
 ## 2. 一个 Go Module 的取舍
 
-模块路径已统一为 `github.com/hezhengyue/go-web-base`，全仓导入路径已同步；当前可引用版本为 `v0.1.0`（Tag 指向 `f3f6cbe`），业务项目按实际 Tag 版本引用。
+模块路径已统一为 `github.com/hezhengyue/go-web-base`，全仓导入路径已同步；当前可引用版本为 `v0.1.1`，业务项目按实际 Tag 版本引用。
 
 业务项目只导入：
 
@@ -523,7 +523,7 @@ go list -deps -test ./...
 业务项目引用或升级正式版本时：
 
 ```bash
-go get github.com/hezhengyue/go-web-base@v0.1.0  # 后续版本替换为实际 Tag
+go get github.com/hezhengyue/go-web-base@v0.1.1  # 后续版本替换为实际 Tag
 go mod tidy
 go test ./...
 ```

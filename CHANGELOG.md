@@ -1,5 +1,16 @@
 # 变更记录
 
+## 2026-12-25 · v0.1.1
+
+- 修复外部业务模块注册非法或冲突路由 pattern 时启动 panic，改为返回启动错误并回滚注册表。
+- 业务迁移在核心迁移之前完成预校验并检测去空白后的重复模块名，补充迁移隔离、幂等和重复检测测试。
+- 强化 `examples/externalapp` smoke test：验证业务设置项可通过 Base 设置页保存并立即生效。
+- 新增 MIT `LICENSE`。
+- 修正 `webui/preview/e2e/preview.spec.js` 响应式测试的表格滚动容器断言，并在 GitHub Actions 增加 `ui-test` job（Chromium）。
+- 更新版本状态、API 与 UI 文档说明。
+
+---
+
 ## 2026-12-25 · 公共基础平台化改造（v0.1.0）
 
 ### 新增
@@ -39,11 +50,13 @@
 - 扩展外部模块端到端测试：验证安全响应头、缺失 CSRF 拒绝、系统备份创建与落盘、退出后会话失效，以及 `Runtime.Close()` 释放数据库。
 - 新增 `scripts/verify-external-version.sh`、`make verify-external-release VERSION=...` 和 `external-consumer` 手动/Release 工作流，用于 Base 正式发布后在不使用本地 `replace` 的情况下验证正式版本消费。
 
-### v0.1.0 后验收收尾（已提交 master，尚未作为新版本发布）
+### v0.1.0 后验收收尾（包含在 v0.1.1）
 
 - 业务路由注册将 `http.ServeMux.Handle` 对非法或冲突 pattern 的 panic 转为启动错误，避免外部模块路由配置错误导致进程崩溃。
 - 业务迁移在核心迁移之前完成校验并检测去空白后的重复模块名，避免无效注册留下已升级的核心库。
 - 强化 `examples/externalapp` smoke test：验证业务设置项可通过 Base 设置页保存并立即生效。
+- 新增 MIT `LICENSE`。
+- 修正响应式预览测试的表格滚动容器断言，并在 GitHub Actions 增加 `ui-test` job。
 - 修正发布状态与 API 文档中的过期表述、旧包路径和 UI 用例数量；补充外部模块与文档说明。
 - `.gitignore` 增加本地 `.env.*`（保留 `.env.example`）和 `node_modules/` 忽略项。
 
