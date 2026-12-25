@@ -2,6 +2,13 @@
 
 本文面向 `network`、`netbackup`、`baidu-face` 等独立业务项目，说明如何通过正式 Go Module 依赖使用 `go-web-base`。
 
+## 0. 当前发布状态
+
+- 当前代码基线：`master` 已推送 `609cc25`，并包含发布前验收收尾改动（本地工作区；未打 Tag）。
+- 模块路径：`github.com/hezhengyue/go-web-base`，仓库当前为 Public；可直接通过 Go Proxy/Git 拉取，不需要 `GOPRIVATE` 或私有仓库凭据。
+- **`v0.1.0` 尚未发布**。在维护者打 Tag 前，业务项目不能假设 `go get github.com/hezhengyue/go-web-base@v0.1.0` 可用；本地联调只能使用仓库内示例的 `replace`，正式业务项目等待发布后再改为版本号依赖。
+- 发布后最终验收必须使用不依赖本地目录的独立模块，实际拉取正式版本并完成 `docs/upgrading.md` 中的检查。
+
 ## 1. 依赖方式
 
 正式模块路径：
@@ -17,16 +24,18 @@ module github.com/hezhengyue/network
 
 go 1.26.0
 
-require github.com/hezhengyue/go-web-base v0.1.0
+require github.com/hezhengyue/go-web-base vX.Y.Z
 ```
 
-私有仓库拉取需要配置访问凭据，例如本机设置：
+`vX.Y.Z` 必须是 Base 实际发布的 Git Tag（例如正式发布后的 `v0.1.0`）；当前尚未发布正式版本。
 
-```text
-GOPRIVATE=github.com/hezhengyue/*
+仓库当前为 Public，无需配置私有仓库凭据即可拉取：
+
+```bash
+go get github.com/hezhengyue/go-web-base@vX.Y.Z
 ```
 
-并使用 SSH 拉取或 HTTPS 凭据。CI 中可通过只读 deploy key 或具备 `repo` 读取权限的 `GITHUB_TOKEN` 拉取私有依赖。
+如果网络环境无法访问默认代理，可配置 `GOPROXY` 或 `GOPRIVATE=github.com/hezhengyue/*` 走直连；如果以后仓库改回私有，再配置 SSH/HTTPS 只读凭据或 CI 的只读 deploy key。
 
 > `replace github.com/hezhengyue/go-web-base => ../go-web-base` 只允许本地联调，不能提交到正式分支或发布配置。业务程序运行时不得依赖 Base 仓库目录。
 
@@ -203,4 +212,12 @@ make test-external
 cd examples/externalapp && go test ./... -count=1
 ```
 
-示例中的 `replace => ../..` 仅用于仓库内离线验证；真实业务项目应改为正式版本号依赖。
+示例中的 `replace => ../..` 仅用于仓库内离线验证；真实业务项目必须在 Base 正式发布后改用正式版本号依赖，不依赖 Base 本地目录。
+
+发布后执行正式版本消费验收（复制示例到临时独立模块，移除 `replace`，通过 Go Proxy 拉取实际 Tag 并运行测试/编译）：
+
+```bash
+make verify-external-release VERSION=v0.1.0
+# 或
+bash scripts/verify-external-version.sh v0.1.0
+```

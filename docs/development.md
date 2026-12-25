@@ -4,7 +4,7 @@
 
 ## 后台任务：统一走 worker.Runner
 
-`internal/platform/worker` 管理后台 goroutine 的生命周期；`pkg/taskcenter` 负责任务状态、进度、阶段事件、取消、历史与持久化。两者不要合并：
+`platform/worker` 管理后台 goroutine 的生命周期；`platform/taskcenter` 负责任务状态、进度、阶段事件、取消、历史与持久化。两者不要合并：
 
 - `worker.Runner.Go(func(context.Context)) bool` 是业务模块唯一允许的后台任务入口。
 - `platform/worker.Group` 由 `app` 创建并注入；`Go` 在服务停止后返回 `false`，调用方必须拒绝任务，不得退回裸 `go fn()`。
@@ -28,11 +28,11 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 
 `app.newHandler` 把同一个 `*worker.Group` 注入用户导入、备份等模块。新增模块时同样注入，不要各自建 goroutine 管理器。
 
-## 任务中心（pkg/taskcenter，新业务统一使用）
+## 任务中心（platform/taskcenter，新业务统一使用）
 
-新业务模块的后台任务**必须**使用 `pkg/taskcenter`，不要再接入 `internal/platform/jobs`：
+新业务模块的后台任务**必须**使用 `platform/taskcenter`，不要再接入 `platform/jobs`：
 
-- `pkg/taskcenter` 是公共包，只依赖 Go 标准库，不得引用 Base 的 `internal/...`、`store`、templ 页面、业务模块或 HTTP Handler。
+- `platform/taskcenter` 是公共包，只依赖 Go 标准库，不得引用 Base 的 `internal/...`、`store`、templ 页面、业务模块或 HTTP Handler。
 - 任务主记录与阶段事件使用 `task_center_tasks` / `task_center_events`，由应用自己的 Goose migration 管理（Base 参考 `db/migrations/00007_task_center.sql`）；不要覆盖或删除业务模块自己的记录表。
 - 可选状态：`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`、`interrupted`；终态不可被进度/统计覆盖。
 - 创建只有 `Manager.Submit` 一个入口：带 `IdempotencyKey` 时按 `Module + OwnerID + Key` 幂等；并发上限 `MaxRunning`；worker 已停止时返回 `ErrStopped` 并把任务落为 `interrupted`。
@@ -45,14 +45,14 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 
 ### jobs.Manager 的能力边界（旧包，仅历史兼容）
 
-`internal/platform/jobs.Manager` 是**进程内**任务状态管理器：
+`platform/jobs.Manager` 是**进程内**任务状态管理器：
 
 - 能记录 running/succeeded/failed、进度、统计项和错误明细；
 - 不能持久化，进程重启或崩溃后任务状态会丢失；
 - 不负责断点续跑、重试、定时调度或跨实例协调；
 - 不能保证“已经开始的事务/已消费的消息”在重启后自动恢复。
 
-用户导入与系统备份已迁移到 `pkg/taskcenter`；`platform/jobs` 目前只被历史测试引用，新业务不要再使用，也不要把它当持久化队列。
+用户导入与系统备份已迁移到 `platform/taskcenter`；`platform/jobs` 目前只被历史测试引用，新业务不要再使用，也不要把它当持久化队列。
 
 ## 审计事件：先校验，再写库
 
@@ -84,7 +84,7 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 
 ### 公共契约（Face 等业务模块必须遵守）
 
-`internal/platform/media.Coordinator` 是 `data/media` 变更与备份快照的进程级协调器。`app` 只创建一次，同时注入 `settingsview` 和 `platform/backup`。所有会写 `data/media/` 的业务模块（包括以后 Face 的人脸照片）必须接收并复用这个**同一个** `*media.Coordinator`，不得在业务模块里调用 `media.NewCoordinator()`，也不得自己建文件锁或直接删除媒体文件。
+`platform/media.Coordinator` 是 `data/media` 变更与备份快照的进程级协调器。`app` 只创建一次，同时注入 `settingsview` 和 `platform/backup`。所有会写 `data/media/` 的业务模块（包括以后 Face 的人脸照片）必须接收并复用这个**同一个** `*media.Coordinator`，不得在业务模块里调用 `media.NewCoordinator()`，也不得自己建文件锁或直接删除媒体文件。
 
 - 新文件先写入：随机名 + `O_EXCL`，不覆盖已有文件。
 - 再更新数据库中的文件引用。
@@ -95,7 +95,7 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 
 ### 进程级运行时状态
 
-由设置页下发的值（站点名、Logo/favicon、口令策略、flash Cookie 名）统一保存在 `internal/platform/appstate` 的一份不可变快照里，一次原子发布，不再由 `applayout`、`security`、`flash` 各自持有可变全局。`settings.Store` 的订阅回调负责发布整份快照；`session.Manager` 的会话限制是实例级状态，不进快照。
+由设置页下发的值（站点名、Logo/favicon、口令策略、flash Cookie 名）统一保存在 `platform/appstate` 的一份不可变快照里，一次原子发布，不再由 `applayout`、`security`、`flash` 各自持有可变全局。`settings.Store` 的订阅回调负责发布整份快照；`session.Manager` 的会话限制是实例级状态，不进快照。
 
 Cookie 名带监听端口是为了同机多**进程**隔离；同一进程内的 `appstate` 快照与 worker、任务管理器、媒体协调器都是单例。`app.NewHandler` 每次调用都会重新绑定这份快照，因此不支持在同一进程里装配两个不同实例；装配本身串行化，检测到不同监听地址时会打警告。
 

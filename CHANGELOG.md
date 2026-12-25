@@ -31,6 +31,14 @@
 - `BASE_COMPATIBILITY.md` 更新为“独立 Git + 正式 Go Module 版本引用”契约，移除整目录同步旧说明。
 - 既有 `webui/preview/e2e/preview.spec.js` 未提交改动保持原样，不纳入本次改造提交。
 
+### 发布前验收修复（未发布）
+
+- 修复 Linux CI `make check-generated` 失败：`.gitattributes` 固定 `*.templ`、`*_templ.go`（及 `*.sh`）为 LF，并重新生成含跨行注释的两个 templ 输出，避免 Windows CRLF 源文件造成生成物哈希跨平台漂移。
+- 修复 `vulncheck` CI 失败：GitHub Actions 改用 `go 1.26.x` 最新补丁版本（`check-latest: true`）而非 `go.mod` 中的 `1.26.0`，消除 Go 标准库已知漏洞告警。
+- 修正 README、BASE_COMPATIBILITY、integration、upgrading、task-center、development、import-export、csv-schema、webui 文档中的旧包路径、占位模块路径与“私有仓库”过期说明；明确 `v0.1.0` 尚未发布，正式版本号用 `vX.Y.Z` 占位。
+- 扩展外部模块端到端测试：验证安全响应头、缺失 CSRF 拒绝、系统备份创建与落盘、退出后会话失效，以及 `Runtime.Close()` 释放数据库。
+- 新增 `scripts/verify-external-version.sh`、`make verify-external-release VERSION=...` 和 `external-consumer` 手动/Release 工作流，用于 Base 正式发布后在不使用本地 `replace` 的情况下验证正式版本消费。
+
 ---
 
 ## 2026-12-25 · 通用任务执行中心（任务中心）

@@ -270,7 +270,7 @@ func textSetting(it settings.Item, canWrite bool) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if it.Kind == settings.KindBool {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "<!-- 复选框不勾选时不会提交，用隐藏字段兜底成「关」；\r\n\t\t\t     勾选时两个值按顺序提交，保存端取最后一个。 --> <input type=\"hidden\" name=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "<!-- 复选框不勾选时不会提交，用隐藏字段兜底成「关」；\n\t\t\t     勾选时两个值按顺序提交，保存端取最后一个。 --> <input type=\"hidden\" name=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -356,7 +356,7 @@ func textSetting(it settings.Item, canWrite bool) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "</label><!-- 全部取消勾选时浏览器不会提交任何同名值，用空隐藏字段标记「这一项被提交了」，\r\n\t\t\t     保存端才能区分「一个都没勾」和「表单没带这一项」。 --> <input type=\"hidden\" name=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "</label><!-- 全部取消勾选时浏览器不会提交任何同名值，用空隐藏字段标记「这一项被提交了」，\n\t\t\t     保存端才能区分「一个都没勾」和「表单没带这一项」。 --> <input type=\"hidden\" name=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

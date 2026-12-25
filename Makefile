@@ -19,7 +19,7 @@ GOTMPDIR := $(abspath $(GOTMPDIR))
 export GOTMPDIR
 endif
 
-.PHONY: all setup-tools assets gen build build-linux build-windows test test-external test-race test-ui check-generated check-release tidy run fmt vet clean
+.PHONY: all setup-tools assets gen build build-linux build-windows test test-external verify-external-release test-race test-ui check-generated check-release tidy run fmt vet clean
 
 all: gen build test
 
@@ -113,9 +113,17 @@ check-release:
 	fi
 	@echo "release checks passed"
 
-## External consumer smoke test (independent nested Go module).
+## External consumer smoke test (independent nested Go module, local replace).
 test-external:
 	cd examples/externalapp && go test ./... -count=1
+
+## Post-release verification: consume a published version from Go proxy without replace.
+## Usage: make verify-external-release VERSION=v0.1.0
+verify-external-release:
+	@if [ -z "$(VERSION)" ]; then \
+		echo "usage: make verify-external-release VERSION=v0.1.0"; exit 2; \
+	fi
+	bash scripts/verify-external-version.sh "$(VERSION)"
 
 ## Unconditional race run for CI hosts that provide a C compiler.
 test-race:

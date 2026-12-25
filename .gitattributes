@@ -11,3 +11,10 @@
 /.env             export-ignore
 /.workbuddy/      export-ignore
 /.tmp*/           export-ignore
+
+# Keep templ sources and generated Go views on LF on every platform.
+# templ embeds source newlines in generated string literals, so CRLF on
+# Windows would otherwise make `make check-generated` differ between platforms.
+*.templ text eol=lf
+*_templ.go text eol=lf
+*.sh text eol=lf

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 )
 
 var csrfField = regexp.MustCompile(`name="_csrf" value="([^"]+)"`)
+var backupTokenField = regexp.MustCompile(`name="token" value="([^"]+)"`)
 
 func newTestConfig(t *testing.T) config.Config {
 	t.Helper()
@@ -131,10 +133,16 @@ func TestExternalConsumerUsesBasePlatform(t *testing.T) {
 	h := rt.Handler()
 	db := rt.DB()
 
-	// 未登录业务路由受统一鉴权链保护。
+	// 未登录业务路由受统一鉴权链保护，并带有 Base 安全响应头。
 	unauth := request(h, http.MethodGet, "/admin/devices", nil, nil, "")
 	if unauth.Code != http.StatusSeeOther || unauth.Header().Get("Location") != "/login" {
 		t.Fatalf("unauthenticated /admin/devices = %d %q", unauth.Code, unauth.Header().Get("Location"))
+	}
+	loginPage := request(h, http.MethodGet, "/login", nil, nil, "")
+	if loginPage.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		loginPage.Header().Get("X-Frame-Options") != "DENY" ||
+		loginPage.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("security headers missing: %v", loginPage.Header())
 	}
 
 	cookie, csrf := loginAndChangePassword(t, h, db, rt.InitialAdminPassword())
@@ -145,6 +153,7 @@ func TestExternalConsumerUsesBasePlatform(t *testing.T) {
 		"/admin/roles":    "设备管理",
 		"/admin/audit":    "审计日志",
 		"/admin/settings": "设备同步超时",
+		"/admin/backups":  "备份",
 		"/admin/tasks":    "任务中心",
 	} {
 		rec := request(h, http.MethodGet, path, nil, cookie, "")
@@ -177,6 +186,12 @@ func TestExternalConsumerUsesBasePlatform(t *testing.T) {
 	}
 	if versionTable != 1 {
 		t.Fatalf("goose_externalapp_db_version missing")
+	}
+
+	// 缺少 CSRF 令牌的业务写请求必须被 Base 安全中间件拒绝。
+	noCSRF := request(h, http.MethodPost, "/admin/devices/sync", strings.NewReader(""), cookie, "")
+	if noCSRF.Code != http.StatusForbidden {
+		t.Fatalf("POST /admin/devices/sync without CSRF = %d, want 403", noCSRF.Code)
 	}
 
 	// 提交业务任务并进入 Base 任务中心。
@@ -220,5 +235,58 @@ func TestExternalConsumerUsesBasePlatform(t *testing.T) {
 	auditPage := request(h, http.MethodGet, "/admin/audit", nil, cookie, "")
 	if auditPage.Code != http.StatusOK || !strings.Contains(auditPage.Body.String(), "externalapp") {
 		t.Fatalf("audit page missing business event (status %d)", auditPage.Code)
+	}
+
+	// Base 系统备份由 baseapp 自动装配，业务项目不复制页面或后台任务实现。
+	backupPage := request(h, http.MethodGet, "/admin/backups", nil, cookie, "")
+	tokenMatch := backupTokenField.FindSubmatch(backupPage.Body.Bytes())
+	if len(tokenMatch) != 2 {
+		t.Fatalf("backup page missing form token: %s", backupPage.Body.String())
+	}
+	backupForm := url.Values{"_csrf": {csrf}, "token": {string(tokenMatch[1])}}
+	backupRec := request(h, http.MethodPost, "/admin/backups", strings.NewReader(backupForm.Encode()), cookie, csrf)
+	if backupRec.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/backups = %d body=%s", backupRec.Code, backupRec.Body.String())
+	}
+	backupLoc := backupRec.Header().Get("Location")
+	if !strings.HasPrefix(backupLoc, "/admin/backups?job=") {
+		t.Fatalf("POST /admin/backups redirect = %q", backupLoc)
+	}
+	backupJobID := strings.TrimPrefix(backupLoc, "/admin/backups?job=")
+	if unescaped, err := url.QueryUnescape(backupJobID); err == nil {
+		backupJobID = unescaped
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		snap, err = rt.Tasks().Get(context.Background(), backupJobID, 1)
+		if err == nil && snap.Status == taskcenter.StatusSucceeded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("backup task did not succeed: %+v err=%v", snap, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	zips, err := filepath.Glob(filepath.Join(cfg.AppDir, "data", "backups", "backup-*.zip"))
+	if err != nil || len(zips) == 0 {
+		t.Fatalf("backup archive missing: %v", err)
+	}
+
+	// 退出后旧会话立即失效。
+	logoutRec := request(h, http.MethodPost, "/logout", strings.NewReader("_csrf="+url.QueryEscape(csrf)), cookie, csrf)
+	if logoutRec.Code != http.StatusSeeOther || logoutRec.Header().Get("Location") != "/login" {
+		t.Fatalf("POST /logout = %d %q", logoutRec.Code, logoutRec.Header().Get("Location"))
+	}
+	afterLogout := request(h, http.MethodGet, "/admin/devices", nil, cookie, "")
+	if afterLogout.Code != http.StatusSeeOther || afterLogout.Header().Get("Location") != "/login" {
+		t.Fatalf("GET /admin/devices after logout = %d %q", afterLogout.Code, afterLogout.Header().Get("Location"))
+	}
+
+	// Close 必须停止后台 worker 并释放数据库连接。
+	if err := rt.Close(); err != nil {
+		t.Fatalf("Runtime.Close: %v", err)
+	}
+	if err := db.Ping(); err == nil {
+		t.Fatal("database is still open after Runtime.Close")
 	}
 }

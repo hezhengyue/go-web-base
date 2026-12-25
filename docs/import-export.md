@@ -12,10 +12,10 @@
   ├─ export.go    csvschema.ExportRow → csvx 写文件 → HTTP 下载
   └─ *.templ      引入 components.TaskProgress
         │
-        ├── internal/platform/csvx      CSV 读写、编码、BOM、公式注入防护
-        ├── internal/platform/csvschema 字段定义、表头映射、模板、导出表头
-        ├── internal/platform/jobs      任务状态、进度、统计、错误
-        ├── internal/web/middleware    上传路由的体积/超时放宽（UploadPolicy）
+        ├── platform/csvx      CSV 读写、编码、BOM、公式注入防护
+        ├── platform/csvschema 字段定义、表头映射、模板、导出表头
+        ├── platform/jobs      任务状态、进度、统计、错误
+        ├── platform/web/middleware    上传路由的体积/超时放宽（UploadPolicy）
         └── webui/components            通用进度组件 + webui/static/js/task-progress.js
 ```
 
@@ -28,7 +28,7 @@
 
 ## 1. csvx：CSV 读写
 
-路径：`internal/platform/csvx/read.go`、`write.go`。
+路径：`platform/csvx/read.go`、`write.go`。
 
 ### 读取
 
@@ -270,11 +270,11 @@ if err := cw.Flush(); err != nil { /* 记日志，此时响应已经开始，不
 
 ---
 
-## 2. jobs：轻量后台任务（旧包，新业务改用 pkg/taskcenter）
+## 2. jobs：轻量后台任务（旧包，新业务改用 platform/taskcenter）
 
-> 2026-12-25 起，用户导入与系统备份已迁移到公共任务执行中心 `pkg/taskcenter`，新业务模块请按 [task-center.md](task-center.md) 接线，不要再新增 `jobs` 依赖。本节保留旧的进程内 `jobs.Manager` 说明，仅用于理解历史测试与兼容旧代码。
+> 2026-12-25 起，用户导入与系统备份已迁移到公共任务执行中心 `platform/taskcenter`，新业务模块请按 [task-center.md](task-center.md) 接线，不要再新增 `jobs` 依赖。本节保留旧的进程内 `jobs.Manager` 说明，仅用于理解历史测试与兼容旧代码。
 
-路径：`internal/platform/jobs/jobs.go`、`manager.go`。
+路径：`platform/jobs/jobs.go`、`manager.go`。
 
 它不是任务中心，也不是调度器：没有历史查询、没有重试、没有持久化，只回答
 "这个任务跑到哪了、成了多少、错在哪几行"。进程重启后进度会丢失；需要崩溃后
@@ -420,7 +420,7 @@ if created {
 路径：`webui/components/task_progress.templ`、
 `webui/static/js/task-progress.js`、样式在 `webui/static/css/components.css` 的 `.task-progress` 段。
 
-Base 页面里这样用（`initial` 由 `internal/web/taskview.ToSnapshot` 从 `jobs.Snapshot` 转换）：
+Base 页面里这样用（`initial` 由 `platform/web/taskview.ToSnapshot` 从 `jobs.Snapshot` 转换）：
 
 ```go
 components.TaskProgress(components.TaskProgressProps{
@@ -540,11 +540,11 @@ func (h *Handler) importJob(w http.ResponseWriter, r *http.Request) {
 | `internal/xxx/schema.go` | 先写 `csvschema.Schema`：每个字段的 key、正式中文表头、旧英文别名、`Import`/`Export` 方向、`Required`、`Example`，需要时补 `Normalize`/`Format`；`Schema.Validate()` 在测试里跑一遍。规范见 [csv-schema.md](csv-schema.md) |
 | `internal/app/app.go` | 注册路由：`GET /xxx/import`（write 权限）、`POST /xxx/import`、`GET /xxx/import/jobs/{id}`、`GET /xxx/export`；导入 POST 加一条 `middleware.UploadRoute` |
 | 上传策略 | `NewUploadPolicy` 的登记表由 `MaxBody` 与 `RequestTimeoutWithUpload` 共用，一处登记两边同时生效 |
-| `internal/platform/rbac` | 导出用现有 `xxx:read`，导入必须用 `xxx:write`；不要为导入新造权限点 |
-| `internal/web/appnav/nav.go` | 按需：新增顶级菜单才动，子页面不加菜单 |
-| `internal/web/labels` | 动作名（`import` / `export`）、目标类型、模块名，审计页直接显示 |
-| `internal/platform/security` + 审计写入 | 批次汇总审计只放聚合统计（导入 5000、新增 4800、失败 200）；若业务动作本身就是逐条写库（如用户导入的逐账号建号/删除），保留这些业务审计，不与批次汇总互斥 |
-| `internal/web/flash` | 按需：用跳转提示时加一条消息码 |
+| `platform/rbac` | 导出用现有 `xxx:read`，导入必须用 `xxx:write`；不要为导入新造权限点 |
+| `platform/web/appnav/nav.go` | 按需：新增顶级菜单才动，子页面不加菜单 |
+| `platform/web/labels` | 动作名（`import` / `export`）、目标类型、模块名，审计页直接显示 |
+| `platform/security` + 审计写入 | 批次汇总审计只放聚合统计（导入 5000、新增 4800、失败 200）；若业务动作本身就是逐条写库（如用户导入的逐账号建号/删除），保留这些业务审计，不与批次汇总互斥 |
+| `platform/web/flash` | 按需：用跳转提示时加一条消息码 |
 | 页面 | 导入入口（表单 `enctype="multipart/form-data"`）、导出按钮、CSV 模板下载；进度页放 `components.TaskProgress`（Shell 会自动加载公共脚本，不再手写 `<script>`） |
 | 上传物识别 | 解析 CSV 前调用 `csvx.WorkbookKind(data)`，不要在每个模块重写 xlsx/xls 文件头判断 |
 | 幂等令牌 | 上传令牌沿用 32 位十六进制 + `-` 白名单（参考 `internal/users/import.go` 的 `newImportToken`/`isImportToken`）；只有一个模块使用时不要提前抽公共包，出现第二个使用方再下沉到 `jobs` |
@@ -913,7 +913,7 @@ lisi,李四,lisi@example.com,
   再拦一次并提示去「系统设置 → 邮件服务」。
 - **SMTP 配置在任务启动前静态校验**：`mail.NewSMTP` 会拦住"有用户名没密码"等
   非法组合；任务开始时把配置做成 `InviteSender` 快照，运行期间改设置不影响本批。
-- **后台 worker 生命周期**：`internal/platform/worker.Group` 注册导入 worker，
+- **后台 worker 生命周期**：`platform/worker.Group` 注册导入 worker，
   服务停止时先拒绝新任务、再取消运行中任务的 context、等它们退出后才关闭数据库；
   `runImport` 自身带 `defer recover`（兜底建号事务内部的 panic），panic 只标记
   任务失败，不会带崩整个进程。
@@ -929,13 +929,13 @@ lisi,李四,lisi@example.com,
 
 ### SMTP 客户端
 
-`internal/platform/mail` 是自写的最小客户端：465 走隐式 TLS，其它端口要求
+`platform/mail` 是自写的最小客户端：465 走隐式 TLS，其它端口要求
 STARTTLS；服务器不支持 STARTTLS 时拒绝发送，不降级明文（回环地址除外，便于
 本机测试）。主题按 RFC 2047 编码，正文 base64 折行，主题/收件人含换行直接拒绝。
 密码明文存 `app_settings`（只保存不回显），**数据库文件本身就是凭据边界**，
 请保证 `data/` 目录权限。
 
-测试覆盖（`internal/platform/mail/mail_test.go`，服务端为 `mailtest`）：
+测试覆盖（`platform/mail/mail_test.go`，服务端为 `mailtest`）：
 
 | 场景 | 断言 |
 | --- | --- |

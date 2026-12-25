@@ -137,7 +137,7 @@ gw.example.com {
 注意：
 
 - 可信代理固定为回环地址 `127.0.0.1/32`、`::1/128`。只有直连对端是回环地址时，程序才采信 `X-Forwarded-For`。
-- 如果反向代理在另一台机器，当前版本不会信任它转发的客户端 IP；登录白名单、限流键都会看到代理 IP。需要这种拓扑时，改 `internal/config/config.go` 的 `DefaultTrustedProxyCIDRs` 并重新构建。
+- 如果反向代理在另一台机器，当前版本不会信任它转发的客户端 IP；登录白名单、限流键都会看到代理 IP。需要这种拓扑时，改 `platform/config/config.go` 的 `DefaultTrustedProxyCIDRs` 并重新构建。
 - 反向代理到应用的这一段可以是 HTTP，但对外必须是 HTTPS；否则 Secure Cookie 不会工作。
 
 ## 8. 故障排查

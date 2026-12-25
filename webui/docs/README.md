@@ -2,7 +2,7 @@
 
 本目录是 `go-web-base` 唯一维护的一套公共 UI 实现。它同时服务：
 
-- `go-web-base` 自身页面（通过 `internal/web/applayout` 做数据适配）；
+- `go-web-base` 自身页面（通过 `platform/web/applayout` 做数据适配）；
 - 后续的 `baidu-face`、`netbackup-go`；
 - `webui/preview` 组件预览站。
 
@@ -50,7 +50,7 @@ go-web-base/
 │   │   └── e2e/preview.spec.js
 │   └── docs/
 │       └── README.md
-├── internal/web/
+├── platform/web/
 │   ├── applayout/                # 仅把 Base 数据转成 webui Props
 │   ├── appnav/
 │   ├── appstatic/                # Base 专属 /app-static/ 资源
@@ -67,7 +67,7 @@ webui/components ──► webui/assets
 webui/static     ──► webui/assets
 webui/layouts    ──► webui/assets + webui/components + webui/static
 webui/preview    ──► webui/*
-internal/web/applayout ──► webui/layouts + webui/components
+platform/web/applayout ──► webui/layouts + webui/components
 internal/业务包  ──► webui/components
 ```
 
@@ -75,7 +75,7 @@ internal/业务包  ──► webui/components
 
 ## 2. 一个 Go Module 的取舍
 
-模块路径已统一为 `github.com/hezhengyue/go-web-base`。正式发布前，需要把 `go.mod` 里的占位路径替换成真实 Git 仓库地址（例如 `github.com/你的组织/go-web-base`），并同步替换仓库内导入路径。
+模块路径已统一为 `github.com/hezhengyue/go-web-base`，全仓导入路径已同步；当前代码基线尚未发布正式版本（`v0.1.0` 待发布），发布后业务项目按实际 Tag 版本引用。
 
 业务项目只导入：
 
@@ -83,7 +83,7 @@ internal/业务包  ──► webui/components
 import "github.com/hezhengyue/go-web-base/webui/components"
 ```
 
-编译时只会编译 `webui/...` 及其依赖，**不会**把 `internal/platform/database`、认证、服务启动等 Base 业务代码编进业务程序。但 Go 的最小版本选择仍然读取根 `go.mod`，所以外部项目的 `go list -m all` 会看到根模块的其他依赖（如 sqlite、goose、service）。这是单仓库、单模块必须接受的取舍。
+编译时只会编译 `webui/...` 及其依赖，**不会**把 `platform/database`、认证、服务启动等 Base 业务代码编进业务程序。但 Go 的最小版本选择仍然读取根 `go.mod`，所以外部项目的 `go list -m all` 会看到根模块的其他依赖（如 sqlite、goose、service）。这是单仓库、单模块必须接受的取舍。
 
 因此需要保持根 `go.mod` 精简，并在改动依赖后执行：
 
@@ -147,7 +147,7 @@ go test ./...
 })
 ```
 
-`go-web-base` 自身不直接拼 Shell：`internal/web/applayout.Page` 是唯一适配层，把 Base 的站点信息、导航、Flash、CSRF、品牌和业务 CSS/JS 转成 `layouts.ShellProps`，再调用公共 `Shell`。适配层不再写第二套 HTML/CSS/JS。
+`go-web-base` 自身不直接拼 Shell：`platform/web/applayout.Page` 是唯一适配层，把 Base 的站点信息、导航、Flash、CSRF、品牌和业务 CSS/JS 转成 `layouts.ShellProps`，再调用公共 `Shell`。适配层不再写第二套 HTML/CSS/JS。
 
 ## 5. 组件职责与关键约定
 
@@ -200,7 +200,7 @@ go test ./...
 }
 ```
 
-- `status` 公共值：`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`、`interrupted`。终态为 `succeeded`、`failed`、`cancelled`、`interrupted`；任务中心页面与 `task-progress.js` 以终态决定是否继续轮询。`internal/web/taskview.ToSnapshot` 是 `taskcenter.Snapshot` 到本协议的唯一映射入口，未知未来状态映射为 `failed`。
+- `status` 公共值：`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`、`interrupted`。终态为 `succeeded`、`failed`、`cancelled`、`interrupted`；任务中心页面与 `task-progress.js` 以终态决定是否继续轮询。`platform/web/taskview.ToSnapshot` 是 `taskcenter.Snapshot` 到本协议的唯一映射入口，未知未来状态映射为 `failed`。
 - 扩展字段（均可选、向后兼容）：`id`、`module`、`type`、`title`、`owner_id`、`owner_name`、`message`、`cancel_reason`、`created_at`、`updated_at`、`started_at`、`finished_at`、`cancel_requested_at`。原有六字段 `status/total/done/stats/errors/error_total` 保持不变。
 - `TaskProgressProps` 新增可选 `CancelURL`、`CancelCSRF`；提供时渲染取消表单（`data-task-cancel`），不提供时旧调用方行为不变。
 - `stats`、`errors` 必须始终序列化为 `[]`，不能是 `null`；`components.Normalize` 在服务端渲染前兜底。
@@ -390,7 +390,7 @@ templ policyNameInput(data PolicyEditData) {
 服务端首屏：
 
 ```go
-snap := taskview.ToSnapshot(snapshot) // snapshot 来自 pkg/taskcenter.Manager.Get；Go 值，stats/errors 已保证非 nil
+snap := taskview.ToSnapshot(snapshot) // snapshot 来自 platform/taskcenter.Manager.Get；Go 值，stats/errors 已保证非 nil
 @components.TaskProgress(components.TaskProgressProps{
     Title:      "批量导入用户",
     TaskID:     taskID,
@@ -516,7 +516,7 @@ go list -deps -test ./...
 正式发布后业务项目升级方式：
 
 ```bash
-go get github.com/hezhengyue/go-web-base@v0.5.0
+go get github.com/hezhengyue/go-web-base@vX.Y.Z
 go mod tidy
 go test ./...
 ```
@@ -525,7 +525,7 @@ go test ./...
 
 本轮只修改 `go-web-base`；`baidu-face`、`netbackup-go` 未改动。后续迁移业务项目时：
 
-1. 业务项目 `go.mod` 引用真实发布地址的 `go-web-base`；
+1. 业务项目 `go.mod` 在 Base 正式发布后引用 `github.com/hezhengyue/go-web-base` 的实际版本 Tag；
 2. 删除各自的本地 layout/table/batch/pagination 实现；
 3. 挂载 `/webui/static/` 与自己的 `/app-static/`；
 4. 用本文件示例接入同一套组件；

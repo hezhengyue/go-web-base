@@ -1,4 +1,4 @@
-# 通用任务执行中心（pkg/taskcenter）
+# 通用任务执行中心（platform/taskcenter）
 
 ## 定位
 
@@ -6,11 +6,11 @@
 
 它**不是**自动重试队列、断点续跑队列或定时调度器：
 
-- 后台执行仍由应用现有的 `worker.Group` 控制生命周期（`Go` / `Stop` / `Wait`）；`pkg/taskcenter` 只依赖结构接口 `Runner`，不引用应用 `internal` 包。
+- 后台执行仍由应用现有的 `worker.Group` 控制生命周期（`Go` / `Stop` / `Wait`）；`platform/taskcenter` 只依赖结构接口 `Runner`，不引用应用 `internal` 包。
 - 服务重启后，遗留的 `queued` / `running` / `cancel_requested` 统一标记为 `interrupted`，不自动重跑。
 - 业务模块自己的记录表不受影响；迁移由应用自己的 Goose migration 管理。
 
-## 公共 API（`pkg/taskcenter`）
+## 公共 API（`platform/taskcenter`）
 
 ```go
 mgr, err := taskcenter.New(db, workers, taskcenter.Options{})
@@ -91,11 +91,11 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 | 范围 | 命令 | 结果 |
 | --- | --- | --- |
 | 静态检查 | `go vet ./...` | 通过 |
-| 任务中心单测 | `go test ./pkg/taskcenter -count=1` | 通过 |
+| 任务中心单测 | `go test ./platform/taskcenter -count=1` | 通过 |
 | 用户导入单测 | `go test ./internal/users -count=1` | 通过（导入测试已迁移到 taskcenter） |
 | 备份单测 | `go test ./internal/backupview -count=1` | 通过 |
 | 任务中心路由集成 | `go test ./tests -run TestTaskCenter -count=1` | 通过 |
-| 全量测试 | `go test ./... -count=1` | 通过（含 `pkg/taskcenter`、`internal/users`、`internal/backupview`、`tests`、`webui/components`、`webui/preview`、`webui/static` 全部 50 个包/条目） |
+| 全量测试 | `go test ./... -count=1` | 通过（含 `platform/taskcenter`、`internal/users`、`internal/backupview`、`tests`、`webui/components`、`webui/preview`、`webui/static` 全部 50 个包/条目） |
 | `templ` 生成物 | `bin\templ.exe generate .\webui\components .\internal\users .\internal\tasksview` | 已生成并随源码提交 |
 | `-race` / 跨平台 | 未执行 | 本机 `CGO_ENABLED=0`，未做 Windows/Linux 双平台实机验证 |
 
@@ -103,8 +103,8 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 
 | 阶段 | 内容 | 验证 |
 | --- | --- | --- |
-| Phase 0 | 确认基线、状态机、表结构、公共 API 范围与迁移策略；`pkg/taskcenter` 与 `00007_task_center.sql` 落地 | 单测覆盖状态/事件/取消/恢复/幂等/上限/级联删除 |
-| Phase 1 | 公共 API 稳定化：`Manager`/`Handle`/`Runner`、取消原因区分、重启中断恢复、过期清理 | `go test ./pkg/taskcenter -count=1` 通过 |
+| Phase 0 | 确认基线、状态机、表结构、公共 API 范围与迁移策略；`platform/taskcenter` 与 `00007_task_center.sql` 落地 | 单测覆盖状态/事件/取消/恢复/幂等/上限/级联删除 |
+| Phase 1 | 公共 API 稳定化：`Manager`/`Handle`/`Runner`、取消原因区分、重启中断恢复、过期清理 | `go test ./platform/taskcenter -count=1` 通过 |
 | Phase 2 | 迁移用户 CSV 导入到任务中心，保留幂等、并发上限、部分失败、邮件回滚语义 | `go test ./internal/users -count=1` 通过 |
 | Phase 3 | 迁移系统备份到任务中心，保留单任务互斥与审计语义；扩展 `webui` TaskSnapshot/TaskProgress 兼容字段 | `go test ./internal/backupview ./webui/components -count=1` 通过 |
 | Phase 4 | 任务历史/详情/事件/状态/取消/删除页面与路由、导航、文档、全量回归 | `go vet ./...`、`go test ./... -count=1` 通过；新增 `tests/task_center_test.go` |
@@ -115,5 +115,5 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 - 任务历史只保留 30 天（终态任务由定期清理删除）。
 - 事件超过 200 条会丢弃最旧事件；错误明细超过 100 条只累计总数。
 - 任务页面只给当前用户看自己的任务；没有跨用户的任务管理页面。
-- 旧 `internal/platform/jobs` 仍保留但不再被用户导入/备份使用，新业务不要继续接入。
-- 公共模块路径仍是占位 `github.com/hezhengyue/go-web-base`，正式发布前需要按 `BASE_COMPATIBILITY.md` 处理。
+- 旧 `platform/jobs` 仍保留但不再被用户导入/备份使用，新业务不要继续接入。
+- 公共模块路径已统一为 `github.com/hezhengyue/go-web-base`（仓库当前为 Public）；`v0.1.0` 尚未发布，发布与版本引用规则见 `BASE_COMPATIBILITY.md`。

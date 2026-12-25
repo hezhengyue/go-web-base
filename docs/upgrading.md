@@ -9,8 +9,10 @@
 - 业务项目通过 `go.mod` 引用正式版本：
 
 ```go
-require github.com/hezhengyue/go-web-base v0.1.0
+require github.com/hezhengyue/go-web-base vX.Y.Z
 ```
+
+`vX.Y.Z` 必须是 Base 已实际发布的 Git Tag；当前 `v0.1.0` 尚未发布，文档中的 `v0.1.0` 仅指计划中的首个版本。
 
 ## 2. Base 发布前检查
 
@@ -19,8 +21,9 @@ require github.com/hezhengyue/go-web-base v0.1.0
 3. 运行 `make test-external`（独立外部模块消费测试）。
 4. 更新 `CHANGELOG.md`，在 GitHub 创建 Tag/Release；安全修复在 Release 说明与 GitHub Security Advisory 标注。
 5. 不在 Base 仓库中合并任何业务项目代码。
+6. 发布后使用独立临时模块实际拉取正式版本（不使用 `replace`）完成外部消费验收：`make verify-external-release VERSION=v0.1.0`（或运行 `bash scripts/verify-external-version.sh v0.1.0`，GitHub Actions 的 `external-consumer` 工作流也可手动填写版本触发）。当前 `v0.1.0` 尚未发布，最终版本消费测试需在打 Tag 后执行。
 
-> 当前工作仅完成本地改造与验证，未 push、未打 Tag；由维护者确认后执行发布。
+> 当前状态：`master` 已推送 `609cc25`（仓库为 Public）；本轮发布前收尾改动尚未提交、未打 Tag。`v0.1.0` 需等验收通过后由维护者手动发布。
 
 ## 3. 业务项目升级流程
 
@@ -43,7 +46,7 @@ updates:
       interval: daily
 ```
 
-由于 Base 是私有仓库，业务仓库的 Dependabot 与 CI 需要能读取 `github.com/hezhengyue/go-web-base`：配置 `GOPRIVATE=github.com/hezhengyue/*`，并在 GitHub Actions 中使用可读私有仓库的 `GITHUB_TOKEN`（或只读 deploy key）。如果 Dependabot 对私有 Go 依赖无法自动创建 PR，可退化为人工升级 + 定时任务/脚本检查：
+Base 仓库当前为 Public，业务仓库的 Dependabot 与 CI 通常无需额外私有凭据即可读取 `github.com/hezhengyue/go-web-base`。如果以后改回私有仓库，再配置 `GOPRIVATE=github.com/hezhengyue/*`，并在 GitHub Actions 中使用可读私有仓库的 `GITHUB_TOKEN`（或只读 deploy key）；Dependabot 若无法读取私有 Go 依赖，可退化为人工升级 + 定时任务/脚本检查：
 
 ```bash
 go list -m -u github.com/hezhengyue/go-web-base
@@ -54,14 +57,14 @@ go list -m -u github.com/hezhengyue/go-web-base
 ### 业务 CI 最低检查
 
 ```yaml
-env:
-  GOPRIVATE: github.com/hezhengyue/*
 steps:
   - run: go build ./...
   - run: go test ./... -count=1
   - run: go vet ./...
   - run: go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck ./...
 ```
+
+CI 应使用 `go 1.26.x` 的最新补丁版本（例如通过 `actions/setup-go` 的 `go-version: '1.26.x'` + `check-latest: true`），避免固定到含已知标准库漏洞的旧补丁版本。Base 自身 CI 已按此配置执行 `govulncheck`。
 
 业务项目自身还应覆盖：登录/权限回归、业务迁移从旧版本升级、独立 Windows/Linux 构建、独立打包部署检查。
 

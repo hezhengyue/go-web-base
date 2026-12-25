@@ -499,7 +499,7 @@ func Shell(p ShellProps) templ.Component {
 			}
 		}
 		if p.User != nil && len(p.Nav) > 0 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "<!-- 品牌只在上方 .appbar 渲染一次；这里只放主导航，避免已登录时\r\n\t\t\t\t     站点名/Logo 出现两遍。未登录页面用下方的 .auth-brand。 --> <header class=\"top\"><nav class=\"nav\" id=\"main-nav\" aria-label=\"主导航\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "<!-- 品牌只在上方 .appbar 渲染一次；这里只放主导航，避免已登录时\n\t\t\t\t     站点名/Logo 出现两遍。未登录页面用下方的 .auth-brand。 --> <header class=\"top\"><nav class=\"nav\" id=\"main-nav\" aria-label=\"主导航\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
