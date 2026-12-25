@@ -17,7 +17,7 @@ certs/...
 4. 解压 ZIP 到临时目录。复制前先把现有的 `data/db/`、`data/media/`、`data/certs/` 整体移走（至少必须移走 `data/db/` 并清理伴生文件），再把 ZIP 中的 `db/`、`media/`、`certs/` 复制到 `<AppDir>/data/` 下；`manifest.json` 只用于识别备份，可忽略。整体替换而不是覆盖同名文件，避免旧媒体或旧证书残留。
 5. 检查目录权限：Windows 服务账号是 `NT AUTHORITY\LocalService`，Linux 是 `goweb`；`data/` 及其子目录必须可写。重新安装服务时运行 `server service install` 会补齐 ACL/owner，但恢复后仍应确认。
 6. 确认 `.env` 的 `APP_ENV`、`ADDR`、`TLS_MODE` 与当前环境一致；证书路径和域名不匹配时先修配置再启动。
-7. 启动服务，验证管理员登录、站点 Logo/favicon、人员照片等媒体能正常显示，TLS 证书链正确。
+7. 启动服务，验证管理员登录、站点 Logo/favicon、业务上传的媒体文件等能正常显示，TLS 证书链正确。
 8. 如需回滚，停服务后把第 2 步保存的 `data/` 放回。
 
 注意：备份是单机单实例场景，`data/` 不要放在 NFS/SMB 或多实例共享目录。备份创建时数据库快照和媒体集合在同一把媒体协调锁内完成；媒体文件按“写新文件 → 更新数据库 → 删除旧文件”的顺序更新，不要在业务模块里原地改写已有图片或照片。

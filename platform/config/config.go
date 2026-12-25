@@ -78,7 +78,7 @@ type Config struct {
 	//
 	//	data/db/goweb.db        数据库（含 WAL/SHM）
 	//	data/media/branding/    站点 Logo 与浏览器图标
-	//	data/media/faces/       人员照片等媒体文件（以后按用途新建子目录）
+	//	data/media/uploads/     业务上传的图片等媒体文件（以后按用途新建子目录）
 	//	data/logs/              应用日志
 	//	data/certs/             TLS 证书
 	DataDir string

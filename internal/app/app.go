@@ -685,7 +685,7 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	usersH := users.New(db, q, sm, rec, cfg, log, taskMgr, workers, settingsStore)
 	auditH := auditview.New(q, rec, log)
 	tasksH := tasksview.New(taskMgr, log)
-	// 媒体变更（Logo/favicon，以后的人脸照片）和备份快照共用一把协调锁：
+	// 媒体变更（Logo/favicon 及业务上传的图片）和备份快照共用一把协调锁：
 	// 上传先落新文件、再改库、最后删旧文件；备份在同一把共享锁内拍数据库
 	// 快照并暂存媒体集合，避免归档里出现“库指向旧图、媒体只有新图”。
 	mediaCoord := media.NewCoordinator()

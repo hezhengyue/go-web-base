@@ -5,7 +5,7 @@
 别名、必填列，导出/导入/模板都从它派生。下面的清单是在此基础上接线的顺序。
 
 ```
-业务模块（persons / devices / faces …）
+业务模块（orders / devices / assets …）
   ├─ schema.go    csvschema.Schema：字段、表头、别名、方向、示例、转换
   ├─ handler.go   接收上传 → 建任务 → 跳转到进度页
   ├─ import.go    csvx 读文件 → csvschema 映射 → 逐行校验 → 写库 → jobs 报进度

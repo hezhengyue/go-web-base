@@ -4,7 +4,7 @@
 
 ## 作为公共基础平台使用
 
-`go-web-base` 也可以作为独立 Go Module `github.com/hezhengyue/go-web-base` 被其他独立业务项目（Network、NetBackup、Baidu-Face 等）引用。业务项目只需要调用 `platform/baseapp.Open` 并注册自己的权限、菜单、路由、设置和数据库迁移，即可复用 Base 的登录、Session、用户、角色/RBAC、审计、设置、系统备份、任务中心、CSV、TLS、邮件和公共 UI。
+`go-web-base` 也可以作为独立 Go Module `github.com/hezhengyue/go-web-base` 被其他独立业务项目引用。业务项目只需要调用 `platform/baseapp.Open` 并注册自己的权限、菜单、路由、设置和数据库迁移，即可复用 Base 的登录、Session、用户、角色/RBAC、审计、设置、系统备份、任务中心、CSV、TLS、邮件和公共 UI。
 
 - 接入方式与示例：`docs/integration.md`
 - 公共 API 清单：`docs/api.md`
@@ -78,7 +78,7 @@ data/certs/server.key
 | `<AppDir>/.env` | 三项运行配置 |
 | `<AppDir>/data/db/goweb.db` | SQLite 数据库（含 WAL/SHM） |
 | `<AppDir>/data/media/branding/` | 站点 Logo 与浏览器图标 |
-| `<AppDir>/data/media/` | **全部媒体文件的根**：图片、照片等一律按用途建子目录（例如人员照片放 `data/media/faces/`），不再散落到 `data/` 根 |
+| `<AppDir>/data/media/` | **全部媒体文件的根**：图片、照片等一律按用途建子目录（例如业务上传的图片放 `data/media/uploads/`），不再散落到 `data/` 根 |
 | `<AppDir>/data/logs/` | 应用日志（按天分割） |
 | `<AppDir>/data/certs/server.crt` | 自签证书 |
 | `<AppDir>/data/certs/server.key` | 私钥，Linux 0600；Windows 仅 SYSTEM / Administrators / LocalService 可读写，生成者可读 |
@@ -91,7 +91,7 @@ server.exe
 data/
   db/goweb.db
   media/branding/
-  media/faces/        以后放人员照片，需要时新建
+  media/uploads/      以后放业务上传的图片等媒体文件，需要时新建
   logs/
   certs/
 ```

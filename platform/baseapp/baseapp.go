@@ -64,7 +64,7 @@ type Route struct {
 
 // Module is one business feature module registered at startup.
 type Module struct {
-	// Name is a stable module identifier (for example "network" or "netbackup").
+	// Name is a stable module identifier (for example "inventory" or "billing").
 	Name string
 	// Permissions declares this module's RBAC entries. Use
 	// rbac.ReadWriteModule("devices", "设备管理") for the standard read/write pair.

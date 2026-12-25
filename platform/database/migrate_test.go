@@ -24,8 +24,8 @@ func TestMigrateAllRejectsDuplicateModulesBeforeCoreMigration(t *testing.T) {
 	db.SetMaxOpenConns(1)
 
 	err = MigrateAll(db, []Migration{
-		{Name: "network", FS: testMigrationFS("network_devices"), Dir: "migrations"},
-		{Name: " network ", FS: testMigrationFS("network_links"), Dir: "migrations"},
+		{Name: "billing", FS: testMigrationFS("billing_invoices"), Dir: "migrations"},
+		{Name: " billing ", FS: testMigrationFS("billing_links"), Dir: "migrations"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "重复注册") {
 		t.Fatalf("duplicate module migration not rejected: %v", err)
@@ -48,7 +48,7 @@ func TestMigrateAllIsolatesBusinessVersionTableAndIsIdempotent(t *testing.T) {
 	db.SetMaxOpenConns(1)
 
 	modules := []Migration{{
-		Name: "network", FS: testMigrationFS("network_devices"), Dir: "migrations",
+		Name: "billing", FS: testMigrationFS("billing_invoices"), Dir: "migrations",
 	}}
 	for i := 0; i < 2; i++ {
 		if err := MigrateAll(db, modules); err != nil {
@@ -56,14 +56,14 @@ func TestMigrateAllIsolatesBusinessVersionTableAndIsIdempotent(t *testing.T) {
 		}
 	}
 	var tables int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('goose_db_version','goose_network_db_version','network_devices')`).Scan(&tables); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('goose_db_version','goose_billing_db_version','billing_invoices')`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
 	if tables != 3 {
 		t.Fatalf("expected core version, module version and business tables, got %d", tables)
 	}
 	var moduleVersion int
-	if err := db.QueryRow(`SELECT MAX(version_id) FROM goose_network_db_version`).Scan(&moduleVersion); err != nil {
+	if err := db.QueryRow(`SELECT MAX(version_id) FROM goose_billing_db_version`).Scan(&moduleVersion); err != nil {
 		t.Fatal(err)
 	}
 	if moduleVersion != 1 {

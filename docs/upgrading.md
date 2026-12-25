@@ -2,7 +2,7 @@
 
 ## 1. 发布模型
 
-- Git 仓库：每个产品独立（`go-web-base`、`network`、`netbackup`、`baidu-face` 互不合并）。
+- Git 仓库：每个产品独立维护（Base 与各业务项目分别使用独立仓库，互不合并）。
 - Go Module：Base 模块路径为 `github.com/hezhengyue/go-web-base`；业务项目独立 Go Module。
 - 公共代码：只在 Base 维护一份；业务项目不复制 Base 公共实现。
 - Base 发布：通过 Git Tag/Release 发布正式语义化版本（`vMAJOR.MINOR.PATCH`）。

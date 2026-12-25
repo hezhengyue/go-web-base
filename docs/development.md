@@ -1,6 +1,6 @@
 # Base 开发规范
 
-这份文档只约束 `go-web-base` 的通用层。业务项目（人员档案、百度人脸、照片下载等）不要把业务表、业务 API 和特定网络信任策略塞回 Base。
+这份文档只约束 `go-web-base` 的通用层。业务项目不要把业务表、业务 API 和特定业务策略塞回 Base。
 
 ## 后台任务：统一走 worker.Runner
 
@@ -82,9 +82,9 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 
 ## 媒体文件与备份一致性
 
-### 公共契约（Face 等业务模块必须遵守）
+### 公共契约（使用媒体目录的业务模块必须遵守）
 
-`platform/media.Coordinator` 是 `data/media` 变更与备份快照的进程级协调器。`app` 只创建一次，同时注入 `settingsview` 和 `platform/backup`。所有会写 `data/media/` 的业务模块（包括以后 Face 的人脸照片）必须接收并复用这个**同一个** `*media.Coordinator`，不得在业务模块里调用 `media.NewCoordinator()`，也不得自己建文件锁或直接删除媒体文件。
+`platform/media.Coordinator` 是 `data/media` 变更与备份快照的进程级协调器。`app` 只创建一次，同时注入 `settingsview` 和 `platform/backup`。所有会写 `data/media/` 的业务模块必须接收并复用这个**同一个** `*media.Coordinator`，不得在业务模块里调用 `media.NewCoordinator()`，也不得自己建文件锁或直接删除媒体文件。
 
 - 新文件先写入：随机名 + `O_EXCL`，不覆盖已有文件。
 - 再更新数据库中的文件引用。
@@ -99,7 +99,7 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 
 Cookie 名带监听端口是为了同机多**进程**隔离；同一进程内的 `appstate` 快照与 worker、任务管理器、媒体协调器都是单例。`app.NewHandler` 每次调用都会重新绑定这份快照，因此不支持在同一进程里装配两个不同实例；装配本身串行化，检测到不同监听地址时会打警告。
 
-`settingsview` 是 Base 内的参考实现：保存 Logo/favicon 时在 `Mutate` 内完成写文件、写数据库、删旧文件。Face 接入时从 `app` 注入同一个 coordinator，不要复制这套锁。
+`settingsview` 是 Base 内的参考实现：保存 Logo/favicon 时在 `Mutate` 内完成写文件、写数据库、删旧文件。业务模块接入时从 `app` 注入同一个 coordinator，不要复制这套锁。
 
 媒体文件按不可变对象处理，更新顺序固定：
 
@@ -118,6 +118,6 @@ Cookie 名带监听端口是为了同机多**进程**隔离；同一进程内的
 
 ## 不要放进 Base
 
-百度人脸 API、人员档案表、人脸库清理、`source_image_url` 的特定来源白名单、照片命名和生命周期都属于业务项目。Base 只提供 `safepath`、上传限额、审计、任务状态、worker 生命周期等通用底座。
+具体业务 API、业务表、业务数据清理、特定来源白名单以及文件命名和生命周期都属于业务项目。Base 只提供 `safepath`、上传限额、审计、任务状态、worker 生命周期等通用底座。
 
-远程 URL 下载本身是合理业务需求；如果未来多个项目都需要，再单独设计可配置策略的通用 HTTP Fetcher，本次不要为单个项目把特定网络信任策略强塞进所有 Base 项目。
+远程 URL 下载本身是合理业务需求；如果未来多个项目都需要，再单独设计可配置策略的通用 HTTP Fetcher，不要把单个项目的特定信任策略强塞进所有 Base 项目。

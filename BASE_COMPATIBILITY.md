@@ -1,6 +1,6 @@
 # BASE_COMPATIBILITY.md
 
-> 业务项目（Network、NetBackup、Baidu-Face 等）各自维护一份兼容记录，引用 Base 正式版本；不要在业务仓库复制 Base 公共代码。本文件中的 Base 模块与兼容契约由 `go-web-base` 维护。
+> 接入 Base 的独立业务项目应各自维护一份兼容记录，引用 Base 正式版本；不要在业务仓库复制 Base 公共代码。本文件中的 Base 模块与兼容契约由 `go-web-base` 维护。
 
 ## 1. 基线信息
 
@@ -9,7 +9,7 @@
 | Base 模块路径 | `github.com/hezhengyue/go-web-base` |
 | 当前发布版本 | `v0.1.1`（包含 `v0.1.0` 之后的验收收尾修复；正式版本外部消费验证通过） |
 | 历史发布版本 | `v0.1.0`（Tag 指向提交 `f3f6cbe`，保留不变） |
-| 下游项目模块 | 示例：`github.com/hezhengyue/network` |
+| 下游项目模块 | 示例：`example.com/yourapp` |
 | 下游引用方式 | `require github.com/hezhengyue/go-web-base v0.1.1`；后续按实际发布的新 Tag 升级 |
 | 本地开发 replace | 仅限 `replace github.com/hezhengyue/go-web-base => ../go-web-base`，不得进入正式构建或发布 |
 | 外部接入文档 | `docs/integration.md` |

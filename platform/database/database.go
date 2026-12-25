@@ -204,7 +204,7 @@ func checkLegacyLayout(dataRoot string) error {
 }
 
 // Migration describes one business module migration set. Name must be a stable
-// lowercase identifier (for example "network" or "netbackup"); each module gets
+// lowercase identifier (for example "inventory" or "billing"); each module gets
 // its own goose version table, so business numbering never collides with Base
 // migrations or with another module when Base ships new migrations later.
 type Migration struct {

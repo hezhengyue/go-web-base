@@ -263,7 +263,7 @@ var (
 )
 
 // Configure 用「Base 内置设置 + 业务模块设置」重建进程设置目录。
-// 业务键建议使用模块前缀（例如 network.device_timeout），重复 key 会直接报错。
+// 业务键建议使用模块前缀（例如 inventory.device_timeout），重复 key 会直接报错。
 func Configure(extra ...Definition) error {
 	seen := make(map[string]bool, len(definitions)+len(extra))
 	for _, d := range definitions {

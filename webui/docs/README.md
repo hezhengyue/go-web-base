@@ -3,7 +3,7 @@
 本目录是 `go-web-base` 唯一维护的一套公共 UI 实现。它同时服务：
 
 - `go-web-base` 自身页面（通过 `platform/web/applayout` 做数据适配）；
-- 后续的 `baidu-face`、`netbackup-go`；
+- 后续接入的独立业务项目；
 - `webui/preview` 组件预览站。
 
 约束是硬性的：**一个仓库、一个 Go Module、一套 UI**。不允许新建 `go-web-ui` 仓库或第二个 Go Module，不允许业务项目复制 `webui` 里的 CSS、JavaScript、templ 或 Go 组件。
@@ -105,7 +105,7 @@ go test ./...
 | 路径 | 来源 | 说明 |
 | --- | --- | --- |
 | `/webui/static/` | `webui/static` | 公共 CSS、JS、htmx，由 `static.Handler()` 提供 |
-| `/app-static/` | 各项目自己的嵌入 FS | 业务专属资源，例如 `settings.js`、`baidu.css`、`backup.js`；公共 CSS 一律由 `webui/static` 提供 |
+| `/app-static/` | 各项目自己的嵌入 FS | 业务专属资源，例如 `settings.js`、`project.css`、`backup.js`；公共 CSS 一律由 `webui/static` 提供 |
 
 旧 `/static/` 路径已移除。
 
@@ -138,11 +138,11 @@ go test ./...
 @layouts.Shell(layouts.ShellProps{
     Title:       "设备列表",
     CurrentPath: r.URL.Path,
-    Site:        layouts.Site{Name: "百度人脸", HomeURL: "/"},
+    Site:        layouts.Site{Name: "示例应用", HomeURL: "/"},
     User:        &layouts.User{DisplayName: user.DisplayName, LogoutHref: "/logout"},
     Nav:         navGroups,
-    ExtraStyles: []assets.Style{{Href: "/app-static/baidu.css"}},
-    ExtraScripts: []assets.Script{{Src: "/app-static/baidu.js"}},
+    ExtraStyles: []assets.Style{{Href: "/app-static/project.css"}},
+    ExtraScripts: []assets.Script{{Src: "/app-static/project.js"}},
     Body:        body,
 })
 ```
@@ -257,19 +257,19 @@ templ listCard(rows []UserRow, q string, pageSize, page, totalPages int, canWrit
 
 `userTableHead` 输出 7 个 `<th>`，`userTableRows` 每一行也必须稳定输出 7 个 `<td>`（无写权限时操作列输出空单元格，而不是少一列）。
 
-### 6.2 baidu-face：BatchSelect + Pagination（人员列表）
+### 6.2 业务项目：BatchSelect + Pagination（成员列表）
 
 ```go
 templ PersonList(data PersonListData) {
     @components.PageHeader(components.PageHeaderProps{
-        Title: "人员管理", Description: "维护班级人员与照片。",
+        Title: "成员管理", Description: "维护成员信息与照片。",
     })
     @components.Card(components.CardProps{
         Body: personListCard(data),
     })
 }
 
-// 可写时 8 列：复选框 + 照片 + 姓名 + 身份证 + 班级 + 用户类型 + 更新时间 + 操作
+// 可写时 8 列：复选框 + 照片 + 姓名 + 编号 + 分组 + 成员类型 + 更新时间 + 操作
 // 只读时 7 列：去掉复选框列
 func personColumnCount(canWrite bool) int {
     if canWrite {
@@ -307,7 +307,7 @@ templ personTableHead(canWrite bool) {
                 @components.BatchSelectAll(components.BatchSelectAllProps{For: "persons-batch", Label: "全选本页"})
             </th>
         }
-        <th>照片</th><th>姓名</th><th>身份证</th><th>班级</th><th>用户类型</th><th>更新时间</th><th>操作</th>
+        <th>照片</th><th>姓名</th><th>编号</th><th>分组</th><th>成员类型</th><th>更新时间</th><th>操作</th>
     </tr>
 }
 
@@ -323,9 +323,9 @@ templ personTableRows(rows []PersonRow, canWrite bool) {
             }
             <td class="ui-photo"><img src={ row.PhotoURL } alt={ row.Name }/></td>
             <td>{ row.Name }</td>
-            <td><code>{ row.IDCard }</code></td>
-            <td>{ row.ClassName }</td>
-            <td>{ row.UserTypeLabel }</td>
+            <td><code>{ row.Code }</code></td>
+            <td>{ row.GroupName }</td>
+            <td>{ row.TypeLabel }</td>
             <td class="nowrap">{ row.UpdatedAt }</td>
             <td><a class="btn secondary" href={ templ.URL("/persons/" + row.ID) }>查看</a></td>
         </tr>
@@ -336,12 +336,12 @@ templ personTableRows(rows []PersonRow, canWrite bool) {
 
 关键点：表头与数据行全部由 `canWrite` 推导，空行 `colspan` 由表头自动得出。照片列必须真实输出 `<td>`，不能只在表头写“照片”。`ListFooter` 位于列表卡片内、表格下方，左侧批量操作、右侧分页。
 
-### 6.3 netbackup-go：ListToolbar + FormLayout（策略编辑）
+### 6.3 业务项目：ListToolbar + FormLayout（策略编辑）
 
 ```go
 templ PolicyEditPage(data PolicyEditData) {
     @components.PageHeader(components.PageHeaderProps{
-        Title: "新建备份策略", Description: "配置数据源、周期与保留策略。",
+        Title: "新建同步策略", Description: "配置数据源、执行周期与并发数量。",
     })
     @components.ListToolbar(components.ListToolbarProps{
         Title: "策略配置", CountText: "共 3 项", Actions: policyToolbarActions(),
@@ -354,7 +354,7 @@ templ PolicyEditPage(data PolicyEditData) {
             Errors:     data.Errors,
             Body:       policyFormBody(data),
             Footer: components.FormFooter(components.FormFooterProps{
-                Title: "保存策略", Hint: "保存后下次调度生效。", SubmitLabel: "保存", CancelHref: "/policies",
+                Title: "保存策略", Hint: "保存后下次执行生效。", SubmitLabel: "保存", CancelHref: "/policies",
             }),
         }),
     })
@@ -374,8 +374,8 @@ templ policyBasicFields(data PolicyEditData) {
             Control: policyNameInput(data),
         })
         @components.FormField(components.FormFieldProps{
-            Label: "保留天数", For: "policy-retention", Optional: true,
-            Control: policyRetentionInput(data),
+            Label: "并发数", For: "policy-concurrency", Optional: true,
+            Control: policyConcurrencyInput(data),
         })
     </div>
 }
@@ -424,11 +424,11 @@ func (h *PageHandler) List(w http.ResponseWriter, r *http.Request) {
     page := layouts.Shell(layouts.ShellProps{
         Title:        "人员管理",
         CurrentPath:  r.URL.Path,
-        Site:         layouts.Site{Name: "baidu-face", HomeURL: "/persons"},
+        Site:         layouts.Site{Name: "示例应用", HomeURL: "/members"},
         User:         currentUser(r),
         Nav:          nav.Groups,
-        ExtraStyles:  []assets.Style{{Href: "/app-static/baidu.css"}},
-        ExtraScripts: []assets.Script{{Src: "/app-static/baidu.js"}},
+        ExtraStyles:  []assets.Style{{Href: "/app-static/project.css"}},
+        ExtraScripts: []assets.Script{{Src: "/app-static/project.js"}},
         Body:         body,
     })
     page.Render(r.Context(), w)
@@ -530,7 +530,7 @@ go test ./...
 
 ## 9. 本轮范围与后续迁移
 
-本轮只修改 `go-web-base`；`baidu-face`、`netbackup-go` 未改动。后续迁移业务项目时：
+本轮只修改 `go-web-base`，未改动任何下游业务项目。后续迁移业务项目时：
 
 1. 业务项目 `go.mod` 在 Base 正式发布后引用 `github.com/hezhengyue/go-web-base` 的实际版本 Tag；
 2. 删除各自的本地 layout/table/batch/pagination 实现；

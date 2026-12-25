@@ -17,29 +17,29 @@ func TestValidateOptionsRejectsInvalidAppIDAndDuplicateModules(t *testing.T) {
 	if err := validateOptions(Options{AppID: "Bad ID"}); err == nil {
 		t.Fatal("expected invalid AppID error")
 	}
-	err := validateOptions(Options{AppID: "network", Modules: []Module{{Name: "a"}, {Name: "a"}}})
+	err := validateOptions(Options{AppID: "inventory", Modules: []Module{{Name: "a"}, {Name: "a"}}})
 	if err == nil || !strings.Contains(err.Error(), "重复") {
 		t.Fatalf("duplicate module err = %v", err)
 	}
 }
 
 func TestServiceMetadataIndependentProducts(t *testing.T) {
-	net, err := ServiceMetadata(Options{AppID: "network", DisplayName: "Network"})
+	first, err := ServiceMetadata(Options{AppID: "inventory", DisplayName: "Inventory"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	face, err := ServiceMetadata(Options{AppID: "baidu-face", DisplayName: "Baidu Face"})
+	second, err := ServiceMetadata(Options{AppID: "billing-center", DisplayName: "Billing Center"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if net.Name == face.Name || net.LinuxUser == face.LinuxUser {
-		t.Fatalf("service identity collided: %+v vs %+v", net, face)
+	if first.Name == second.Name || first.LinuxUser == second.LinuxUser {
+		t.Fatalf("service identity collided: %+v vs %+v", first, second)
 	}
-	if net.Name != "network" || net.DisplayName != "Network" {
-		t.Fatalf("unexpected network metadata: %+v", net)
+	if first.Name != "inventory" || first.DisplayName != "Inventory" {
+		t.Fatalf("unexpected inventory metadata: %+v", first)
 	}
-	if face.Name != "baidu-face" || face.LinuxUser != "baidu_face" {
-		t.Fatalf("unexpected face metadata: %+v", face)
+	if second.Name != "billing-center" || second.LinuxUser != "billing_center" {
+		t.Fatalf("unexpected billing metadata: %+v", second)
 	}
 }
 

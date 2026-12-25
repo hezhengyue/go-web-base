@@ -1,6 +1,6 @@
 # Base 外部项目接入指南
 
-本文面向 `network`、`netbackup`、`baidu-face` 等独立业务项目，说明如何通过正式 Go Module 依赖使用 `go-web-base`。
+本文面向需要接入 `go-web-base` 的独立业务项目，说明如何通过正式 Go Module 依赖使用 Base 公共能力。
 
 ## 0. 当前发布状态
 
@@ -22,7 +22,7 @@ github.com/hezhengyue/go-web-base
 业务项目 `go.mod`：
 
 ```go
-module github.com/hezhengyue/network
+module example.com/yourapp
 
 go 1.26.0
 
@@ -50,8 +50,8 @@ if err != nil {
 }
 
 app, err := baseapp.Open(cfg, baseapp.Options{
-    AppID:       "network",
-    DisplayName: "Network",
+    AppID:       "demo-app",
+    DisplayName: "Demo App",
     Modules:     Modules(), // 本项目模块定义
 })
 if err != nil {
@@ -86,7 +86,7 @@ var migrationFS embed.FS
 
 func Modules() []baseapp.Module {
     return []baseapp.Module{{
-        Name:        "network",
+        Name:        "demoapp",
         Permissions: []rbac.Module{
             rbac.ReadWriteModule("devices", "设备管理"),
         },
@@ -97,9 +97,9 @@ func Modules() []baseapp.Module {
             {Pattern: "GET /admin/devices", Guard: baseapp.GuardPermission, Permission: "devices:read", Handler: http.HandlerFunc(devicesPage)},
             {Pattern: "POST /admin/devices/sync", Guard: baseapp.GuardPermission, Permission: "devices:write", Handler: http.HandlerFunc(devicesSync)},
         },
-        Migrations: []database.Migration{{Name: "network", FS: migrationFS, Dir: "migrations"}},
+        Migrations: []database.Migration{{Name: "demoapp", FS: migrationFS, Dir: "migrations"}},
         Settings: []settings.Definition{{
-            Key: "network.device_timeout", Label: "设备超时（秒）", Kind: settings.KindInt,
+            Key: "demoapp.device_timeout", Label: "设备超时（秒）", Kind: settings.KindInt,
             Min: 1, Max: 300, Default: "30", Group: "业务设置",
         }},
         AuditDetailKeys: []string{"device_id", "job_name"},
@@ -126,7 +126,7 @@ func devicesSync(w http.ResponseWriter, r *http.Request) {
     s := ctxutil.Session(r.Context())
 
     task, _, err := app.Tasks().Submit(r.Context(), taskcenter.StartRequest{
-        Module: "network", Type: "device_sync", Title: "同步设备",
+        Module: "demoapp", Type: "device_sync", Title: "同步设备",
         OwnerID: s.UserID, OwnerName: s.Username, Total: 1,
     }, func(ctx context.Context, h *taskcenter.Handle) error {
         if err := h.Stage("sync", "开始同步"); err != nil {
@@ -141,7 +141,7 @@ func devicesSync(w http.ResponseWriter, r *http.Request) {
         return
     }
     _ = app.Audit().Record(r.Context(), audit.Event{
-        EventType: audit.EventDataChange, Module: "network", Action: "sync",
+        EventType: audit.EventDataChange, Module: "demoapp", Action: "sync",
         Outcome: audit.OutcomeSuccess, ActorID: s.UserID, ActorName: s.Username,
         TargetType: "task", TargetID: task.ID,
         Detail: map[string]any{"device_id": "sw-1", "job_name": task.Title},
@@ -169,7 +169,7 @@ _ = page.Render(r.Context(), w)
 
 - 每个项目运行独立进程、使用自己应用目录下的 SQLite 数据库文件，不与其他产品共用数据库。
 - Base 核心表：`users`、`roles`、`role_permissions`、`user_roles`、`sessions`、`audit_logs`、`app_settings`、`task_center_tasks`、`task_center_events`、`goose_db_version`。
-- 业务表只由业务迁移创建和修改，使用模块前缀，例如 `network_devices`、`netbackup_jobs`、`face_persons`。
+- 业务表只由业务迁移创建和修改，使用模块前缀，例如 `demoapp_devices`、`demoapp_jobs`、`demoapp_records`。
 - 业务迁移不得 `ALTER/DROP` Base 核心表；业务表不要用外键直接引用 `users` 等核心表，避免 Base 删除用户时被阻塞，可保存操作者 ID/名称快照。
 - 业务模块必须复用 `Runtime.DB()` 的同一个连接池，不要自己打开第二个 SQLite 连接池。
 
@@ -179,8 +179,7 @@ _ = page.Render(r.Context(), w)
 
 ```go
 meta, err := baseapp.ServiceMetadata(opts)
-// network -> 服务名 network, Linux 账号 network
-// baidu-face -> 服务名 baidu-face, Linux 账号 baidu_face
+// demo-app -> 服务名 demo-app, Linux 账号 demo_app
 osCfg := service.OSConfigFor(cfg, meta)
 ```
 

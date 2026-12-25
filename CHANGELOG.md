@@ -88,5 +88,5 @@
 ### 文档
 
 - 新增 `docs/task-center.md`：公共 API、状态机、接入方式、测试记录与已知限制。
-- 新增 `BASE_COMPATIBILITY.md` 示例：下游项目兼容契约、版本引用策略与 NetBackup `internal/platform` 同步清单。
+- 新增 `BASE_COMPATIBILITY.md` 示例：下游项目兼容契约、版本引用策略与业务项目同步清单。
 - 更新 `README.md`、`docs/development.md`、`docs/import-export.md` 与 `webui/docs/README.md` 中的任务说明。

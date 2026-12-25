@@ -45,7 +45,7 @@ var contentTypes = map[string]string{
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,80}$`)
 
 // Dir 返回品牌资源目录。媒体文件统一放在 data/media/ 下，以后新增的图片
-// 类型（例如人员照片）按用途建子目录，不要再散落到 data/ 根。
+// 类型（例如业务上传的图片）按用途建子目录，不要再散落到 data/ 根。
 func Dir(appDir string) string { return filepath.Join(appDir, "data", "media", "branding") }
 
 // ValidName 判断文件名是否可以安全地拼接进目录、并对外提供下载。

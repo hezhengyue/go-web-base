@@ -33,7 +33,7 @@
 | `platform/taskcenter` | `Manager`、`Handle`、`Runner`、`StartRequest`、`Snapshot`、`Event`；`Submit`/`Get`/`List`/`Events`/`RequestCancel`/`Delete`/`RecoverInterrupted`/`PurgeExpired` |
 | `platform/worker` | 后台 worker 生命周期与 `Runner` 实现 |
 | `platform/backup` | 系统级备份存储/快照/恢复（与业务备份概念分离） |
-| `platform/media` | 媒体协调器（Face 等媒体写入应复用同一语义） |
+| `platform/media` | 媒体协调器（业务模块写入公共媒体目录时应复用同一语义） |
 | `platform/mail` | SMTP 配置与发送；`platform/mail/mailtest` 为测试替身 |
 | `platform/csvx` / `platform/csvschema` | CSV 文件处理层与字段定义层 |
 | `platform/safepath` | 安全路径/文件打开校验 |
