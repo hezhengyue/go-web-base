@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/security"
 )
 
 // 审计明细白名单要覆盖系统维护与口令生命周期字段，否则 BuildDetail 会

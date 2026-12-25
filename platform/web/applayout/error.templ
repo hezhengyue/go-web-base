@@ -1,0 +1,40 @@
+package applayout
+
+import (
+	"net/http"
+
+	templpkg "github.com/a-h/templ"
+	"github.com/hezhengyue/go-web-base/platform/session"
+	"github.com/hezhengyue/go-web-base/webui/components"
+)
+
+templ ErrorContent(title, description string) {
+	@components.PageHeader(components.PageHeaderProps{
+		Title:       title,
+		Description: description,
+	})
+	@components.EmptyState(components.EmptyStateProps{
+		Title:       title,
+		Description: description,
+		Actions:     errorHomeAction(),
+	})
+}
+
+templ errorHomeAction() {
+	<a class="ui-btn" href="/">返回首页</a>
+}
+
+// ErrorPage builds a full-page error using Shell + PageHeader + EmptyState.
+// Dialog is intentionally not used for ordinary page errors.
+func ErrorPage(status int, message string) templpkg.Component {
+	title := "操作未完成"
+	switch status {
+	case http.StatusForbidden:
+		title = "没有权限"
+	case http.StatusNotFound:
+		title = "页面不存在"
+	case http.StatusServiceUnavailable:
+		title = "服务暂时不可用"
+	}
+	return Page(title, "", session.SessionInfo{}, ErrorContent(title, message))
+}

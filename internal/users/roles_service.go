@@ -9,10 +9,10 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/your-org/go-web-base/internal/platform/audit"
-	"github.com/your-org/go-web-base/internal/platform/dberr"
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/audit"
+	"github.com/hezhengyue/go-web-base/platform/dberr"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
 )
 
 // RoleInput 是创建/修改角色所需的数据。
@@ -75,7 +75,7 @@ func CreateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if err := grantPermissions(ctx, qt, id, perms); err != nil {
 		return 0, err
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventDataChange, Module: "roles", Action: "create", Outcome: audit.OutcomeSuccess,
 		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
 		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
@@ -145,7 +145,7 @@ func UpdateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if err := grantPermissions(ctx, qt, roleID, perms); err != nil {
 		return err
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventDataChange, Module: "roles", Action: "update", Outcome: audit.OutcomeSuccess,
 		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
 		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
@@ -195,7 +195,7 @@ func DeleteRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if err := qt.DeleteRole(ctx, roleID); err != nil {
 		return fmt.Errorf("delete role: %w", err)
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventDataChange, Module: "roles", Action: "delete", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,

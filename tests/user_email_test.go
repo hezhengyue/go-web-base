@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
 )
 
 // 邮箱在服务层统一规范化（去空白 + 小写）；空邮箱不占用唯一索引。

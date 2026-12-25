@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/webui/static"
+	"github.com/hezhengyue/go-web-base/webui/static"
 )
 
 func previewRequest(t *testing.T, method, target string) *httptest.ResponseRecorder {

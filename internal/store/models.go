@@ -55,6 +55,38 @@ type Session struct {
 	LastSeenAt int64
 }
 
+type TaskCenterEvent struct {
+	ID        int64
+	TaskID    string
+	EventType string
+	Stage     string
+	Message   string
+	CreatedAt int64
+}
+
+type TaskCenterTask struct {
+	ID                string
+	Module            string
+	TaskType          string
+	Title             string
+	OwnerID           int64
+	OwnerName         string
+	Status            string
+	Total             int64
+	Done              int64
+	Stats             string
+	Errors            string
+	ErrorTotal        int64
+	IdempotencyKey    string
+	Message           string
+	CancelReason      string
+	CreatedAt         int64
+	UpdatedAt         int64
+	StartedAt         sql.NullInt64
+	FinishedAt        sql.NullInt64
+	CancelRequestedAt sql.NullInt64
+}
+
 type User struct {
 	ID                  int64
 	Username            string

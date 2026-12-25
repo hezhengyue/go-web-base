@@ -12,14 +12,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/your-org/go-web-base/internal/platform/ctxutil"
-	"github.com/your-org/go-web-base/internal/web/applayout"
-	"github.com/your-org/go-web-base/internal/web/flash"
-	"github.com/your-org/go-web-base/internal/web/httpx"
-	"github.com/your-org/go-web-base/internal/web/routes"
-	"github.com/your-org/go-web-base/internal/web/taskview"
-	"github.com/your-org/go-web-base/pkg/taskcenter"
-	"github.com/your-org/go-web-base/webui/components"
+	"github.com/hezhengyue/go-web-base/platform/ctxutil"
+	"github.com/hezhengyue/go-web-base/platform/taskcenter"
+	"github.com/hezhengyue/go-web-base/platform/web/applayout"
+	"github.com/hezhengyue/go-web-base/platform/web/flash"
+	"github.com/hezhengyue/go-web-base/platform/web/httpx"
+	"github.com/hezhengyue/go-web-base/platform/web/routes"
+	"github.com/hezhengyue/go-web-base/platform/web/taskview"
+	"github.com/hezhengyue/go-web-base/webui/components"
 )
 
 const defaultPageSize = 20

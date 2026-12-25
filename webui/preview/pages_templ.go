@@ -14,7 +14,7 @@ import (
 	"strconv"
 
 	templpkg "github.com/a-h/templ"
-	"github.com/your-org/go-web-base/webui/components"
+	"github.com/hezhengyue/go-web-base/webui/components"
 )
 
 func PreviewPage(data PreviewData) templ.Component {

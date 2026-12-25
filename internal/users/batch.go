@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/your-org/go-web-base/internal/platform/dberr"
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/dberr"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
 )
 
 // ErrBatchSuperAdmin 表示批量选择中包含内置超级管理员账号。

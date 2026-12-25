@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/audit"
-	"github.com/your-org/go-web-base/internal/platform/csvx"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/web/httpx"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/audit"
+	"github.com/hezhengyue/go-web-base/platform/csvx"
+	"github.com/hezhengyue/go-web-base/platform/web/httpx"
 )
 
 // usersExportMaxRows 与审计导出对齐：给筛选条件留出收窄空间，避免把全量用户

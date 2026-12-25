@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/mail"
+	"github.com/hezhengyue/go-web-base/platform/mail"
 )
 
 // InviteSender 用一份固定的 SMTP 配置投递开通邮件。配置在导入开始时快照，

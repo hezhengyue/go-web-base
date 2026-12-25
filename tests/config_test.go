@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/config"
+	"github.com/hezhengyue/go-web-base/platform/config"
 )
 
 func TestConfigValid(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/security"
 )
 
 func TestLoginIPWhitelist(t *testing.T) {

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
+	"github.com/hezhengyue/go-web-base/platform/security"
 )
 
 var csrfField = regexp.MustCompile(`name="_csrf" value="([^"]+)"`)

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/app"
+	"github.com/hezhengyue/go-web-base/internal/app"
 )
 
 // Opening the archive must happen before the success audit: injecting an

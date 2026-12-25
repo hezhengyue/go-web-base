@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
 )
 
 // 服务层自身也必须校验 users:write：路由层挂了中间件不代表服务层安全，

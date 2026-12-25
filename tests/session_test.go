@@ -7,16 +7,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/platform/session"
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/session"
 )
 
 func TestSessionCreateResolveAndStorage(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
@@ -54,7 +54,7 @@ func TestSessionCreateResolveAndStorage(t *testing.T) {
 	if sm.CookieName() != "goweb_session" {
 		t.Fatalf("unexpected dev cookie name: %s", sm.CookieName())
 	}
-	secure := session.New(q, db, cfg.SessionTTL, true, "")
+	secure := session.New(db, cfg.SessionTTL, true, "")
 	if secure.CookieName() != "__Host-goweb_session" {
 		t.Fatalf("unexpected secure cookie name: %s", secure.CookieName())
 	}
@@ -65,7 +65,7 @@ func TestDeleteStaleSessionsReclaimsIdleUnbounded(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestDeleteStaleSessionsFallsBackToCreatedAt(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestTouchSessionNeverMovesLastSeenBackwards(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestSessionTouchFailureReturnsBackendError(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestDeleteStaleSessionsHonoursIdleGrace(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +262,7 @@ func TestSessionNotFoundAndExpiry(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestSessionRevokeAndBackendError(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -322,7 +322,7 @@ func TestDeleteStaleSessionsReclaimsWhenTimeoutsDisabled(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
@@ -364,7 +364,7 @@ func TestGetSessionRejectsBeyondMaxLifetime(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)

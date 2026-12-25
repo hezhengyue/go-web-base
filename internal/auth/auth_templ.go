@@ -9,7 +9,7 @@ package auth
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
-import "github.com/your-org/go-web-base/webui/components"
+import "github.com/hezhengyue/go-web-base/webui/components"
 
 // Login 渲染登录页。
 func Login(csrf string, message string) templ.Component {

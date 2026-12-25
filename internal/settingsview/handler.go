@@ -12,18 +12,18 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/your-org/go-web-base/internal/platform/ctxutil"
-	"github.com/your-org/go-web-base/internal/platform/mail"
-	"github.com/your-org/go-web-base/internal/platform/media"
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/platform/settings"
-	"github.com/your-org/go-web-base/internal/platform/timeouts"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/web/applayout"
-	"github.com/your-org/go-web-base/internal/web/branding"
-	"github.com/your-org/go-web-base/internal/web/flash"
-	"github.com/your-org/go-web-base/internal/web/httpx"
-	"github.com/your-org/go-web-base/internal/web/routes"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/ctxutil"
+	"github.com/hezhengyue/go-web-base/platform/mail"
+	"github.com/hezhengyue/go-web-base/platform/media"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/settings"
+	"github.com/hezhengyue/go-web-base/platform/timeouts"
+	"github.com/hezhengyue/go-web-base/platform/web/applayout"
+	"github.com/hezhengyue/go-web-base/platform/web/branding"
+	"github.com/hezhengyue/go-web-base/platform/web/flash"
+	"github.com/hezhengyue/go-web-base/platform/web/httpx"
+	"github.com/hezhengyue/go-web-base/platform/web/routes"
 )
 
 // mailTestTimeout 取自 timeouts.MailTest：路由层把 request context 放宽到
@@ -283,7 +283,7 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request) {
 			saved = append(saved, name)
 		}
 
-		if _, err := settings.Update(r.Context(), h.db, h.q, h.log, values, h.actor(r)); err != nil {
+		if _, err := settings.Update(r.Context(), h.db, h.log, values, h.actor(r)); err != nil {
 			// 设置没写进去就把刚落的文件删掉，别留下孤儿文件。
 			cleanup()
 			return err
@@ -334,7 +334,7 @@ func (h *Handler) reset(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		oldLogo, oldFavicon := current["site_logo"], current["site_favicon"]
-		if _, err := settings.ResetDefaults(r.Context(), h.db, h.q, h.log, h.actor(r)); err != nil {
+		if _, err := settings.ResetDefaults(r.Context(), h.db, h.log, h.actor(r)); err != nil {
 			return err
 		}
 		branding.Remove(h.brandDir, oldLogo)

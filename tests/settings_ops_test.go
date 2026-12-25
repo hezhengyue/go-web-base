@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/platform/session"
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/session"
 )
 
 // 会话总时限设成 0 时不写绝对截止时间，Cookie 也退化成浏览器会话 Cookie；
@@ -22,7 +22,7 @@ func TestSessionTotalLimitConfigurable(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
@@ -74,7 +74,7 @@ func TestMaxSessionsPerUserPrunesOldest(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	sm.SetLimits(session.Limits{TotalTTL: cfg.SessionTTL, MaxSessions: 2})
 
 	user, err := q.GetUserByUsername(ctx, "admin")
@@ -123,7 +123,7 @@ func TestMaxSessionsPerUserConcurrent(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	sm.SetLimits(session.Limits{TotalTTL: cfg.SessionTTL, MaxSessions: 2})
 
 	user, err := q.GetUserByUsername(ctx, "admin")
@@ -167,7 +167,7 @@ func TestMaxSessionsPruneFailureAbortsCreate(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, "")
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, "")
 	sm.SetLimits(session.Limits{TotalTTL: cfg.SessionTTL, MaxSessions: 2})
 
 	user, err := q.GetUserByUsername(ctx, "admin")

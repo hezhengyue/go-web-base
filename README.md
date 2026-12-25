@@ -1,6 +1,18 @@
 # GoWeb
 
-单文件 Go Web 基础模板：`net/http` + SQLite（无 CGO）+ SQLC + Goose + templ + htmx。一个程序同时承担前台运行、Windows 服务、Linux systemd 服务和离线管理命令，不再依赖 WinSW、安装脚本或外部证书工具。
+单文件 Go Web 基础平台：`net/http` + SQLite（无 CGO）+ SQLC + Goose + templ + htmx。一个程序同时承担前台运行、Windows 服务、Linux systemd 服务和离线管理命令，不再依赖 WinSW、安装脚本或外部证书工具。
+
+## 作为公共基础平台使用
+
+`go-web-base` 也可以作为独立 Go Module `github.com/hezhengyue/go-web-base` 被其他独立业务项目（Network、NetBackup、Baidu-Face 等）引用。业务项目只需要调用 `platform/baseapp.Open` 并注册自己的权限、菜单、路由、设置和数据库迁移，即可复用 Base 的登录、Session、用户、角色/RBAC、审计、设置、系统备份、任务中心、CSV、TLS、邮件和公共 UI。
+
+- 接入方式与示例：`docs/integration.md`
+- 公共 API 清单：`docs/api.md`
+- 版本与自动更新：`docs/upgrading.md`
+- 外部独立模块示例：`examples/externalapp`
+- 下游兼容契约：`BASE_COMPATIBILITY.md`
+
+Base 独立运行方式（`cmd/server`、`make build`、服务安装等）保持不变。
 
 ## 一分钟运行
 
@@ -202,7 +214,7 @@ make check-release     # 发布检查：go.mod 不得仍为占位模块路径
 
 `sqlc` / `templ` 生成物（`internal/store/*.sql.go`、`*_templ.go`）随源码提交；`make test` 在工具可用时会重新生成一次并比较内容，防止源文件改了、生成物没跟上。`webui/preview` 的 8 条 Playwright 用例不在 `make test` 链里（需要 Node 与浏览器），用 `make test-ui` 单独运行。
 
-正式发布前把 `go.mod` 里的占位路径 `github.com/your-org/go-web-base` 替换为真实仓库地址，并同步替换所有导入路径；`make check-release` 会拦住未替换的发布。
+正式发布前把 `go.mod` 里的占位路径 `github.com/hezhengyue/go-web-base` 替换为真实仓库地址，并同步替换所有导入路径；`make check-release` 会拦住未替换的发布。
 
 > Windows 上若 `go test` 报 `fork/exec ...\xxx.test.exe: Access is denied`，
 > 是系统策略禁止执行 `%TEMP%` 下刚生成的测试程序，与代码无关。把 Go 的临时

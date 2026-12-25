@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/store"
 )
 
 // 审计保留只接受 180–3650；低于下限的提交被拒，合法值落库。

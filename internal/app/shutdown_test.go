@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/config"
-	"github.com/your-org/go-web-base/internal/platform/database"
-	"github.com/your-org/go-web-base/internal/platform/worker"
+	"github.com/hezhengyue/go-web-base/platform/config"
+	"github.com/hezhengyue/go-web-base/platform/database"
+	"github.com/hezhengyue/go-web-base/platform/worker"
 )
 
 // 收到停止信号时 runCtx 会立刻 Done。若 BaseContext 返回 runCtx，所有在途

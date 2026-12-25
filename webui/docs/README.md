@@ -71,16 +71,16 @@ internal/web/applayout ──► webui/layouts + webui/components
 internal/业务包  ──► webui/components
 ```
 
-`webui` **只允许依赖标准库和 `github.com/a-h/templ`**，不得导入 `internal/...` 或任何业务包。`go list -deps ./webui/...` 的非标准库闭包只应包含 `github.com/a-h/templ` 和 `github.com/your-org/go-web-base/webui/...`。
+`webui` **只允许依赖标准库和 `github.com/a-h/templ`**，不得导入 `internal/...` 或任何业务包。`go list -deps ./webui/...` 的非标准库闭包只应包含 `github.com/a-h/templ` 和 `github.com/hezhengyue/go-web-base/webui/...`。
 
 ## 2. 一个 Go Module 的取舍
 
-模块路径已统一为 `github.com/your-org/go-web-base`。正式发布前，需要把 `go.mod` 里的占位路径替换成真实 Git 仓库地址（例如 `github.com/你的组织/go-web-base`），并同步替换仓库内导入路径。
+模块路径已统一为 `github.com/hezhengyue/go-web-base`。正式发布前，需要把 `go.mod` 里的占位路径替换成真实 Git 仓库地址（例如 `github.com/你的组织/go-web-base`），并同步替换仓库内导入路径。
 
 业务项目只导入：
 
 ```go
-import "github.com/your-org/go-web-base/webui/components"
+import "github.com/hezhengyue/go-web-base/webui/components"
 ```
 
 编译时只会编译 `webui/...` 及其依赖，**不会**把 `internal/platform/database`、认证、服务启动等 Base 业务代码编进业务程序。但 Go 的最小版本选择仍然读取根 `go.mod`，所以外部项目的 `go list -m all` 会看到根模块的其他依赖（如 sqlite、goose、service）。这是单仓库、单模块必须接受的取舍。
@@ -218,7 +218,7 @@ import (
     "net/url"
     "strconv"
 
-    "github.com/your-org/go-web-base/webui/components"
+    "github.com/hezhengyue/go-web-base/webui/components"
 )
 
 templ List(rows []UserRow, q string, pageSize, page, totalPages int, canWrite bool) {
@@ -502,7 +502,7 @@ npx --yes -p @playwright/test playwright test
 
 ## 8. 外部 Go Module 引用验证
 
-已用临时外部模块（`replace github.com/your-org/go-web-base => 本地路径`）验证：
+已用临时外部模块（`replace github.com/hezhengyue/go-web-base => 本地路径`）验证：
 
 ```bash
 go mod tidy
@@ -516,7 +516,7 @@ go list -deps -test ./...
 正式发布后业务项目升级方式：
 
 ```bash
-go get github.com/your-org/go-web-base@v0.5.0
+go get github.com/hezhengyue/go-web-base@v0.5.0
 go mod tidy
 go test ./...
 ```

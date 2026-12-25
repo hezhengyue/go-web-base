@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
 )
 
 // 登录后的落地页是个人中心；任何已登录用户都能进，但看不到系统管理入口。

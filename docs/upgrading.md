@@ -1,0 +1,79 @@
+# Base 版本、升级与自动更新说明
+
+## 1. 发布模型
+
+- Git 仓库：每个产品独立（`go-web-base`、`network`、`netbackup`、`baidu-face` 互不合并）。
+- Go Module：Base 模块路径为 `github.com/hezhengyue/go-web-base`；业务项目独立 Go Module。
+- 公共代码：只在 Base 维护一份；业务项目不复制 Base 公共实现。
+- Base 发布：通过 Git Tag/Release 发布正式语义化版本（`vMAJOR.MINOR.PATCH`）。
+- 业务项目通过 `go.mod` 引用正式版本：
+
+```go
+require github.com/hezhengyue/go-web-base v0.1.0
+```
+
+## 2. Base 发布前检查
+
+1. 确认 `go.mod` 模块路径为 `github.com/hezhengyue/go-web-base`。
+2. 运行 `make check-release`、`gofmt`、`go vet ./...`、`go test ./...`、`go build ./...`、`make check-generated`。
+3. 运行 `make test-external`（独立外部模块消费测试）。
+4. 更新 `CHANGELOG.md`，在 GitHub 创建 Tag/Release；安全修复在 Release 说明与 GitHub Security Advisory 标注。
+5. 不在 Base 仓库中合并任何业务项目代码。
+
+> 当前工作仅完成本地改造与验证，未 push、未打 Tag；由维护者确认后执行发布。
+
+## 3. 业务项目升级流程
+
+Base 发新版本后，业务项目按以下顺序升级：
+
+1. Dependabot（或人工）检查 `go.mod` 中 `github.com/hezhengyue/go-web-base` 新版本并创建 PR。
+2. CI 自动运行：编译、单元测试、公共功能回归测试、权限检查、业务迁移测试、依赖漏洞扫描。
+3. 检查通过后合并 PR，重新编译、独立打包、独立部署。
+4. **只发布新 Base 版本不会改变正在运行业务项目的二进制**；必须升级依赖、重新构建并部署才真正获得修复。
+
+### Dependabot 配置（每个业务仓库）
+
+```yaml
+# .github/dependabot.yml
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: daily
+```
+
+由于 Base 是私有仓库，业务仓库的 Dependabot 与 CI 需要能读取 `github.com/hezhengyue/go-web-base`：配置 `GOPRIVATE=github.com/hezhengyue/*`，并在 GitHub Actions 中使用可读私有仓库的 `GITHUB_TOKEN`（或只读 deploy key）。如果 Dependabot 对私有 Go 依赖无法自动创建 PR，可退化为人工升级 + 定时任务/脚本检查：
+
+```bash
+go list -m -u github.com/hezhengyue/go-web-base
+```
+
+这是标准 Go Module + Git Tag + Dependabot + CI 方案，不引入自研更新管理系统。
+
+### 业务 CI 最低检查
+
+```yaml
+env:
+  GOPRIVATE: github.com/hezhengyue/*
+steps:
+  - run: go build ./...
+  - run: go test ./... -count=1
+  - run: go vet ./...
+  - run: go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck ./...
+```
+
+业务项目自身还应覆盖：登录/权限回归、业务迁移从旧版本升级、独立 Windows/Linux 构建、独立打包部署检查。
+
+## 4. 版本兼容策略
+
+- `v0.x`：公共 API 仍在稳定过程中；破坏兼容变更提升次版本并在 `CHANGELOG.md` / Release 写明迁移方法。
+- `v1.0.0` 起遵循 SemVer：兼容新增升 patch/minor，破坏性变更加主版本。
+- 公共 API 不得导出 Base `internal/*` 类型；内部实现可自由调整。
+- 业务数据库迁移与 Base 核心迁移分表跟踪（Base 使用 `goose_db_version`，业务使用 `goose_<module>_db_version`）。
+
+## 5. 安全更新
+
+- Base 安全修复优先通过 GitHub Security Advisory / Release 通知；修复版本使用 patch 或明确的高优先级版本。
+- 下游项目收到安全升级 PR 时优先合并、优先构建与部署。
+- 业务项目不得复制 Base 代码后自行长期维护，避免安全修复遗漏。

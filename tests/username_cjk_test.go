@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
 )
 
 // 中文用户名要能建号、能登录、能在页面上原样显示：

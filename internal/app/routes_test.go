@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/web/routes"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
+	"github.com/hezhengyue/go-web-base/platform/web/routes"
 )
 
 func testModules() (*routes.Mux, *routes.Mux, *routes.Mux, *routes.Mux, *routes.Mux, []routeDef) {

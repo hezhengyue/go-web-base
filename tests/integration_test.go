@@ -8,12 +8,12 @@ import (
 
 	"github.com/pressly/goose/v3"
 
-	dbfiles "github.com/your-org/go-web-base/db"
-	"github.com/your-org/go-web-base/internal/platform/database"
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/platform/session"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
+	dbfiles "github.com/hezhengyue/go-web-base/db"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/database"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
+	"github.com/hezhengyue/go-web-base/platform/session"
 )
 
 func TestMigrationAndIdempotentSeed(t *testing.T) {
@@ -324,7 +324,7 @@ func TestStatusChangeRevokesSessionsInSameTransaction(t *testing.T) {
 	db, cfg := newDB(t)
 	ctx := context.Background()
 	q := store.New(db)
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
 	user, err := q.GetUserByUsername(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)

@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/web/httpx"
-	"github.com/your-org/go-web-base/webui/components"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
+	"github.com/hezhengyue/go-web-base/platform/web/httpx"
+	"github.com/hezhengyue/go-web-base/webui/components"
 )
 
 type p1Writer struct {

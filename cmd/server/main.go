@@ -18,16 +18,16 @@ import (
 
 	kservice "github.com/kardianos/service"
 
-	"github.com/your-org/go-web-base/internal/app"
-	"github.com/your-org/go-web-base/internal/config"
-	"github.com/your-org/go-web-base/internal/platform/database"
-	"github.com/your-org/go-web-base/internal/platform/logger"
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/platform/service"
-	"github.com/your-org/go-web-base/internal/platform/tlsutil"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/internal/app"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/config"
+	"github.com/hezhengyue/go-web-base/platform/database"
+	"github.com/hezhengyue/go-web-base/platform/logger"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/service"
+	"github.com/hezhengyue/go-web-base/platform/tlsutil"
 )
 
 func main() {

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/config"
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/config"
 )
 
 func TestTaskCenterRoutesListOwnershipFiltersAndPagination(t *testing.T) {

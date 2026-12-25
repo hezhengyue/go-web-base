@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	templpkg "github.com/a-h/templ"
-	"github.com/your-org/go-web-base/webui/assets"
-	"github.com/your-org/go-web-base/webui/static"
+	"github.com/hezhengyue/go-web-base/webui/assets"
+	"github.com/hezhengyue/go-web-base/webui/static"
 )
 
 func renderShell(t *testing.T, props ShellProps) string {

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/web/routes"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
+	"github.com/hezhengyue/go-web-base/platform/web/routes"
 )
 
 // guardKind is the access level attached to one route. Declaring it next to
@@ -25,13 +25,34 @@ type routeDef struct {
 	Guard      guardKind
 	Permission string
 	Module     *routes.Mux
+	Handler    http.Handler
+}
+
+// RouteGuard is the access level of a business module route registered through
+// baseapp. Base's core routes use the same four levels.
+type RouteGuard int
+
+const (
+	GuardPublic RouteGuard = iota
+	GuardAuth
+	GuardPermission
+	GuardAdmin
+)
+
+// RouteSpec is one business route. Handler is mounted directly at Pattern and
+// wrapped by the same auth/permission/CSRF/session chain as Base core routes.
+type RouteSpec struct {
+	Pattern    string
+	Guard      RouteGuard
+	Permission string
+	Handler    http.Handler
 }
 
 // businessRouteTable is the single source of truth for patterns AND their
 // permission wrappers. Adding a sub-route inside a module without adding it
 // here is rejected at startup by validateRouteTable (fail-closed).
-func businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, backupRoutes, tasksRoutes *routes.Mux) []routeDef {
-	return []routeDef{
+func businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, backupRoutes, tasksRoutes *routes.Mux, extra []RouteSpec) []routeDef {
+	defs := []routeDef{
 		{Pattern: "GET /login", Guard: guardPublic, Module: authRoutes},
 		{Pattern: "POST /login", Guard: guardPublic, Module: authRoutes},
 		{Pattern: "POST /logout", Guard: guardAuth, Module: authRoutes},
@@ -96,6 +117,13 @@ func businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, ba
 		{Pattern: "POST /admin/tasks/{id}/cancel", Guard: guardAuth, Module: tasksRoutes},
 		{Pattern: "POST /admin/tasks/{id}/delete", Guard: guardAuth, Module: tasksRoutes},
 	}
+	for _, r := range extra {
+		g := guardKind(r.Guard)
+		defs = append(defs, routeDef{
+			Pattern: r.Pattern, Guard: g, Permission: r.Permission, Handler: r.Handler,
+		})
+	}
+	return defs
 }
 
 // guards holds the instance-bound middleware wrappers.
@@ -115,14 +143,14 @@ func validateRouteTable(defs []routeDef, modules []*routes.Mux) error {
 	}
 	declared := make(map[string]bool, len(defs))
 	for _, d := range defs {
-		if d.Pattern == "" || d.Module == nil {
+		if d.Pattern == "" || (d.Module == nil && d.Handler == nil) || (d.Module != nil && d.Handler != nil) {
 			return fmt.Errorf("路由声明不完整：%v", d)
 		}
 		if declared[d.Pattern] {
 			return fmt.Errorf("路由 %q 被重复声明", d.Pattern)
 		}
 		declared[d.Pattern] = true
-		if !d.Module.Has(d.Pattern) {
+		if d.Module != nil && !d.Module.Has(d.Pattern) {
 			return fmt.Errorf("路由 %q 在权限表中声明，但模块并未注册它（拼写错误或已删除的路由）", d.Pattern)
 		}
 		switch d.Guard {
@@ -161,6 +189,9 @@ func validateRouteTable(defs []routeDef, modules []*routes.Mux) error {
 func registerBusiness(defs []routeDef, g guards, root http.Handler) (http.Handler, error) {
 	modules := make([]*routes.Mux, 0, 5)
 	for _, d := range defs {
+		if d.Module == nil {
+			continue
+		}
 		found := false
 		for _, m := range modules {
 			if m == d.Module {
@@ -178,7 +209,10 @@ func registerBusiness(defs []routeDef, g guards, root http.Handler) (http.Handle
 	mux := http.NewServeMux()
 	mux.Handle("GET /{$}", root)
 	for _, d := range defs {
-		var h http.Handler = d.Module
+		var h http.Handler = d.Handler
+		if d.Module != nil {
+			h = d.Module
+		}
 		switch d.Guard {
 		case guardAuth:
 			h = g.authOnly(h)

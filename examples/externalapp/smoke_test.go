@@ -1,0 +1,224 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hezhengyue/go-web-base/platform/baseapp"
+	"github.com/hezhengyue/go-web-base/platform/config"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/taskcenter"
+)
+
+var csrfField = regexp.MustCompile(`name="_csrf" value="([^"]+)"`)
+
+func newTestConfig(t *testing.T) config.Config {
+	t.Helper()
+	cfg, err := config.LoadFrom(func(key string) string {
+		switch key {
+		case "APP_ENV":
+			return "dev"
+		case "ADDR":
+			return "127.0.0.1:24443"
+		case "TLS_MODE":
+			return "false"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	cfg.SetAppDir(t.TempDir())
+	return cfg
+}
+
+func request(h http.Handler, method, path string, body io.Reader, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, body)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func loginAndChangePassword(t *testing.T, h http.Handler, db *sql.DB, initialPassword string) (*http.Cookie, string) {
+	t.Helper()
+	getRec := request(h, http.MethodGet, "/login", nil, nil, "")
+	body := getRec.Body.String()
+	match := csrfField.FindSubmatch([]byte(body))
+	if len(match) != 2 {
+		t.Fatalf("login csrf missing: %s", body)
+	}
+	var loginCookie *http.Cookie
+	for _, c := range getRec.Result().Cookies() {
+		if strings.Contains(c.Name, "login_csrf") {
+			loginCookie = c
+		}
+	}
+	if loginCookie == nil {
+		t.Fatal("login csrf cookie missing")
+	}
+	form := url.Values{"username": {"admin"}, "password": {initialPassword}, "_csrf": {string(match[1])}}
+	postRec := request(h, http.MethodPost, "/login", strings.NewReader(form.Encode()), loginCookie, "")
+	if postRec.Code != http.StatusSeeOther {
+		t.Fatalf("login status=%d body=%s", postRec.Code, postRec.Body.String())
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range postRec.Result().Cookies() {
+		if strings.Contains(c.Name, "session") && !strings.Contains(c.Name, "csrf") {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("session cookie missing after login")
+	}
+	csrf := sessionCSRF(t, db, sessionCookie.Value)
+
+	const newPassword = "Str0ng!Pass2026"
+	change := url.Values{
+		"current_password":     {initialPassword},
+		"new_password":         {newPassword},
+		"new_password_confirm": {newPassword},
+	}
+	changeRec := request(h, http.MethodPost, "/account/password", strings.NewReader(change.Encode()), sessionCookie, csrf)
+	if changeRec.Code != http.StatusSeeOther {
+		t.Fatalf("change password status=%d body=%s", changeRec.Code, changeRec.Body.String())
+	}
+	for _, c := range changeRec.Result().Cookies() {
+		if strings.Contains(c.Name, "session") && !strings.Contains(c.Name, "csrf") {
+			sessionCookie = c
+		}
+	}
+	return sessionCookie, sessionCSRF(t, db, sessionCookie.Value)
+}
+
+func sessionCSRF(t *testing.T, db *sql.DB, token string) string {
+	t.Helper()
+	var csrf string
+	if err := db.QueryRow(`SELECT csrf_token FROM sessions WHERE token_hash = ?`, security.SHA256Hex(token)).Scan(&csrf); err != nil {
+		t.Fatalf("lookup session csrf: %v", err)
+	}
+	return csrf
+}
+
+func TestExternalConsumerUsesBasePlatform(t *testing.T) {
+	cfg := newTestConfig(t)
+	rt, err := baseapp.Open(cfg, baseapp.Options{
+		AppID: "externalapp", DisplayName: "External App", Modules: Modules(),
+	})
+	if err != nil {
+		t.Fatalf("baseapp.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	if !rt.Bootstrapped() || rt.InitialAdminPassword() == "" {
+		t.Fatal("expected first-run bootstrap password")
+	}
+	h := rt.Handler()
+	db := rt.DB()
+
+	// 未登录业务路由受统一鉴权链保护。
+	unauth := request(h, http.MethodGet, "/admin/devices", nil, nil, "")
+	if unauth.Code != http.StatusSeeOther || unauth.Header().Get("Location") != "/login" {
+		t.Fatalf("unauthenticated /admin/devices = %d %q", unauth.Code, unauth.Header().Get("Location"))
+	}
+
+	cookie, csrf := loginAndChangePassword(t, h, db, rt.InitialAdminPassword())
+
+	// Base 核心页面自动挂载。
+	for path, needle := range map[string]string{
+		"/admin/users":    "用户管理",
+		"/admin/roles":    "设备管理",
+		"/admin/audit":    "审计日志",
+		"/admin/settings": "设备同步超时",
+		"/admin/tasks":    "任务中心",
+	} {
+		rec := request(h, http.MethodGet, path, nil, cookie, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d body=%s", path, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), needle) {
+			t.Fatalf("GET %s missing %q", path, needle)
+		}
+	}
+
+	// 业务路由使用 Base 公共 Shell、菜单和权限。
+	rec := request(h, http.MethodGet, "/admin/devices", nil, cookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /admin/devices = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "设备管理") || !strings.Contains(rec.Body.String(), "externalapp.device_sync_timeout") {
+		t.Fatalf("business page missing expected content")
+	}
+
+	// 注册的设置项由 Base 设置系统初始化并可读取。
+	if got := rt.Settings().Get("externalapp.device_sync_timeout"); got != "30" {
+		t.Fatalf("business setting = %q, want 30", got)
+	}
+
+	// 业务迁移拥有独立版本表，未触碰 Base 核心迁移表。
+	var versionTable int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='goose_externalapp_db_version'`).Scan(&versionTable); err != nil {
+		t.Fatal(err)
+	}
+	if versionTable != 1 {
+		t.Fatalf("goose_externalapp_db_version missing")
+	}
+
+	// 提交业务任务并进入 Base 任务中心。
+	syncRec := request(h, http.MethodPost, "/admin/devices/sync", strings.NewReader("_csrf="+url.QueryEscape(csrf)), cookie, csrf)
+	if syncRec.Code != http.StatusSeeOther || syncRec.Header().Get("Location") != "/admin/tasks" {
+		t.Fatalf("POST /admin/devices/sync = %d %q body=%s", syncRec.Code, syncRec.Header().Get("Location"), syncRec.Body.String())
+	}
+	var taskID string
+	if err := db.QueryRow(`SELECT id FROM task_center_tasks WHERE module='externalapp' ORDER BY created_at DESC LIMIT 1`).Scan(&taskID); err != nil {
+		t.Fatalf("task row missing: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var snap taskcenter.Snapshot
+	for {
+		snap, err = rt.Tasks().Get(context.Background(), taskID, 1)
+		if err == nil && snap.Status == taskcenter.StatusSucceeded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("task did not succeed: %+v err=%v", snap, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var devices int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM external_devices`).Scan(&devices); err != nil || devices != 1 {
+		t.Fatalf("external_devices count=%d err=%v", devices, err)
+	}
+	tasksPage := request(h, http.MethodGet, "/admin/tasks", nil, cookie, "")
+	if !strings.Contains(tasksPage.Body.String(), "同步外部设备") {
+		t.Fatalf("task center does not show business task")
+	}
+
+	// 业务审计可写入扩展 detail 字段，并进入 Base 审计页面。
+	var detail string
+	if err := db.QueryRow(`SELECT detail FROM audit_logs WHERE module='externalapp' AND action='sync' ORDER BY id DESC LIMIT 1`).Scan(&detail); err != nil {
+		t.Fatalf("business audit missing: %v", err)
+	}
+	if !strings.Contains(detail, `"device_id":"demo-1"`) || !strings.Contains(detail, `"job_name"`) {
+		t.Fatalf("audit detail missing custom keys: %s", detail)
+	}
+	auditPage := request(h, http.MethodGet, "/admin/audit", nil, cookie, "")
+	if auditPage.Code != http.StatusOK || !strings.Contains(auditPage.Body.String(), "externalapp") {
+		t.Fatalf("audit page missing business event (status %d)", auditPage.Code)
+	}
+}

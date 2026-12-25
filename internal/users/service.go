@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/audit"
-	"github.com/your-org/go-web-base/internal/platform/dberr"
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/platform/session"
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/audit"
+	"github.com/hezhengyue/go-web-base/platform/dberr"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/session"
 )
 
 // Sentinel errors map cleanly onto 4xx responses.
@@ -264,7 +264,7 @@ func CreateUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 			return 0, fmt.Errorf("assign role: %w", err)
 		}
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventDataChange, Module: "users", Action: "create", Outcome: audit.OutcomeSuccess,
 		ActorID: in.Actor.ID, ActorName: in.Actor.Name, IP: in.Actor.IP,
 		UserAgent: in.Actor.UserAgent, RequestID: in.Actor.RequestID,
@@ -324,7 +324,7 @@ func UpdateProfileTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 		}
 		return fmt.Errorf("update profile: %w", err)
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventDataChange, Module: "users", Action: "update", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
@@ -382,7 +382,7 @@ func SetStatusTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Lo
 	if status == "disabled" {
 		action = "disable"
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventDataChange, Module: "users", Action: action, Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
@@ -438,7 +438,7 @@ func DeleteUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if affected == 0 {
 		return ErrUserNotFound
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventDataChange, Module: "users", Action: "delete", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
@@ -479,7 +479,7 @@ func UnlockUserTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	}); err != nil {
 		return fmt.Errorf("unlock user: %w", err)
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventSecurity, Module: "users", Action: "unlock", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP, UserAgent: actor.UserAgent,
 		TargetType: "user", TargetID: strconv.FormatInt(userID, 10), TargetName: user.Username,
@@ -557,7 +557,7 @@ func resetPasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slo
 	if err := qt.DeleteSessionsForUser(ctx, userID); err != nil {
 		return fmt.Errorf("revoke sessions: %w", err)
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventDataChange, Module: "users", Action: "reset_password", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
@@ -622,7 +622,7 @@ func SetRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logg
 	if err != nil {
 		return err
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventDataChange, Module: "users", Action: "assign_role", Outcome: audit.OutcomeSuccess,
 		ActorID: actor.ID, ActorName: actor.Name, IP: actor.IP,
 		UserAgent: actor.UserAgent, RequestID: actor.RequestID,
@@ -704,12 +704,12 @@ func ChangePasswordTx(ctx context.Context, db *sql.DB, q *store.Queries, log *sl
 	}
 	// 复用请求里已经配置好动态 TTL / 单账号会话数上限的管理器，只把它绑到
 	// 当前事务的 querier 上；否则会退回写死的 12 小时，和 Cookie 对不上。
-	smTx := sm.WithQuerier(qt)
+	smTx := sm.WithTx(tx)
 	token, csrf, err := smTx.Create(ctx, userID, ip, ua)
 	if err != nil {
 		return "", "", err
 	}
-	if err := audit.New(qt, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventAuthentication, Module: "auth", Action: "change_password", Outcome: audit.OutcomeSuccess,
 		ActorID: userID, ActorName: user.Username, IP: ip, UserAgent: ua,
 		TargetType: "user", TargetID: fmt.Sprint(userID), TargetName: user.Username,

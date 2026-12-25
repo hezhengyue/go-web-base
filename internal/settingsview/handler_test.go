@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/platform/media"
-	"github.com/your-org/go-web-base/internal/platform/timeouts"
+	"github.com/hezhengyue/go-web-base/platform/media"
+	"github.com/hezhengyue/go-web-base/platform/timeouts"
 )
 
 // 孤立协调器会破坏备份与品牌变更的一致性，缺依赖必须在构造期报错。

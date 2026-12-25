@@ -14,13 +14,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/your-org/go-web-base/internal/config"
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/platform/session"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
-	"github.com/your-org/go-web-base/internal/web/applayout"
-	"github.com/your-org/go-web-base/internal/web/middleware"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/config"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/session"
+	"github.com/hezhengyue/go-web-base/platform/web/applayout"
+	"github.com/hezhengyue/go-web-base/platform/web/middleware"
 )
 
 func makeSession(t *testing.T, db *sql.DB, cfg config.Config, username string) (*http.Cookie, string) {
@@ -31,7 +31,7 @@ func makeSession(t *testing.T, db *sql.DB, cfg config.Config, username string) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
 	token, csrf, err := sm.Create(ctx, user.ID, "127.0.0.1", "test-agent")
 	if err != nil {
 		t.Fatal(err)

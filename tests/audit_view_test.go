@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/audit"
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/audit"
 )
 
 // 审计页要显示来源 IP，并把「用户 #1」解析成用户名。
@@ -57,7 +56,7 @@ func TestAuditListShowsIPAndTargetName(t *testing.T) {
 // 而裸 INSERT 的用例看不出来。
 func TestRecorderPersistsTargetName(t *testing.T) {
 	db, _ := newDB(t)
-	rec := audit.New(store.New(db), nil)
+	rec := audit.New(db, nil)
 	err := rec.Record(context.Background(), audit.Event{
 		EventType: audit.EventDataChange, Module: "users", Action: "delete", Outcome: audit.OutcomeSuccess,
 		ActorID: 1, ActorName: "admin",

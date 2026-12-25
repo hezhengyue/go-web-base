@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
 )
 
 // 删除普通账号：账号行消失，sessions 一并级联删除，审计留有快照。

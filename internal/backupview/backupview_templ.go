@@ -10,7 +10,7 @@ import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
 import (
-	"github.com/your-org/go-web-base/webui/components"
+	"github.com/hezhengyue/go-web-base/webui/components"
 )
 
 // Page is the backup management page. Restore is deliberately documented as a

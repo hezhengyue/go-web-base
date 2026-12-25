@@ -1,5 +1,38 @@
 # 变更记录
 
+## 2026-12-25 · 公共基础平台化改造（未打 Tag）
+
+### 新增
+
+- 模块路径正式改为 `github.com/hezhengyue/go-web-base`，全仓导入同步更新。
+- 新增 `platform/baseapp` 公共初始化入口：`Open(cfg, Options)`、模块注册（权限/菜单/路由/设置/迁移/审计 detail 字段）、请求上下文 `FromContext`、`Runtime` 共享服务访问、`ServiceMetadata` 独立服务身份派生。
+- 新增 `platform/database.Migration`、`MigrateModule`、`MigrateAll`：Base 核心迁移与业务模块迁移分表版本跟踪（`goose_<name>_db_version`），业务模块迁移按注册顺序统一调度。
+- 新增业务路由统一挂载：业务路由与 Base 核心路由共用鉴权/权限/CSRF/安全中间件链，并在启动期做 fail-closed 校验。
+- 新增业务菜单注册与权限过滤、业务设置项注册与设置页自动渲染、审计 detail 扩展字段白名单注册。
+- 新增 `docs/integration.md`、`docs/api.md`、`docs/upgrading.md`、`.github/workflows/ci.yml`。
+- 新增独立 Go Module 示例 `examples/externalapp`：不导入 Base `internal`，验证核心页面、业务菜单/路由/权限、迁移、设置、任务中心、审计与独立构建。
+- 新增 `baseapp` 注册冲突/元数据单元测试。
+
+### 变更
+
+- 原 `internal/platform/*` 公共包迁移至 `platform/*`，原 `internal/config` 迁移至 `platform/config`。
+- 原 `internal/web/*` 通用 Web 包迁移至 `platform/web/*`。
+- `pkg/taskcenter` 迁移至 `platform/taskcenter`，不再保留双路径。
+- `platform/audit.New/NewTx`、`platform/session.New/WithTx`、`platform/settings.New/EnsureDefaults/Update/ResetDefaults` 改为 `*sql.DB`/`*sql.Tx` 公开参数，导出签名不再暴露 `internal/store` 类型。
+- `platform/rbac` 由写死目录改为 Base 内置目录 + 业务模块启动期注册；角色页与超管有效权限自动包含业务权限。
+- `platform/settings`、`platform/web/appnav`、`platform/security` 支持启动期注册业务设置、菜单与审计 detail 字段；重复冲突 fail-closed。
+- `platform/service` 服务名称、显示名、描述、Linux 服务账号改为 `Metadata` 参数化，新增 `OSConfigFor`、`PrepareFor`、`AfterInstallFor`、`DisableAutoStartFor`、`RollbackInstallFor`、`NewProgramWith`；原有 `goweb` 默认接口保留。
+- `platform/baseapp.Open` 将 `DisplayName` 作为首次初始化站点名默认值，不覆盖已有配置。
+- `cmd/server` 与 Base 原有独立运行方式、核心页面和既有功能保持兼容。
+
+### 修复/说明
+
+- 修复外部项目无法引用 Base 的模块路径占位问题。
+- `BASE_COMPATIBILITY.md` 更新为“独立 Git + 正式 Go Module 版本引用”契约，移除整目录同步旧说明。
+- 既有 `webui/preview/e2e/preview.spec.js` 未提交改动保持原样，不纳入本次改造提交。
+
+---
+
 ## 2026-12-25 · 通用任务执行中心（任务中心）
 
 ### 新增

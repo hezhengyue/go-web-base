@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/app"
-	"github.com/your-org/go-web-base/internal/platform/database"
-	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/hezhengyue/go-web-base/internal/app"
+	"github.com/hezhengyue/go-web-base/platform/database"
+	"github.com/hezhengyue/go-web-base/platform/security"
 )
 
 // A fresh database must receive a random, policy-compliant bootstrap password.

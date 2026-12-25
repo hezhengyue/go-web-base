@@ -12,33 +12,33 @@ import (
 	"sync"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/auditview"
-	"github.com/your-org/go-web-base/internal/auth"
-	"github.com/your-org/go-web-base/internal/backupview"
-	"github.com/your-org/go-web-base/internal/config"
-	"github.com/your-org/go-web-base/internal/platform/appstate"
-	"github.com/your-org/go-web-base/internal/platform/audit"
-	"github.com/your-org/go-web-base/internal/platform/backup"
-	"github.com/your-org/go-web-base/internal/platform/ctxutil"
-	"github.com/your-org/go-web-base/internal/platform/database"
-	"github.com/your-org/go-web-base/internal/platform/media"
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/platform/session"
-	"github.com/your-org/go-web-base/internal/platform/settings"
-	"github.com/your-org/go-web-base/internal/platform/timeouts"
-	"github.com/your-org/go-web-base/internal/platform/tlsutil"
-	"github.com/your-org/go-web-base/internal/platform/worker"
-	"github.com/your-org/go-web-base/internal/settingsview"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/tasksview"
-	"github.com/your-org/go-web-base/internal/users"
-	"github.com/your-org/go-web-base/internal/web/applayout"
-	"github.com/your-org/go-web-base/internal/web/appstatic"
-	"github.com/your-org/go-web-base/internal/web/branding"
-	"github.com/your-org/go-web-base/internal/web/flash"
-	"github.com/your-org/go-web-base/internal/web/middleware"
-	"github.com/your-org/go-web-base/pkg/taskcenter"
-	webuistatic "github.com/your-org/go-web-base/webui/static"
+	"github.com/hezhengyue/go-web-base/internal/auditview"
+	"github.com/hezhengyue/go-web-base/internal/auth"
+	"github.com/hezhengyue/go-web-base/internal/backupview"
+	"github.com/hezhengyue/go-web-base/internal/settingsview"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/tasksview"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/appstate"
+	"github.com/hezhengyue/go-web-base/platform/audit"
+	"github.com/hezhengyue/go-web-base/platform/backup"
+	"github.com/hezhengyue/go-web-base/platform/config"
+	"github.com/hezhengyue/go-web-base/platform/ctxutil"
+	"github.com/hezhengyue/go-web-base/platform/database"
+	"github.com/hezhengyue/go-web-base/platform/media"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/session"
+	"github.com/hezhengyue/go-web-base/platform/settings"
+	"github.com/hezhengyue/go-web-base/platform/taskcenter"
+	"github.com/hezhengyue/go-web-base/platform/timeouts"
+	"github.com/hezhengyue/go-web-base/platform/tlsutil"
+	"github.com/hezhengyue/go-web-base/platform/web/applayout"
+	"github.com/hezhengyue/go-web-base/platform/web/appstatic"
+	"github.com/hezhengyue/go-web-base/platform/web/branding"
+	"github.com/hezhengyue/go-web-base/platform/web/flash"
+	"github.com/hezhengyue/go-web-base/platform/web/middleware"
+	"github.com/hezhengyue/go-web-base/platform/worker"
+	webuistatic "github.com/hezhengyue/go-web-base/webui/static"
 )
 
 // 连接层硬窗口。http.Server 的 ReadTimeout / WriteTimeout 是绝对值，
@@ -56,6 +56,13 @@ const (
 // Runtime owns the database, router and HTTP server for one process. Opening
 // it performs one-time initialisation; Run only starts serving and can be
 // cancelled by either a console signal or a service manager stop callback.
+// Core holds shared Base services created during handler assembly.
+type Core struct {
+	Session  *session.Manager
+	Audit    *audit.Recorder
+	Settings *settings.Store
+}
+
 type Runtime struct {
 	cfg          config.Config
 	log          *slog.Logger
@@ -63,6 +70,7 @@ type Runtime struct {
 	handler      http.Handler
 	workers      *worker.Group
 	tasks        *taskcenter.Manager
+	core         *Core
 	bootstrapped bool
 	initialPass  string
 	ready        func(string)
@@ -76,9 +84,16 @@ type Runtime struct {
 // starting an uninitialised data directory must fail instead of creating an
 // administrator nobody can see.
 func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, error) {
+	return OpenWithOptions(cfg, log, allowBootstrap, Options{})
+}
+
+// OpenWithOptions is Open with business-module migration/route/display
+// settings supplied by platform/baseapp. Base standalone keeps the zero value.
+func OpenWithOptions(cfg config.Config, log *slog.Logger, allowBootstrap bool, opts Options) (*Runtime, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	settings.SetSiteNameDefault(opts.DisplayName)
 	db, err := database.Open(cfg)
 	if err != nil {
 		return nil, err
@@ -90,7 +105,7 @@ func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, e
 		}
 	}()
 
-	if err := database.Migrate(db); err != nil {
+	if err := database.MigrateAll(db, opts.Migrations); err != nil {
 		return nil, err
 	}
 	q := store.New(db)
@@ -121,7 +136,13 @@ func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, e
 	} else if recovered > 0 {
 		log.Warn("recovered interrupted tasks on startup", "count", recovered)
 	}
-	handler, err := newHandler(cfg, db, log, workers, Options{taskManager: taskMgr})
+	core := opts.Core
+	if core == nil {
+		core = &Core{}
+	}
+	opts.Core = core
+	opts.taskManager = taskMgr
+	handler, err := newHandler(cfg, db, log, workers, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +162,7 @@ func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, e
 	}
 	ok = true
 	return &Runtime{
-		cfg: cfg, log: log, db: db, handler: handler, workers: workers, tasks: taskMgr,
+		cfg: cfg, log: log, db: db, handler: handler, workers: workers, tasks: taskMgr, core: core,
 		bootstrapped: createdAdmin,
 		initialPass:  initialPass,
 		readyCh:      make(chan error, 1),
@@ -159,6 +180,31 @@ func (r *Runtime) InitialAdminPassword() string { return r.initialPass }
 // DB exposes the database for CLI maintenance commands. HTTP code must keep
 // using the queries passed into handlers instead of reaching for this.
 func (r *Runtime) DB() *sql.DB { return r.db }
+
+// Handler returns the full HTTP handler (Base pages and registered routes).
+func (r *Runtime) Handler() http.Handler { return r.handler }
+
+// Config returns the derived runtime configuration.
+func (r *Runtime) Config() config.Config { return r.cfg }
+
+// Tasks exposes the process task center for business modules.
+func (r *Runtime) Tasks() *taskcenter.Manager { return r.tasks }
+
+// Audit exposes the shared audit recorder.
+func (r *Runtime) Audit() *audit.Recorder {
+	if r.core != nil && r.core.Audit != nil {
+		return r.core.Audit
+	}
+	return audit.New(r.db, r.log)
+}
+
+// Settings exposes the shared settings cache.
+func (r *Runtime) Settings() *settings.Store {
+	if r.core != nil {
+		return r.core.Settings
+	}
+	return nil
+}
 
 // OnReady installs a callback invoked once the listener is bound. Console mode
 // uses it to open the browser only after the port is actually serving.
@@ -319,7 +365,7 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 // purgeExpiredSessions removes expired session rows until ctx is cancelled.
 func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 	q := store.New(db)
-	st := settings.New(q)
+	st := settings.New(db)
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
@@ -387,8 +433,7 @@ func purgeExpiredTasks(ctx context.Context, tasks *taskcenter.Manager, log *slog
 // 之后每 24 小时一次。保留天数下限 180 天，读取时会把历史 0 值抬到 180。
 // 清理动作本身写一条审计，方便回答「什么时候清过、删了多少」。
 func purgeAuditLogs(ctx context.Context, db *sql.DB, log *slog.Logger) {
-	q := store.New(db)
-	st := settings.New(q)
+	st := settings.New(db)
 	runOnce := func() {
 		if err := st.Load(ctx); err != nil {
 			if ctx.Err() == nil {
@@ -442,7 +487,7 @@ func purgeAuditLogsOnce(ctx context.Context, db *sql.DB, log *slog.Logger, days 
 	if deleted == 0 {
 		return 0, nil
 	}
-	if err := audit.New(qtx, log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, log).Record(ctx, audit.Event{
 		EventType: audit.EventSystem, Module: "audit", Action: "purge", Outcome: audit.OutcomeSuccess,
 		ActorName:  "system",
 		TargetType: "audit_log",
@@ -506,6 +551,21 @@ func buildUploadPolicy(cfg config.Config) (*middleware.UploadPolicy, error) {
 // only opener for archives.
 type Options struct {
 	BackupOpener backupview.Opener
+	// DisplayName is used as the initial site_name default on first bootstrap.
+	// Empty keeps Base's "GoWeb".
+	DisplayName string
+	// Migrations are business module migrations applied after Base core
+	// migrations using independent goose version tables.
+	Migrations []database.Migration
+	// Routes are business module routes mounted through the unified security
+	// chain and route/permission validation.
+	Routes []RouteSpec
+	// Core receives the shared session/audit/settings instances created while
+	// assembling the handler, so baseapp can expose them to business modules.
+	Core *Core
+	// WrapHandler lets baseapp wrap the final handler (for example to inject
+	// the Runtime into request context) without changing the middleware chain.
+	WrapHandler func(http.Handler) http.Handler
 	// taskManager 只供 Open 注入已创建并在 HTTP 启动前完成恢复的任务中心；
 	// 其余调用方留空，newHandler 会自行创建并回收遗留任务。
 	taskManager *taskcenter.Manager
@@ -541,8 +601,8 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	// Flash 提示 Cookie 也要按端口区分，否则同机多实例会互相读到并清掉提示。
 	flash.UseAddr(cfg.Addr)
 	appstate.Update(func(s *appstate.Snapshot) { s.BoundAddr = cfg.Addr })
-	sm := session.New(q, db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
-	rec := audit.New(q, log)
+	sm := session.New(db, cfg.SessionTTL, cfg.CookieSecure, cfg.Addr)
+	rec := audit.New(db, log)
 	limiter := middleware.NewBoundedLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst, 4096)
 	loginLimiter := middleware.NewBoundedLimiter(cfg.LoginRateLimitRPS, cfg.LoginRateLimitBurst, 4096)
 
@@ -558,7 +618,12 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 		http.Error(w, "拒绝访问：跨站请求", http.StatusForbidden)
 	}))
 
-	settingsStore := settings.New(q)
+	settingsStore := settings.New(db)
+	if opts.Core != nil {
+		opts.Core.Session = sm
+		opts.Core.Audit = rec
+		opts.Core.Settings = settingsStore
+	}
 	// 配置刷新时把新值推给其他组件：口令复杂度、无操作自动退出。设置页保存
 	// 或恢复默认后都会重新 Load，所以改完立即生效，不需要重启进程。
 	settingsStore.Subscribe(func(st *settings.Store) {
@@ -593,7 +658,7 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	})
 	// 先把登记表里缺失的键写进库（只补缺、不覆盖），再读缓存：这样首次启动
 	// 就有完整的一行一配置，备份数据库时设置跟着走。
-	if _, err := settings.EnsureDefaults(context.Background(), q, log); err != nil {
+	if _, err := settings.EnsureDefaults(context.Background(), db, log); err != nil {
 		return nil, fmt.Errorf("seed settings defaults: %w", err)
 	}
 	if err := settingsStore.Load(context.Background()); err != nil {
@@ -649,7 +714,7 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	// 权限声明与路由注册合并为一张表：漏写权限包装会在装配时直接报错，
 	// 而不是留下一条只登录即可访问的管理路由。
 	business, err := registerBusiness(
-		businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, backupRoutes, tasksRoutes),
+		businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, backupRoutes, tasksRoutes, opts.Routes),
 		guards{authOnly: authOnly, need: need, adminOnly: adminOnly},
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			target := "/account"
@@ -701,12 +766,12 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 			middleware.SecurityHeaders(cfg.CookieSecure),
 		)
 	}
-	root := http.NewServeMux()
-	root.Handle("GET /healthz", publicChain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.Handle("GET /healthz", publicChain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})))
-	root.Handle("GET /readyz", publicChain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /readyz", publicChain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), cfg.ConnTimeout)
 		defer cancel()
 		if err := db.PingContext(ctx); err != nil {
@@ -718,20 +783,24 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	})))
 	// Public webui assets and project-owned assets use separate, unambiguous
 	// path spaces; neither is subject to the business rate limiter.
-	root.Handle("GET /webui/static/", publicChain(webuistatic.Handler()))
-	root.Handle("GET /app-static/", publicChain(appstatic.Handler()))
+	mux.Handle("GET /webui/static/", publicChain(webuistatic.Handler()))
+	mux.Handle("GET /app-static/", publicChain(appstatic.Handler()))
 	// 品牌图片是公开资源（登录页也要显示 Logo），和静态资源一样挂在业务链
 	// 之外；文件名由程序生成且服务端只认平铺文件名，不暴露目录结构。
-	root.Handle("/branding/", publicChain(branding.Handler(branding.Dir(cfg.AppDir))))
+	mux.Handle("/branding/", publicChain(branding.Handler(branding.Dir(cfg.AppDir))))
 	// 浏览器在没看到 <link rel="icon"> 时会自动请求 /favicon.ico：配置了图标
 	// 就跳过去，没配置保持 404，由浏览器显示默认图标。
-	root.Handle("GET /favicon.ico", publicChain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /favicon.ico", publicChain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if name := applayout.FaviconName(); name != "" {
 			http.Redirect(w, r, "/branding/"+name, http.StatusFound)
 			return
 		}
 		http.NotFound(w, r)
 	})))
-	root.Handle("/", chain)
+	mux.Handle("/", chain)
+	var root http.Handler = mux
+	if opts.WrapHandler != nil {
+		root = opts.WrapHandler(root)
+	}
 	return root, nil
 }

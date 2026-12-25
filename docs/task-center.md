@@ -116,4 +116,4 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 - 事件超过 200 条会丢弃最旧事件；错误明细超过 100 条只累计总数。
 - 任务页面只给当前用户看自己的任务；没有跨用户的任务管理页面。
 - 旧 `internal/platform/jobs` 仍保留但不再被用户导入/备份使用，新业务不要继续接入。
-- 公共模块路径仍是占位 `github.com/your-org/go-web-base`，正式发布前需要按 `BASE_COMPATIBILITY.md` 处理。
+- 公共模块路径仍是占位 `github.com/hezhengyue/go-web-base`，正式发布前需要按 `BASE_COMPATIBILITY.md` 处理。

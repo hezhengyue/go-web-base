@@ -19,7 +19,7 @@ GOTMPDIR := $(abspath $(GOTMPDIR))
 export GOTMPDIR
 endif
 
-.PHONY: all setup-tools assets gen build build-linux build-windows test test-race test-ui check-generated check-release tidy run fmt vet clean
+.PHONY: all setup-tools assets gen build build-linux build-windows test test-external test-race test-ui check-generated check-release tidy run fmt vet clean
 
 all: gen build test
 
@@ -99,12 +99,23 @@ check-generated:
 	 fi; \
 	 echo "generated code is up to date"
 
-## Release checklist: the placeholder module path must be replaced before publishing.
+## Release check: module path must be the real private repository path and no
+## placeholder may remain anywhere in tracked source.
 check-release:
-	@if grep -q '^module github.com/your-org/go-web-base' go.mod; then \
-		echo "go.mod still uses the placeholder module path; replace it and all import paths before publishing"; exit 1; \
+	@if ! grep -q '^module github.com/hezhengyue/go-web-base$$' go.mod; then \
+		echo "go.mod module path must be github.com/hezhengyue/go-web-base"; exit 1; \
+	fi
+	@if grep -R 'github.com/your-org/go-web-base' --exclude=Makefile --exclude-dir=.git --exclude-dir=bin --exclude-dir=dist --exclude-dir=data --exclude-dir=.tmp-go .; then \
+		echo "placeholder module path still present"; exit 1; \
+	fi
+	@if grep -R 'github.com/hezhengyue/go-web-base/internal/' examples/externalapp --include='*.go' ; then \
+		echo "external example must not import Base internal packages"; exit 1; \
 	fi
 	@echo "release checks passed"
+
+## External consumer smoke test (independent nested Go module).
+test-external:
+	cd examples/externalapp && go test ./... -count=1
 
 ## Unconditional race run for CI hosts that provide a C compiler.
 test-race:

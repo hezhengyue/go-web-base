@@ -13,10 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/platform/settings"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/web/applayout"
-	"github.com/your-org/go-web-base/internal/web/branding"
+	"github.com/hezhengyue/go-web-base/platform/settings"
+	"github.com/hezhengyue/go-web-base/platform/web/applayout"
+	"github.com/hezhengyue/go-web-base/platform/web/branding"
 )
 
 // 1×1 透明 PNG，用来走真实的上传链路。
@@ -181,19 +180,18 @@ func TestBrandingUploadFlow(t *testing.T) {
 func TestSettingsImageValueValidation(t *testing.T) {
 	db, _ := newDB(t)
 	ctx := context.Background()
-	q := store.New(db)
 	actor := settings.Actor{ID: 1, Name: "admin"}
 
-	if _, err := settings.Update(ctx, db, q, nil, map[string]string{"site_logo": "logo-1234abcd.png"}, actor); err != nil {
+	if _, err := settings.Update(ctx, db, nil, map[string]string{"site_logo": "logo-1234abcd.png"}, actor); err != nil {
 		t.Fatalf("valid name rejected: %v", err)
 	}
 	for _, bad := range []string{"../goweb.db", "logo/../../evil.png", "logo-1234abcd.exe", "/etc/passwd"} {
-		_, err := settings.Update(ctx, db, q, nil, map[string]string{"site_logo": bad}, actor)
+		_, err := settings.Update(ctx, db, nil, map[string]string{"site_logo": bad}, actor)
 		if !errors.Is(err, settings.ErrInvalidSetting) {
 			t.Fatalf("site_logo=%q err = %v, want ErrInvalidSetting", bad, err)
 		}
 	}
-	if _, err := settings.Update(ctx, db, q, nil, map[string]string{"site_logo": ""}, actor); err != nil {
+	if _, err := settings.Update(ctx, db, nil, map[string]string{"site_logo": ""}, actor); err != nil {
 		t.Fatalf("clear rejected: %v", err)
 	}
 	if got := settingsValue(t, db, "site_logo"); got != "" {

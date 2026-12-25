@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/store"
 )
 
 func TestBatchUsersDisableAndRejectSuperAdmin(t *testing.T) {

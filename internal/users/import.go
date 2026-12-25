@@ -15,15 +15,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/csvx"
-	"github.com/your-org/go-web-base/internal/platform/ctxutil"
-	"github.com/your-org/go-web-base/internal/platform/mail"
-	"github.com/your-org/go-web-base/internal/platform/rbac"
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/web/httpx"
-	"github.com/your-org/go-web-base/internal/web/taskview"
-	"github.com/your-org/go-web-base/pkg/taskcenter"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/csvx"
+	"github.com/hezhengyue/go-web-base/platform/ctxutil"
+	"github.com/hezhengyue/go-web-base/platform/mail"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/taskcenter"
+	"github.com/hezhengyue/go-web-base/platform/web/httpx"
+	"github.com/hezhengyue/go-web-base/platform/web/taskview"
 )
 
 // ImportMaxRows 是一次批量导入的行数上限。上限的作用是保护内存和 SMTP：

@@ -17,9 +17,9 @@ import (
 
 	templpkg "github.com/a-h/templ"
 
-	"github.com/your-org/go-web-base/internal/web/taskview"
-	"github.com/your-org/go-web-base/pkg/taskcenter"
-	"github.com/your-org/go-web-base/webui/components"
+	"github.com/hezhengyue/go-web-base/platform/taskcenter"
+	"github.com/hezhengyue/go-web-base/platform/web/taskview"
+	"github.com/hezhengyue/go-web-base/webui/components"
 )
 
 func statusText(t taskcenter.Snapshot) string {

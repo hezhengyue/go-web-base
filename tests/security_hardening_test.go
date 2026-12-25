@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/security"
 )
 
 // postLogin performs the anonymous-token flow and then posts credentials with a

@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/config"
-	"github.com/your-org/go-web-base/internal/platform/jobs"
-	"github.com/your-org/go-web-base/internal/platform/mail/mailtest"
+	"github.com/hezhengyue/go-web-base/platform/config"
+	"github.com/hezhengyue/go-web-base/platform/jobs"
+	"github.com/hezhengyue/go-web-base/platform/mail/mailtest"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/encoding/unicode"

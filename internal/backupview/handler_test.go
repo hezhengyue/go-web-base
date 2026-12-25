@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/backup"
+	"github.com/hezhengyue/go-web-base/platform/backup"
 )
 
 type deadlineRecorder struct {

@@ -12,19 +12,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/config"
-	"github.com/your-org/go-web-base/internal/platform/audit"
-	"github.com/your-org/go-web-base/internal/platform/ctxutil"
-	"github.com/your-org/go-web-base/internal/platform/dberr"
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/platform/session"
-	"github.com/your-org/go-web-base/internal/platform/settings"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/web/applayout"
-	"github.com/your-org/go-web-base/internal/web/httpx"
-	"github.com/your-org/go-web-base/internal/web/middleware"
-	"github.com/your-org/go-web-base/internal/web/routes"
-	"github.com/your-org/go-web-base/webui/components"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/audit"
+	"github.com/hezhengyue/go-web-base/platform/config"
+	"github.com/hezhengyue/go-web-base/platform/ctxutil"
+	"github.com/hezhengyue/go-web-base/platform/dberr"
+	"github.com/hezhengyue/go-web-base/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/session"
+	"github.com/hezhengyue/go-web-base/platform/settings"
+	"github.com/hezhengyue/go-web-base/platform/web/applayout"
+	"github.com/hezhengyue/go-web-base/platform/web/httpx"
+	"github.com/hezhengyue/go-web-base/platform/web/middleware"
+	"github.com/hezhengyue/go-web-base/platform/web/routes"
+	"github.com/hezhengyue/go-web-base/webui/components"
 )
 
 // dummyPasswordHash keeps failed logins on the same bcrypt path regardless of
@@ -380,13 +380,12 @@ func (h *Handler) revokeAndAudit(ctx context.Context, r *http.Request, s session
 		return fmt.Errorf("begin logout: %w", err)
 	}
 	defer tx.Rollback()
-	qt := h.q.WithTx(tx)
 	if token != "" {
-		if err := h.sm.WithQuerier(qt).Revoke(ctx, token); err != nil {
+		if err := h.sm.WithTx(tx).Revoke(ctx, token); err != nil {
 			return err
 		}
 	}
-	if err := audit.New(qt, h.log).Record(ctx, audit.Event{
+	if err := audit.NewTx(tx, h.log).Record(ctx, audit.Event{
 		EventType: audit.EventAuthentication, Module: "auth", Action: "logout", Outcome: audit.OutcomeSuccess,
 		ActorID: s.UserID, ActorName: s.Username, IP: ip,
 		UserAgent: r.UserAgent(), TargetType: "user", TargetID: strconv.FormatInt(s.UserID, 10), TargetName: s.Username,

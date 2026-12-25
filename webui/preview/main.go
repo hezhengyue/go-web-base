@@ -12,10 +12,10 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/your-org/go-web-base/webui/assets"
-	"github.com/your-org/go-web-base/webui/components"
-	"github.com/your-org/go-web-base/webui/layouts"
-	"github.com/your-org/go-web-base/webui/static"
+	"github.com/hezhengyue/go-web-base/webui/assets"
+	"github.com/hezhengyue/go-web-base/webui/components"
+	"github.com/hezhengyue/go-web-base/webui/layouts"
+	"github.com/hezhengyue/go-web-base/webui/static"
 )
 
 type PreviewRow struct {

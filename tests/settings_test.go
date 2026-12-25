@@ -8,19 +8,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/settings"
-	"github.com/your-org/go-web-base/internal/store"
-	"github.com/your-org/go-web-base/internal/users"
-	"github.com/your-org/go-web-base/internal/web/applayout"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/users"
+	"github.com/hezhengyue/go-web-base/platform/settings"
+	"github.com/hezhengyue/go-web-base/platform/web/applayout"
 )
 
 // 启动时补齐默认项：空库写入全部登记键，重复执行不会多写、也不会覆盖改过的值。
 func TestSettingsEnsureDefaultsSeedsRegisteredKeys(t *testing.T) {
 	db, _ := newDB(t)
 	ctx := context.Background()
-	q := store.New(db)
 
-	added, err := settings.EnsureDefaults(ctx, q, nil)
+	added, err := settings.EnsureDefaults(ctx, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +37,7 @@ func TestSettingsEnsureDefaultsSeedsRegisteredKeys(t *testing.T) {
 
 	// 管理员改过的值必须保留：再跑一次只补缺，不改已有行。
 	mustExec(t, db, `UPDATE app_settings SET value = '保留值' WHERE key = 'site_name'`)
-	again, err := settings.EnsureDefaults(ctx, q, nil)
+	again, err := settings.EnsureDefaults(ctx, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

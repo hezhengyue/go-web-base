@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/security"
+	"github.com/hezhengyue/go-web-base/platform/security"
 )
 
 // TestPasswordPolicyFromSettings 验证「口令复杂度」改在设置页后，建号校验

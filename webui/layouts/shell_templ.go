@@ -13,8 +13,8 @@ import (
 	"fmt"
 
 	templpkg "github.com/a-h/templ"
-	"github.com/your-org/go-web-base/webui/components"
-	"github.com/your-org/go-web-base/webui/static"
+	"github.com/hezhengyue/go-web-base/webui/components"
+	"github.com/hezhengyue/go-web-base/webui/static"
 )
 
 // htmxConfig opts 422 responses into swapping so validation errors reach

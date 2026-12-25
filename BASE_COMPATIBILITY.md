@@ -1,82 +1,79 @@
-# BASE_COMPATIBILITY.md（示例模板）
+# BASE_COMPATIBILITY.md
 
-> 用途：下游项目（如 netbackup-go、baidu-face）记录自己使用的 Base 版本、兼容契约、公共 API 引用方式和 `internal/platform` 同步清单。本文件是示例，下游项目应各自维护一份，不要互相覆盖。
+> 业务项目（Network、NetBackup、Baidu-Face 等）各自维护一份兼容记录，引用 Base 正式版本；不要在业务仓库复制 Base 公共代码。本文件中的 Base 模块与兼容契约由 `go-web-base` 维护。
 
 ## 1. 基线信息
 
 | 项目 | 值 |
 | --- | --- |
-| Base 模块路径 | `github.com/your-org/go-web-base`（占位，发布前替换） |
-| Base 版本 / tag | 示例：`v0.2.0`（任务中心发布后） |
-| 下游项目模块 | 示例：`github.com/example/netbackup-go` |
-| 下游引用方式 | `require github.com/your-org/go-web-base v0.2.0` |
-| 本地开发 replace | 示例：`replace github.com/your-org/go-web-base => ../go-web-base`（仅本地，不进正式构建/发布） |
+| Base 模块路径 | `github.com/hezhengyue/go-web-base` |
+| 当前基线 | `e3f57fd` 之后的平台化改造（未打 Tag；由维护者确认后发布 `v0.1.0`） |
+| 下游项目模块 | 示例：`github.com/hezhengyue/network` |
+| 下游引用方式 | `require github.com/hezhengyue/go-web-base v0.1.0` |
+| 本地开发 replace | 仅限 `replace github.com/hezhengyue/go-web-base => ../go-web-base`，不得进入正式构建或发布 |
+| 外部接入文档 | `docs/integration.md` |
+| 公共 API 清单 | `docs/api.md` |
+| 升级与自动更新 | `docs/upgrading.md` |
 
-## 2. 兼容契约
+## 2. 平台公共契约
 
-### 2.1 `webui.TaskSnapshot`
+### 2.1 初始化入口
 
-前六个字段保持不变：
+- 业务项目唯一初始化入口：`platform/baseapp.Open(cfg, baseapp.Options{...})`。
+- Base 自动提供：登录/退出、Session、用户、角色与 RBAC、路由权限与安全中间件、审计日志、系统设置、公共 UI/布局/菜单、系统备份、任务中心、CSV、邮件、TLS、系统服务。
+- 业务项目只注册自己的 `baseapp.Module`：权限、菜单、路由、设置项、数据库迁移、审计 detail 扩展字段。
+- 业务项目禁止导入 `github.com/hezhengyue/go-web-base/internal/...`。
+- 公共页面由 Base 统一提供，业务项目不得复制登录、用户、角色、审计、设置、任务中心等模板。
 
-- `status`（字符串）
-- `total`（整数）
-- `done`（整数）
-- `stats`（数组，空值必须 `[]`）
-- `errors`（数组，空值必须 `[]`）
-- `error_total`（整数）
+### 2.2 公共包路径
 
-新增扩展字段均为可选（带 `omitempty`，旧消费方忽略未知字段即可）：
+- `platform/baseapp`、`platform/config`、`platform/database`、`platform/rbac`、`platform/audit`、`platform/session`、`platform/settings`、`platform/security`、`platform/service`、`platform/taskcenter`、`platform/worker`、`platform/backup`、`platform/media`、`platform/mail`、`platform/csvx`、`platform/csvschema`、`platform/safepath`、`platform/tlsutil`、`platform/logger`、`platform/ctxutil`、`platform/timeouts`、`platform/dberr`。
+- `platform/web/...`：公共页面 Shell、httpx、导航、Flash、中间件、路由、品牌资源、任务视图适配。
+- `webui/...`：公共 UI 组件、布局、静态资源。
+- `platform/taskcenter` 由原 `pkg/taskcenter` 迁入，不再保留 `pkg/taskcenter` 双入口。
+- 原 `internal/platform/...` 与 `internal/config` 已迁移到 `platform/...`；旧 `internal/web/...` 通用包迁移到 `platform/web/...`，`cmd/server` 与 Base 内部页面继续保留。
 
-`id`、`module`、`type`、`title`、`owner_id`、`owner_name`、`message`、`cancel_reason`、`created_at`、`updated_at`、`started_at`、`finished_at`、`cancel_requested_at`。
+### 2.3 任务中心兼容
 
-`status` 在原有 `running` / `succeeded` / `failed` 基础上增加：
-`queued`、`cancel_requested`、`cancelled`、`interrupted`。下游若自行判断状态，必须同时兼容终态集合
-`{succeeded, failed, cancelled, interrupted}`。
+`taskcenter.Snapshot` 前六字段保持不变：
 
-`TaskProgressProps` 新增可选 `CancelURL`、`CancelCSRF`；不传时不渲染取消表单，旧调用方兼容。
+- `status`、`total`、`done`、`stats`、`errors`、`error_total`。
 
-### 2.2 `pkg/taskcenter` 公共 API
+扩展字段（`id`、`module`、`type`、`title`、`owner_id`、`owner_name`、`message`、`cancel_reason`、`created_at`、`updated_at`、`started_at`、`finished_at`、`cancel_requested_at`）向后兼容。
 
-- 只依赖 Go 标准库，不得引用 Base 的 `internal/...`、`store`、templ 页面或 HTTP Handler。
-- 迁移由应用自己的 Goose migration 管理，Base 提供 `db/migrations/00007_task_center.sql` 作为建表参考。
-- 下游接入前需在自己的迁移中创建 `task_center_tasks` 与 `task_center_events`，并保证表结构兼容。
-- 不使用自动重试 / 断点续跑 / 定时队列语义；进程重启后遗留活动任务只能由 `RecoverInterrupted` 标记为 `interrupted`。
+状态：`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`、`interrupted`；终态集合 `{succeeded, failed, cancelled, interrupted}`。
+
+### 2.4 数据库与迁移边界
+
+- 每个业务产品独立部署、独立 SQLite 数据库；不是多个产品共享一个库。
+- Base 核心表：`users`、`roles`、`role_permissions`、`user_roles`、`sessions`、`audit_logs`、`app_settings`、`task_center_tasks`、`task_center_events`、`goose_db_version`。
+- Base 核心迁移由 Base 的 `db/migrations/00001–00007` 独占维护。
+- 业务迁移由 `database.Migration{Name, FS, Dir}` 注册，使用独立版本表 `goose_<name>_db_version`，只能创建/修改自己的业务表，不能 `DROP/ALTER` 核心表。
+- 业务表建议加模块前缀，不对 `users` 等核心表建外键。
+
+### 2.5 事件/审计/设置/权限扩展
+
+- RBAC：`rbac.ReadWriteModule` / `rbac.ReadOnlyModule` 注册 `key:read` / `key:write`；重复或与内置重名启动失败；内置超管自动拥有全部已注册权限。
+- 菜单：`baseapp.Menu` 注册到 `main`/`admin` 分组，重复 `Href` 启动失败，按当前账号有效权限过滤。
+- 设置：`settings.Definition` 注册到 Base 设置系统，键重复启动失败；业务 Key 建议带模块前缀；设置页按注册定义统一渲染和校验。
+- 审计：业务通过 `Runtime.Audit().Record` 写入统一 `audit_logs`；扩展 detail 字段通过 `Module.AuditDetailKeys` 注册，敏感字段名（password/token/secret 等）会被拒绝或脱敏。
 
 ## 3. 版本发布方式
 
-1. 确认 `go.mod` 中的占位模块路径 `github.com/your-org/go-web-base` 的正式处理：替换为真实仓库地址，并同步替换仓库内全部导入路径。
-2. 运行 `make check-release`，占位路径未替换会被拦截；同时运行 `go vet ./...`、`go test ./...` 与 templ/sqlc 生成物检查。
-3. 在 Base 仓库打正式语义化版本 tag，例如 `v0.2.0`；后续兼容新增字段递增次版本，破坏兼容必须主版本升级并在本文件记录迁移步骤。
-4. 业务项目通过正式版本引用公共包：`require github.com/your-org/go-web-base v0.2.0`；需要本地联调时只能用 `replace ... => ../go-web-base`，不得把 `replace ../go-web-base` 带入正式构建或发布。
-5. 公共 `pkg/taskcenter` 发布后，业务项目通过正式版本引用，不得复制 `pkg/taskcenter` 源码到业务仓库。
+1. 确认 `go.mod` 模块路径为 `github.com/hezhengyue/go-web-base`，运行 `make check-release`。
+2. 运行 `gofmt`、`go vet ./...`、`go test ./...`、`go build ./...`、`make check-generated`、`make test-external`。
+3. 在 Base 仓库打语义化版本 Tag（首个可引用版本建议为 `v0.1.0`）并通过 GitHub Release 说明变更与安全修复。
+4. 业务项目通过 `require github.com/hezhengyue/go-web-base vX.Y.Z` 引用；Dependabot/CI 按 `docs/upgrading.md` 配置。
+5. Base 更新不会自动改变已编译业务程序；必须升级模块版本、重新编译、测试并部署。
 
-## 4. NetBackup `internal/platform` 同步清单示例
+## 4. 业务项目接入检查表
 
-> 本仓库不修改 `netbackup-go`；以下清单供下游项目落地时逐项核对。原则：**禁止整目录覆盖**，只同步清单明确允许的文件，并记录有意分叉。
-
-| 路径（Base） | 同步策略 | 说明 / 有意分叉 |
-| --- | --- | --- |
-| `pkg/taskcenter/*.go` | 通过正式模块版本引用 | 不复制源码；下游只需自己的迁移 SQL 与业务适配 |
-| `internal/platform/worker/*.go` | 允许按文件同步 | 下游必须与接线文档一致；有修改必须在此登记分叉原因 |
-| `internal/platform/csvx/*.go` | 允许按文件同步 | 下游定制前先确认是否可回到 Base 公共层 |
-| `internal/platform/csvschema/*.go` | 允许按文件同步 | 同上 |
-| `internal/platform/safepath/*.go` | 允许按文件同步 | 安全关键，禁止本地弱化 |
-| `internal/platform/media/*.go` | 按需同步 | Face 照片存储必须复用 Base `media.Coordinator` 语义，不另写媒体锁 |
-| `internal/platform/audit/*.go` | 按需同步 | 事件类型/结果常量和白名单保持一致 |
-| `internal/platform/jobs/*.go` | 不新增同步 | 旧包仅历史兼容，新任务改用 `pkg/taskcenter` |
-
-### 有意分叉记录（示例）
-
-| 文件 | 分叉内容 | 原因 | 计划 |
-| --- | --- | --- | --- |
-| `netbackup-go/internal/platform/worker/worker.go` | 无（示例：保持与 Base 一致） | — | 每次 Base 升级后 diff 复核 |
-| `netbackup-go/internal/platform/media/coordinator.go` | 示例：无分叉，直接复用 Base 契约 | 统一媒体锁 | 后续如分叉需在此登记 |
-
-## 5. 下游接入任务中心的检查表（示例）
-
-- [ ] 在自己的 Goose migrations 中建 `task_center_tasks` / `task_center_events`（不覆盖业务表）。
-- [ ] 用现有 `worker.Group` 作为 `taskcenter.Runner`，保持先 `Stop`、再 `Wait`、最后关库。
-- [ ] 启动时调用 `Manager.RecoverInterrupted`，只标记不续跑。
-- [ ] 保留原业务的任务所有权校验、幂等键、并发上限与部分失败语义。
-- [ ] 页面复用 `webui` 的 `TaskProgress` 与统一样式，不另造一套 UI。
-- [ ] 升级后运行本项目的单元、集成、安全与回归测试，并在 CHANGELOG 标注未执行的测试。
+- [ ] 独立 Git 仓库、独立 Go Module，按正式版本引用 `github.com/hezhengyue/go-web-base`。
+- [ ] 只导入 `platform/...` 与 `webui/...`，不导入 Base `internal/...`。
+- [ ] 使用 `baseapp.Open` 初始化，不复制登录/用户/角色/审计/设置/任务中心/公共布局。
+- [ ] 业务权限、菜单、路由、设置、迁移、审计 detail 字段通过 `baseapp.Module` 注册。
+- [ ] 数据库迁移只用本模块迁移集与独立版本表，不修改 Base 核心表。
+- [ ] 业务任务通过 `Runtime.Tasks().Submit` 提交，任务页面由 Base `/admin/tasks` 提供。
+- [ ] 业务页面使用 `applayout.Page` 或 `webui/layouts.Shell`，不另做相同布局。
+- [ ] 配置 `GOPRIVATE=github.com/hezhengyue/*` 与私有仓库只读凭据；`replace` 仅限本地且不提交。
+- [ ] 升级 Base 后运行编译、单元/集成/权限/迁移回归、`gofmt`、`go vet`、`govulncheck` 与独立构建。

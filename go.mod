@@ -1,4 +1,4 @@
-module github.com/your-org/go-web-base
+module github.com/hezhengyue/go-web-base
 
 go 1.26.0
 

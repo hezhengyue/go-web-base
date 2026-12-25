@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/platform/security"
-	"github.com/your-org/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/internal/store"
+	"github.com/hezhengyue/go-web-base/platform/security"
 )
 
 // 会话被撤销后，CSRF 中间件必须给 HTMX 写请求 HX-Redirect；纯文本 403 在

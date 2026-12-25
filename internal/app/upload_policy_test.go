@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/your-org/go-web-base/internal/config"
-	"github.com/your-org/go-web-base/internal/web/middleware"
+	"github.com/hezhengyue/go-web-base/platform/config"
+	"github.com/hezhengyue/go-web-base/platform/web/middleware"
 )
 
 // 路由级执行预算必须落在连接层窗口内。历史上导入路由曾登记 10 分钟，

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/your-org/go-web-base/webui/assets"
+	"github.com/hezhengyue/go-web-base/webui/assets"
 )
 
 // HTMXVersion and HTMXSRI are pinned to the embedded vendor/htmx.min.js file.
