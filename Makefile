@@ -99,7 +99,7 @@ check-generated:
 	 fi; \
 	 echo "generated code is up to date"
 
-## Release check: module path must be the real private repository path and no
+## Release check: module path must be the real public repository path and no
 ## placeholder may remain anywhere in tracked source.
 check-release:
 	@if ! grep -q '^module github.com/hezhengyue/go-web-base$$' go.mod; then \

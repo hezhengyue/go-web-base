@@ -207,7 +207,9 @@ func registerBusiness(defs []routeDef, g guards, root http.Handler) (http.Handle
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /{$}", root)
+	if err := handlePattern(mux, "GET /{$}", root); err != nil {
+		return nil, fmt.Errorf("路由注册失败: %w", err)
+	}
 	for _, d := range defs {
 		var h http.Handler = d.Handler
 		if d.Module != nil {
@@ -221,7 +223,22 @@ func registerBusiness(defs []routeDef, g guards, root http.Handler) (http.Handle
 		case guardAdmin:
 			h = g.adminOnly(h)
 		}
-		mux.Handle(d.Pattern, h)
+		if err := handlePattern(mux, d.Pattern, h); err != nil {
+			return nil, fmt.Errorf("路由 %q 注册失败: %w", d.Pattern, err)
+		}
 	}
 	return mux, nil
+}
+
+// handlePattern converts ServeMux.Handle's panic on malformed or conflicting
+// patterns into a startup error, so a business module typo fails closed instead
+// of crashing the process before the listener starts.
+func handlePattern(mux *http.ServeMux, pattern string, h http.Handler) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%v", r)
+		}
+	}()
+	mux.Handle(pattern, h)
+	return nil
 }

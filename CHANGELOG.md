@@ -1,6 +1,6 @@
 # 变更记录
 
-## 2026-12-25 · 公共基础平台化改造（未打 Tag）
+## 2026-12-25 · 公共基础平台化改造（v0.1.0）
 
 ### 新增
 
@@ -31,13 +31,21 @@
 - `BASE_COMPATIBILITY.md` 更新为“独立 Git + 正式 Go Module 版本引用”契约，移除整目录同步旧说明。
 - 既有 `webui/preview/e2e/preview.spec.js` 未提交改动保持原样，不纳入本次改造提交。
 
-### 发布前验收修复（未发布）
+### 发布前验收修复（包含在 v0.1.0）
 
 - 修复 Linux CI `make check-generated` 失败：`.gitattributes` 固定 `*.templ`、`*_templ.go`（及 `*.sh`）为 LF，并重新生成含跨行注释的两个 templ 输出，避免 Windows CRLF 源文件造成生成物哈希跨平台漂移。
 - 修复 `vulncheck` CI 失败：GitHub Actions 改用 `go 1.26.x` 最新补丁版本（`check-latest: true`）而非 `go.mod` 中的 `1.26.0`，消除 Go 标准库已知漏洞告警。
-- 修正 README、BASE_COMPATIBILITY、integration、upgrading、task-center、development、import-export、csv-schema、webui 文档中的旧包路径、占位模块路径与“私有仓库”过期说明；明确 `v0.1.0` 尚未发布，正式版本号用 `vX.Y.Z` 占位。
+- 修正 README、BASE_COMPATIBILITY、integration、upgrading、task-center、development、import-export、csv-schema、webui 文档中的旧包路径、占位模块路径与“私有仓库”过期说明；正式版本号使用实际 Tag 或 `vX.Y.Z` 占位。
 - 扩展外部模块端到端测试：验证安全响应头、缺失 CSRF 拒绝、系统备份创建与落盘、退出后会话失效，以及 `Runtime.Close()` 释放数据库。
 - 新增 `scripts/verify-external-version.sh`、`make verify-external-release VERSION=...` 和 `external-consumer` 手动/Release 工作流，用于 Base 正式发布后在不使用本地 `replace` 的情况下验证正式版本消费。
+
+### v0.1.0 后验收收尾（已提交 master，尚未作为新版本发布）
+
+- 业务路由注册将 `http.ServeMux.Handle` 对非法或冲突 pattern 的 panic 转为启动错误，避免外部模块路由配置错误导致进程崩溃。
+- 业务迁移在核心迁移之前完成校验并检测去空白后的重复模块名，避免无效注册留下已升级的核心库。
+- 强化 `examples/externalapp` smoke test：验证业务设置项可通过 Base 设置页保存并立即生效。
+- 修正发布状态与 API 文档中的过期表述、旧包路径和 UI 用例数量；补充外部模块与文档说明。
+- `.gitignore` 增加本地 `.env.*`（保留 `.env.example`）和 `node_modules/` 忽略项。
 
 ---
 

@@ -75,7 +75,7 @@ internal/业务包  ──► webui/components
 
 ## 2. 一个 Go Module 的取舍
 
-模块路径已统一为 `github.com/hezhengyue/go-web-base`，全仓导入路径已同步；当前代码基线尚未发布正式版本（`v0.1.0` 待发布），发布后业务项目按实际 Tag 版本引用。
+模块路径已统一为 `github.com/hezhengyue/go-web-base`，全仓导入路径已同步；当前可引用版本为 `v0.1.0`（Tag 指向 `f3f6cbe`），业务项目按实际 Tag 版本引用。
 
 业务项目只导入：
 
@@ -481,24 +481,31 @@ go test ./...
 
 ### 7.3 Playwright 浏览器用例
 
-`webui/preview/e2e/preview.spec.js` 共 8 条用例，覆盖：
+`webui/preview/e2e/preview.spec.js` 共 12 条用例，覆盖：
 
 1. 全选、半选、禁用行、已选计数、确认弹窗、提交后 Toast；
-2. 即时搜索过滤与批量状态联动；
-3. 分页每页条数切换保留 Query 并更新总量/范围；
-4. 分页保留 Query；
-5. 弹窗打开/关闭；
-6. 任务进度轮询到“已完成 · 部分失败”和错误明细；
-7. 只读 7 列一致且无批量控件；
-8. 表单提交后 Toast。
+2. 批量操作保留提交按钮的 name/value；
+3. 即时搜索过滤与批量状态联动；
+4. 分页每页条数切换保留 Query 并更新总量/范围；
+5. 分页保留 Query；
+6. 弹窗打开/关闭；
+7. 任务进度轮询到“已完成 · 部分失败”和错误明细；
+8. 只读 7 列一致且无批量控件；
+9. 表单提交后 Toast；
+10. Toast 三种语义色调区分；
+11. 响应式布局下表格与 Shell 保持可用；
+12. 无侧栏的已登录 Shell 在平板/手机宽度下顶部无异常空隙。
 
-运行方式（默认使用本机 Edge，`webServer` 会自动启动预览站）：
+运行方式（需要 Node，首次先在 `webui/preview` 执行 `npm ci`；默认使用本机 Edge，`webServer` 会自动启动预览站）：
 
 ```bash
-npx --yes -p @playwright/test playwright test
+cd webui/preview
+npm ci
+npx playwright test
+# 或回到仓库根目录执行 make test-ui
 ```
 
-在 `webui/preview` 目录执行上述命令。若本机没有 Edge，可设置 `PLAYWRIGHT_CHANNEL=chrome` 或使用 Playwright 自带浏览器。
+若本机没有 Edge，可设置 `PLAYWRIGHT_CHANNEL=chrome` 或使用 Playwright 自带浏览器。
 
 ## 8. 外部 Go Module 引用验证
 
@@ -513,10 +520,10 @@ go list -deps -test ./...
 
 结果：外部模块可正常渲染 Shell、DataTable、BatchSelect、Pagination、TaskProgress；测试期只编译 `webui/assets`、`webui/components`、`webui/static`、`webui/layouts`，未编译 Base 的 `internal/...` 业务包。外部模块 `go.mod` 仅新增 `github.com/a-h/templ` 与 `go-web-base` 两个直接 require。
 
-正式发布后业务项目升级方式：
+业务项目引用或升级正式版本时：
 
 ```bash
-go get github.com/hezhengyue/go-web-base@vX.Y.Z
+go get github.com/hezhengyue/go-web-base@v0.1.0  # 后续版本替换为实际 Tag
 go mod tidy
 go test ./...
 ```

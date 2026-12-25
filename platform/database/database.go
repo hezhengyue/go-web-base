@@ -215,25 +215,37 @@ type Migration struct {
 
 var migrationNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
 
-// MigrateModule applies one business module's migration set using its own
-// goose version table (goose_<name>_db_version). It never modifies Base's
-// goose_db_version table and must only create/alter the module's own tables.
-func MigrateModule(db *sql.DB, m Migration) error {
+// validateMigration checks one migration set and returns its normalized name
+// and rooted filesystem. It is shared by MigrateAll's preflight and
+// MigrateModule so invalid or conflicting registrations fail before any
+// database change is applied.
+func validateMigration(m Migration) (string, fs.FS, error) {
 	name := strings.TrimSpace(m.Name)
 	if !migrationNamePattern.MatchString(name) {
-		return fmt.Errorf("业务迁移名称不合法：%q（需为小写字母开头，仅含小写字母、数字、下划线，最长 41 字符）", m.Name)
+		return "", nil, fmt.Errorf("业务迁移名称不合法：%q（需为小写字母开头，仅含小写字母、数字、下划线，最长 41 字符）", m.Name)
 	}
 	if m.FS == nil {
-		return fmt.Errorf("业务迁移 %q 未提供文件系统", name)
+		return "", nil, fmt.Errorf("业务迁移 %q 未提供文件系统", name)
 	}
 	root := m.FS
 	dir := strings.Trim(strings.TrimSpace(m.Dir), "/")
 	if dir != "" && dir != "." {
 		sub, err := fs.Sub(m.FS, dir)
 		if err != nil {
-			return fmt.Errorf("业务迁移 %q 读取目录 %q: %w", name, m.Dir, err)
+			return "", nil, fmt.Errorf("业务迁移 %q 读取目录 %q: %w", name, m.Dir, err)
 		}
 		root = sub
+	}
+	return name, root, nil
+}
+
+// MigrateModule applies one business module's migration set using its own
+// goose version table (goose_<name>_db_version). It never modifies Base's
+// goose_db_version table and must only create/alter the module's own tables.
+func MigrateModule(db *sql.DB, m Migration) error {
+	name, root, err := validateMigration(m)
+	if err != nil {
+		return err
 	}
 	provider, err := goose.NewProvider(
 		goose.DialectSQLite3, db, root,
@@ -249,18 +261,26 @@ func MigrateModule(db *sql.DB, m Migration) error {
 	return nil
 }
 
-// MigrateAll applies Base's embedded core migrations first, then each business
-// module migration in the order supplied by baseapp.
+// MigrateAll validates every business module migration set first, then applies
+// Base's embedded core migrations, then each business module migration in the
+// order supplied by baseapp. Validation before Migrate means a duplicate or
+// malformed module migration never leaves the core schema upgraded.
 func MigrateAll(db *sql.DB, modules []Migration) error {
+	seen := make(map[string]bool, len(modules))
+	for _, m := range modules {
+		name, _, err := validateMigration(m)
+		if err != nil {
+			return err
+		}
+		if seen[name] {
+			return fmt.Errorf("业务迁移 %q 重复注册", name)
+		}
+		seen[name] = true
+	}
 	if err := Migrate(db); err != nil {
 		return err
 	}
-	seen := make(map[string]bool, len(modules))
 	for _, m := range modules {
-		if seen[m.Name] {
-			return fmt.Errorf("业务迁移 %q 重复注册", m.Name)
-		}
-		seen[m.Name] = true
 		if err := MigrateModule(db, m); err != nil {
 			return err
 		}

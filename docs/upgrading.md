@@ -12,7 +12,7 @@
 require github.com/hezhengyue/go-web-base vX.Y.Z
 ```
 
-`vX.Y.Z` 必须是 Base 已实际发布的 Git Tag；当前 `v0.1.0` 尚未发布，文档中的 `v0.1.0` 仅指计划中的首个版本。
+`vX.Y.Z` 必须是 Base 已实际发布的 Git Tag；当前可引用版本为 `v0.1.0`（Tag 指向提交 `f3f6cbe`）。
 
 ## 2. Base 发布前检查
 
@@ -21,9 +21,9 @@ require github.com/hezhengyue/go-web-base vX.Y.Z
 3. 运行 `make test-external`（独立外部模块消费测试）。
 4. 更新 `CHANGELOG.md`，在 GitHub 创建 Tag/Release；安全修复在 Release 说明与 GitHub Security Advisory 标注。
 5. 不在 Base 仓库中合并任何业务项目代码。
-6. 发布后使用独立临时模块实际拉取正式版本（不使用 `replace`）完成外部消费验收：`make verify-external-release VERSION=v0.1.0`（或运行 `bash scripts/verify-external-version.sh v0.1.0`，GitHub Actions 的 `external-consumer` 工作流也可手动填写版本触发）。当前 `v0.1.0` 尚未发布，最终版本消费测试需在打 Tag 后执行。
+6. 发布后使用独立临时模块实际拉取正式版本（不使用 `replace`）完成外部消费验收：`make verify-external-release VERSION=v0.1.0`（或运行 `bash scripts/verify-external-version.sh v0.1.0`，GitHub Actions 的 `external-consumer` 工作流也可手动填写版本触发）。
 
-> 当前状态：`master` 已推送 `609cc25`（仓库为 Public）；本轮发布前收尾改动尚未提交、未打 Tag。`v0.1.0` 需等验收通过后由维护者手动发布。
+> 当前状态：`v0.1.0` Tag 已推送至提交 `f3f6cbe`（仓库为 Public）；已用独立临时模块完成 `make verify-external-release VERSION=v0.1.0` 正式版本消费验证；GitHub Release 说明页尚未创建。后续修复使用新的提交和版本发布，不要移动已推送的 Tag。
 
 ## 3. 业务项目升级流程
 

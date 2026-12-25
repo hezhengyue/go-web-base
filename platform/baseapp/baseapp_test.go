@@ -1,9 +1,12 @@
 package baseapp
 
 import (
+	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/hezhengyue/go-web-base/platform/config"
 	"github.com/hezhengyue/go-web-base/platform/rbac"
 	"github.com/hezhengyue/go-web-base/platform/security"
 	"github.com/hezhengyue/go-web-base/platform/settings"
@@ -71,5 +74,39 @@ func TestRegistrationValidatorsRejectConflictsWithoutMutatingCatalog(t *testing.
 	detail := security.BuildDetail(map[string]any{"device_id": "d-1", "unknown": "drop", "password": "secret"})
 	if !strings.Contains(detail, `"device_id":"d-1"`) || strings.Contains(detail, "drop") || strings.Contains(detail, "secret") {
 		t.Fatalf("audit detail whitelist/redaction wrong: %s", detail)
+	}
+}
+
+func TestOpenRejectsConflictingBusinessRoutesAndRollsBackRegistries(t *testing.T) {
+	cfg, err := config.LoadFrom(func(key string) string {
+		switch key {
+		case "APP_ENV":
+			return "dev"
+		case "ADDR":
+			return "127.0.0.1:24443"
+		case "TLS_MODE":
+			return "false"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.SetAppDir(t.TempDir())
+	beforeModules := rbac.Modules()
+	beforeSettings := settings.Definitions()
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+	_, err = Open(cfg, Options{
+		AppID: "routeconflict",
+		Modules: []Module{
+			{Name: "a", Routes: []Route{{Pattern: "GET /admin/a/{id}", Guard: GuardAuth, Handler: h}}},
+			{Name: "b", Routes: []Route{{Pattern: "GET /admin/a/{name}", Guard: GuardAuth, Handler: h}}},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "注册失败") {
+		t.Fatalf("expected route registration error, got %v", err)
+	}
+	if !reflect.DeepEqual(rbac.Modules(), beforeModules) || !reflect.DeepEqual(settings.Definitions(), beforeSettings) {
+		t.Fatal("registries not rolled back after route registration failure")
 	}
 }

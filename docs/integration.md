@@ -4,10 +4,11 @@
 
 ## 0. 当前发布状态
 
-- 当前代码基线：`master` 已推送 `609cc25`，并包含发布前验收收尾改动（本地工作区；未打 Tag）。
+- 已验证发布基线：`v0.1.0` Tag 指向提交 `f3f6cbe`，已推送到 GitHub。
 - 模块路径：`github.com/hezhengyue/go-web-base`，仓库当前为 Public；可直接通过 Go Proxy/Git 拉取，不需要 `GOPRIVATE` 或私有仓库凭据。
-- **`v0.1.0` 尚未发布**。在维护者打 Tag 前，业务项目不能假设 `go get github.com/hezhengyue/go-web-base@v0.1.0` 可用；本地联调只能使用仓库内示例的 `replace`，正式业务项目等待发布后再改为版本号依赖。
-- 发布后最终验收必须使用不依赖本地目录的独立模块，实际拉取正式版本并完成 `docs/upgrading.md` 中的检查。
+- **`v0.1.0` 已可按正式 Go Module 版本引用**，并已在不使用本地 `replace` 的独立临时模块中完成拉取、测试和编译验证。
+- GitHub Release 说明页尚未创建，不影响 Go Module 按已有 Tag 拉取；发布说明可在 GitHub 页面补建。
+- 业务项目直接在 `go.mod` 中引用 `v0.1.0`（后续版本按实际发布 Tag 替换），不要依赖 Base 仓库本地路径。
 
 ## 1. 依赖方式
 
@@ -24,10 +25,10 @@ module github.com/hezhengyue/network
 
 go 1.26.0
 
-require github.com/hezhengyue/go-web-base vX.Y.Z
+require github.com/hezhengyue/go-web-base v0.1.0
 ```
 
-`vX.Y.Z` 必须是 Base 实际发布的 Git Tag（例如正式发布后的 `v0.1.0`）；当前尚未发布正式版本。
+`vX.Y.Z` 必须是 Base 实际发布的 Git Tag；当前正式版本为 `v0.1.0`（提交 `f3f6cbe`）。后续升级以实际发布的新 Tag 替换版本号。
 
 仓库当前为 Public，无需配置私有仓库凭据即可拉取：
 
@@ -148,7 +149,7 @@ func devicesSync(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-`Runtime` 方法：`DB()`、`Tasks()`、`Audit()`、`Settings()`、`Handler()`、`Run(ctx)`、`WaitReady(ctx)`、`Close()`、`Config()`、`Bootstrapped()`、`InitialAdminPassword()`。
+`Runtime` 方法：`DB()`、`Tasks()`、`Audit()`、`Settings()`、`Handler()`、`Run(ctx)`、`WaitReady(ctx)`、`Close()`、`Config()`、`Options()`、`Bootstrapped()`、`InitialAdminPassword()`。
 
 业务页面使用 Base 公共 Shell：
 

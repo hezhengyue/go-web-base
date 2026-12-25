@@ -103,3 +103,27 @@ func TestValidateRouteTableRejectsUnknownPermissionAndGuardConflict(t *testing.T
 		t.Fatalf("guard/permission conflict not rejected: %v", err)
 	}
 }
+
+func TestRegisterBusinessReturnsErrorForInvalidOrConflictingPatterns(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+	cases := []struct {
+		name    string
+		pattern string
+	}{
+		{name: "invalid pattern", pattern: "BAD"},
+		{name: "conflicting wildcard", pattern: "GET /admin/devices/{name}"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defs := []routeDef{
+				{Pattern: "GET /login", Guard: guardPublic, Handler: h},
+				{Pattern: "GET /admin/devices/{id}", Guard: guardPublic, Handler: h},
+				{Pattern: tc.pattern, Guard: guardPublic, Handler: h},
+			}
+			_, err := registerBusiness(defs, guards{}, h)
+			if err == nil || !strings.Contains(err.Error(), "注册失败") {
+				t.Fatalf("expected route registration error, got %v", err)
+			}
+		})
+	}
+}

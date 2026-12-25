@@ -34,17 +34,18 @@
 | `platform/worker` | 后台 worker 生命周期与 `Runner` 实现 |
 | `platform/backup` | 系统级备份存储/快照/恢复（与业务备份概念分离） |
 | `platform/media` | 媒体协调器（Face 等媒体写入应复用同一语义） |
-| `platform/mail` | SMTP 配置与发送 |
+| `platform/mail` | SMTP 配置与发送；`platform/mail/mailtest` 为测试替身 |
 | `platform/csvx` / `platform/csvschema` | CSV 文件处理层与字段定义层 |
 | `platform/safepath` | 安全路径/文件打开校验 |
 | `platform/tlsutil` | 自签名证书生成与访问地址 |
 | `platform/logger` | 日志初始化与滚动 |
-| `platform/csv...` / `platform/dberr` / `platform/timeouts` / `platform/ctxutil` | 通用工具 |
+| `platform/appstate` / `platform/dberr` / `platform/timeouts` / `platform/ctxutil` | 进程级 UI 状态快照与通用工具 |
+| `platform/jobs` | 旧后台任务管理器，仅历史兼容；新业务统一使用 `platform/taskcenter` |
 | `platform/web/applayout` | 公共页面 Shell；`Page(title, currentPath, session, body)` |
 | `platform/web/httpx` | Render/Error/Toast/表单解析 |
 | `platform/web/appnav` | 菜单分组与权限过滤；业务通常通过 `baseapp.Menu` 注册 |
 | `platform/web/middleware` | 统一安全中间件链（Base 内部使用，业务路由由 baseapp 自动包装） |
-| `platform/web/flash` / `branding` / `appstatic` / `routes` / `taskview` | Web 适配与公共资源 |
+| `platform/web/flash` / `branding` / `appstatic` / `routes` / `taskview` / `labels` | Web 适配、公共资源与标签文案 |
 
 ## 3. Web UI
 

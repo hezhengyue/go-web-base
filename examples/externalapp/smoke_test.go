@@ -174,9 +174,21 @@ func TestExternalConsumerUsesBasePlatform(t *testing.T) {
 		t.Fatalf("business page missing expected content")
 	}
 
-	// 注册的设置项由 Base 设置系统初始化并可读取。
+	// 注册的设置项由 Base 设置系统初始化、读取并可通过 Base 设置页保存。
 	if got := rt.Settings().Get("externalapp.device_sync_timeout"); got != "30" {
 		t.Fatalf("business setting = %q, want 30", got)
+	}
+	settingsForm := url.Values{"_csrf": {csrf}, "externalapp.device_sync_timeout": {"45"}}
+	saveSettings := request(h, http.MethodPost, "/admin/settings", strings.NewReader(settingsForm.Encode()), cookie, csrf)
+	if saveSettings.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/settings = %d body=%s", saveSettings.Code, saveSettings.Body.String())
+	}
+	if got := rt.Settings().Get("externalapp.device_sync_timeout"); got != "45" {
+		t.Fatalf("updated business setting = %q, want 45", got)
+	}
+	settingsPage := request(h, http.MethodGet, "/admin/settings", nil, cookie, "")
+	if !strings.Contains(settingsPage.Body.String(), `value="45"`) {
+		t.Fatal("settings page does not render saved business setting value")
 	}
 
 	// 业务迁移拥有独立版本表，未触碰 Base 核心迁移表。

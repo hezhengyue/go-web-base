@@ -7,9 +7,9 @@
 | 项目 | 值 |
 | --- | --- |
 | Base 模块路径 | `github.com/hezhengyue/go-web-base` |
-| 当前代码基线 | `609cc25` 平台化改造之后、包含发布前收尾修复的工作区（尚未发布，未打 `v0.1.0` Tag） |
+| 当前代码基线 | `v0.1.0`（Tag 指向提交 `f3f6cbe`，已推送；正式版本外部消费验证通过，GitHub Release 尚未创建） |
 | 下游项目模块 | 示例：`github.com/hezhengyue/network` |
-| 下游引用方式 | 发布后使用 `require github.com/hezhengyue/go-web-base vX.Y.Z`；当前尚无正式版本，`v0.1.0` 仅为计划中的首个版本 |
+| 下游引用方式 | `require github.com/hezhengyue/go-web-base v0.1.0`；后续按实际发布的新 Tag 升级 |
 | 本地开发 replace | 仅限 `replace github.com/hezhengyue/go-web-base => ../go-web-base`，不得进入正式构建或发布 |
 | 外部接入文档 | `docs/integration.md` |
 | 公共 API 清单 | `docs/api.md` |
@@ -30,8 +30,8 @@
 - `platform/baseapp`、`platform/config`、`platform/database`、`platform/rbac`、`platform/audit`、`platform/session`、`platform/settings`、`platform/security`、`platform/service`、`platform/taskcenter`、`platform/worker`、`platform/backup`、`platform/media`、`platform/mail`、`platform/csvx`、`platform/csvschema`、`platform/safepath`、`platform/tlsutil`、`platform/logger`、`platform/ctxutil`、`platform/timeouts`、`platform/dberr`。
 - `platform/web/...`：公共页面 Shell、httpx、导航、Flash、中间件、路由、品牌资源、任务视图适配。
 - `webui/...`：公共 UI 组件、布局、静态资源。
-- `platform/taskcenter` 由原 `platform/taskcenter` 迁入，不再保留 `platform/taskcenter` 双入口。
-- 原 `platform/...` 与 `platform/config` 已迁移到 `platform/...`；旧 `platform/web/...` 通用包迁移到 `platform/web/...`，`cmd/server` 与 Base 内部页面继续保留。
+- `platform/taskcenter` 由原 `pkg/taskcenter` 迁入，不再保留 `pkg/taskcenter` 双入口。
+- 原 `internal/platform/*` 与 `internal/config` 迁移到 `platform/*`、`platform/config`；旧 `internal/web/*` 通用包迁移到 `platform/web/*`，`cmd/server` 与 Base 内部页面继续保留。
 
 ### 2.3 任务中心兼容
 

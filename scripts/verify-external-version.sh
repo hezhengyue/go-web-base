@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Verify that an external module can consume a *published* go-web-base version
-# without any local replace directive. Run this only after the version tag and
-# GitHub Release exist (for example: bash scripts/verify-external-version.sh v0.1.0).
+# without any local replace directive. Run this only after the version tag exists
+# and is resolvable through GOPROXY (for example: bash scripts/verify-external-version.sh v0.1.0).
+# A GitHub Release page is optional for Go Module resolution.
 set -euo pipefail
 
 version="${1:-}"
