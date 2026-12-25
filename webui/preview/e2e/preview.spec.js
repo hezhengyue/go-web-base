@@ -199,12 +199,14 @@ test.describe("webui preview", () => {
       await expect(page.locator("#preview-table")).toBeVisible();
       await expect(page.locator("header.top")).toBeVisible();
       // 表格必须被约束在列表卡片内横向滚动，而不是撑破整页宽度。
+      // 真正的横向滚动容器是卡片内的 .ui-table-wrap，卡片本身不滚动。
       const overflow = await page.evaluate(() => {
         const card = document.querySelector(".ui-list-card");
+        const wrap = card ? card.querySelector(".ui-table-wrap") : null;
         return {
           pageOverflow:
             document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          cardScrollable: card ? card.scrollWidth > card.clientWidth : false,
+          cardScrollable: wrap ? wrap.scrollWidth > wrap.clientWidth : false,
         };
       });
       expect(overflow.pageOverflow).toBeLessThanOrEqual(1);
