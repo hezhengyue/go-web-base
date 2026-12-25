@@ -212,7 +212,7 @@ make check-generated  # 重新生成 SQL/templ 代码，若与提交版本不一
 make check-release     # 发布检查：模块路径、外部导入边界、禁止占位路径残留
 ```
 
-`sqlc` / `templ` 生成物（`internal/store/*.sql.go`、`*_templ.go`）随源码提交；`make test` 在工具可用时会重新生成一次并比较内容，防止源文件改了、生成物没跟上。`webui/preview` 的 12 条 Playwright 用例不在 `make test` 链里（需要 Node 与浏览器），先在 `webui/preview` 执行 `npm ci`，再用 `make test-ui` 单独运行。
+`sqlc` / `templ` 生成物（`internal/store/*.sql.go`、`*_templ.go`）随源码提交；`make test` 在工具可用时会重新生成一次并比较内容，防止源文件改了、生成物没跟上。`webui/preview` 的 12 条 Playwright 用例不在 `make test` 链里（需要 Node 与浏览器），先在 `webui/preview` 执行 `npm ci`，再用 `make test-ui` 单独运行；GitHub Actions 的 `ui-test` job 使用 Ubuntu Chromium 执行同一组用例。
 
 Base 正式模块路径已统一为 `github.com/hezhengyue/go-web-base`，全仓导入路径同步完成。`make check-release` 会校验 `go.mod` 模块路径正确、全仓无旧占位路径残留，并检查外部示例没有导入 Base 的 `internal` 包。`v0.1.0` Tag 已推送至提交 `f3f6cbe`，并通过正式版本外部消费验证；GitHub Release 说明页尚未创建。业务项目使用 `require github.com/hezhengyue/go-web-base v0.1.0` 引用，后续版本按实际发布 Tag 升级。当前 `master` 已包含 `v0.1.0` 之后的验收收尾修复，这些修复尚未作为新版本发布，不要用 `master` 提交号替代正式版本依赖。
 

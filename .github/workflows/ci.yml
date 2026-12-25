@@ -45,6 +45,30 @@ jobs:
         working-directory: examples/externalapp
         run: go build ./...
 
+  ui-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: webui/preview/package-lock.json
+      - name: Install UI test dependencies
+        working-directory: webui/preview
+        run: npm ci
+      - name: Install Playwright Chromium
+        working-directory: webui/preview
+        run: npx playwright install --with-deps chromium
+      - name: Run UI tests
+        working-directory: webui/preview
+        run: npx playwright test
+
   build-windows:
     runs-on: windows-latest
     steps:
