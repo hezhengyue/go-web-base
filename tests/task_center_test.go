@@ -175,10 +175,13 @@ func TestTaskCenterDetailEventsStateAndNoManualDelete(t *testing.T) {
 		t.Fatalf("detail status=%d body=%s", detail.Code, detail.Body.String())
 	}
 	body := detail.Body.String()
-	for _, want := range []string{"导入用户任务", "任务已创建", "第 2 行失败", "阶段事件"} {
+	for _, want := range []string{"导入用户任务", "任务已创建", "第 2 行失败", "阶段事件", "ui-form-footer", "返回列表"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("detail missing %q", want)
 		}
+	}
+	if strings.Contains(body, "返回任务中心") || strings.Contains(body, `class="ui-page-desc"`) {
+		t.Fatal("detail should not render the old bottom link or duplicate page description")
 	}
 
 	state := request(h, http.MethodGet, "/admin/tasks/task-detail/state", nil, adminCookie, "", false)

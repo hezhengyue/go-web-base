@@ -38,12 +38,36 @@ templ Page(data PageData) {
 templ backupListBody(data PageData) {
 	@components.DataTable(components.DataTableProps{
 		ID:          "backups",
-		ColumnCount: 4,
+		ColumnCount: 5,
 		Head:        backupTableHead(),
 		Rows:        backupTableRows(data.Files, data.CSRF),
 	})
 	@components.ListFooter(components.ListFooterProps{
+		Left:  backupBatchActions(data),
 		Right: backupPagination(data),
+	})
+}
+
+templ backupBatchActions(data PageData) {
+	@components.BatchSelect(components.BatchSelectProps{
+		ID:        "backups-batch",
+		Action:    "/admin/backups/batch",
+		CSRFName:  "_csrf",
+		CSRFValue: data.CSRF,
+		Unit:      "个",
+		Hidden: []components.HiddenInput{
+			{Name: "page", Value: strconv.Itoa(data.Page)},
+			{Name: "page_size", Value: strconv.Itoa(data.PageSize)},
+		},
+		Actions: []components.BatchAction{
+			{
+				Label:    "删除",
+				Value:    "delete",
+				Tone:     components.ToneDanger,
+				Confirm:  "确定删除选中的 {count} 个备份？删除后无法恢复。",
+				IconPath: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5",
+			},
+		},
 	})
 }
 
@@ -67,12 +91,23 @@ templ createBackupBody(csrf string, token string) {
 }
 
 templ backupTableHead() {
-	<tr><th>文件</th><th>时间</th><th>大小</th><th>操作</th></tr>
+	<tr>
+		<th class="ui-check-col">
+			@components.BatchSelectAll(components.BatchSelectAllProps{For: "backups-batch", Label: "全选本页"})
+		</th>
+		<th>文件</th>
+		<th>时间</th>
+		<th>大小</th>
+		<th>操作</th>
+	</tr>
 }
 
 templ backupTableRows(files []FileView, csrf string) {
 	for _, f := range files {
 		<tr data-ui-row>
+			<td class="ui-check-col">
+				@components.RowSelect(components.RowSelectProps{For: "backups-batch", Name: "names", Value: f.Name, Label: "选择备份 " + f.Name})
+			</td>
 			<td>{ f.Name }</td>
 			<td>{ f.Created }</td>
 			<td>{ f.Size }</td>

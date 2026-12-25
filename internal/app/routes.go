@@ -108,6 +108,7 @@ func businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, ba
 		{Pattern: "POST /admin/backups", Guard: guardAdmin, Module: backupRoutes},
 		{Pattern: "GET /admin/backups/state", Guard: guardAdmin, Module: backupRoutes},
 		{Pattern: "GET /admin/backups/{name}/download", Guard: guardAdmin, Module: backupRoutes},
+		{Pattern: "POST /admin/backups/batch", Guard: guardAdmin, Module: backupRoutes},
 		{Pattern: "POST /admin/backups/{name}/delete", Guard: guardAdmin, Module: backupRoutes},
 
 		// 任务中心：只读可查看任务（普通用户仅自己的，超级管理员可查看全部），

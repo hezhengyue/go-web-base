@@ -139,4 +139,9 @@ func TestRolesAndBackupAreAdminOnly(t *testing.T) {
 	}.Encode()), ordinaryCookie, ordinaryCSRF, false); rec.Code != http.StatusForbidden {
 		t.Fatalf("ordinary delete backup = %d, want 403", rec.Code)
 	}
+	if rec := request(h, http.MethodPost, "/admin/backups/batch", strings.NewReader(url.Values{
+		"_csrf": {ordinaryCSRF}, "batch_action": {"delete"}, "names": {name},
+	}.Encode()), ordinaryCookie, ordinaryCSRF, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("ordinary batch delete backup = %d, want 403", rec.Code)
+	}
 }

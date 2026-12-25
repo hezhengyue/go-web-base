@@ -3,6 +3,7 @@ package tests
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -140,6 +141,97 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	}
 	if got := latestAuditOutcome(t, db, "backup", "delete"); got != "success" {
 		t.Fatalf("backup delete audit outcome=%q, want success", got)
+	}
+}
+
+// 备份列表支持多选与批量删除：底部出现批量删除栏，删除完成后保留未选中的备份。
+func TestBackupBatchDelete(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := makeSession(t, db, cfg, "admin")
+
+	dir := filepath.Join(cfg.DataDir, "backups")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{
+		"backup-20260101-000001.zip",
+		"backup-20260101-000002.zip",
+		"backup-20260101-000003.zip",
+	}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("not-a-real-zip"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	list := request(h, http.MethodGet, "/admin/backups", nil, cookie, "", false)
+	if list.Code != http.StatusOK {
+		t.Fatalf("list status=%d body=%s", list.Code, list.Body.String())
+	}
+	body := list.Body.String()
+	for _, want := range []string{
+		`id="backups-batch"`, `action="/admin/backups/batch"`,
+		`data-ui-batch-all="backups-batch"`, `data-ui-batch-row="backups-batch"`,
+		`name="names"`, `value="` + names[0] + `"`, "全选本页",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("backup list missing %q", want)
+		}
+	}
+
+	form := url.Values{
+		"_csrf":        {csrf},
+		"batch_action": {"delete"},
+		"names":        {names[0], names[1], names[0]},
+		"page":         {"1"},
+		"page_size":    {"10"},
+	}
+	rec := request(h, http.MethodPost, "/admin/backups/batch", strings.NewReader(form.Encode()), cookie, csrf, false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("batch delete status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if loc := rec.Header().Get("Location"); loc != "/admin/backups?page=1&page_size=10" {
+		t.Fatalf("batch delete redirect=%q", loc)
+	}
+	for i, name := range names {
+		_, err := os.Lstat(filepath.Join(dir, name))
+		if i < 2 && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("selected backup %s still exists: %v", name, err)
+		}
+		if i == 2 && err != nil {
+			t.Fatalf("unselected backup %s was removed: %v", name, err)
+		}
+	}
+	var audits int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM audit_logs WHERE module = 'backup' AND action = 'delete' AND outcome = 'success'`,
+	).Scan(&audits); err != nil {
+		t.Fatal(err)
+	}
+	if audits != 2 {
+		t.Fatalf("batch delete audit count=%d, want 2", audits)
+	}
+
+	for _, tc := range []struct {
+		name string
+		form url.Values
+	}{
+		{"empty", url.Values{"_csrf": {csrf}, "batch_action": {"delete"}}},
+		{"action", url.Values{"_csrf": {csrf}, "batch_action": {"enable"}, "names": {names[2]}}},
+		{"path", url.Values{"_csrf": {csrf}, "batch_action": {"delete"}, "names": {"../escape.zip"}}},
+	} {
+		bad := request(h, http.MethodPost, "/admin/backups/batch", strings.NewReader(tc.form.Encode()), cookie, csrf, false)
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("batch %s status=%d, want 400 body=%s", tc.name, bad.Code, bad.Body.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, names[2])); err != nil {
+		t.Fatalf("invalid batch request removed remaining backup: %v", err)
 	}
 }
 

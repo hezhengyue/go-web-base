@@ -306,9 +306,7 @@ templ taskPagination(v ListView) {
 
 templ Detail(v DetailView) {
 	@components.PageHeader(components.PageHeaderProps{
-		Title:       "任务详情",
-		Description: taskTitle(v.Task),
-		Actions:     detailActions(v),
+		Title: "任务详情",
 	})
 	@components.TaskProgress(components.TaskProgressProps{
 		Title:          taskTitle(v.Task),
@@ -321,11 +319,10 @@ templ Detail(v DetailView) {
 	})
 	@components.Card(components.CardProps{Class: "ui-list-card", Body: detailInfo(v)})
 	@components.Card(components.CardProps{Class: "ui-list-card", Body: detailEvents(v)})
-	<p><a href="/admin/tasks">返回任务中心</a></p>
-}
-
-templ detailActions(v DetailView) {
-	<a class="ui-btn ui-btn--secondary" href="/admin/tasks">返回列表</a>
+	@components.FormFooter(components.FormFooterProps{
+		CancelHref:  "/admin/tasks",
+		CancelLabel: "返回列表",
+	})
 }
 
 templ detailInfo(v DetailView) {

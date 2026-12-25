@@ -117,6 +117,7 @@ func (h *Handler) Routes() *routes.Mux {
 	mux.HandleFunc("GET /admin/backups/state", h.state)
 	mux.HandleFunc("POST /admin/backups", h.create)
 	mux.HandleFunc("GET /admin/backups/{name}/download", h.download)
+	mux.HandleFunc("POST /admin/backups/batch", h.batchDelete)
 	mux.HandleFunc("POST /admin/backups/{name}/delete", h.delete)
 	return mux
 }
@@ -405,6 +406,37 @@ func (h *Handler) recordDownload(r *http.Request, name string, size int64, outco
 	})
 }
 
+// recordDelete 为一次备份删除写审计：成功和失败都记录真实结果。
+func (h *Handler) recordDelete(r *http.Request, name, outcome string, opErr error) {
+	if h.rec == nil {
+		return
+	}
+	s := ctxutil.Session(r.Context())
+	detail := map[string]any{"target_name": name}
+	if opErr != nil {
+		detail["error"] = opErr.Error()
+	}
+	if err := h.rec.Record(r.Context(), audit.Event{
+		EventType:  audit.EventAuthorization,
+		Module:     "backup",
+		Action:     "delete",
+		Outcome:    outcome,
+		ActorID:    s.UserID,
+		ActorName:  s.Username,
+		TargetType: "backup",
+		TargetID:   name,
+		TargetName: name,
+		IP:         ctxutil.ClientIP(r.Context()),
+		UserAgent:  r.UserAgent(),
+		RequestID:  ctxutil.RequestID(r.Context()),
+		Detail:     detail,
+	}); err != nil {
+		// 删除已经成功时不能因为审计失败回滚；删除失败时也要把真实结果
+		// 返回给用户，审计缺失只留在日志里。
+		h.log.Error("audit backup delete", "name", name, "outcome", outcome, "error", err)
+	}
+}
+
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if _, err := h.store.Path(name); err != nil {
@@ -412,36 +444,8 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := ctxutil.Session(r.Context())
-	record := func(outcome string, opErr error) {
-		if h.rec == nil {
-			return
-		}
-		detail := map[string]any{"target_name": name}
-		if opErr != nil {
-			detail["error"] = opErr.Error()
-		}
-		if err := h.rec.Record(r.Context(), audit.Event{
-			EventType:  audit.EventAuthorization,
-			Module:     "backup",
-			Action:     "delete",
-			Outcome:    outcome,
-			ActorID:    s.UserID,
-			ActorName:  s.Username,
-			TargetType: "backup",
-			TargetID:   name,
-			TargetName: name,
-			IP:         ctxutil.ClientIP(r.Context()),
-			UserAgent:  r.UserAgent(),
-			RequestID:  ctxutil.RequestID(r.Context()),
-			Detail:     detail,
-		}); err != nil {
-			// 删除已经成功时不能因为审计失败回滚；删除失败时也要把真实结果
-			// 返回给用户，审计缺失只留在日志里。
-			h.log.Error("audit backup delete", "name", name, "outcome", outcome, "error", err)
-		}
-	}
 	if err := h.store.Delete(name); err != nil {
-		record(audit.OutcomeFailure, err)
+		h.recordDelete(r, name, audit.OutcomeFailure, err)
 		if errors.Is(err, os.ErrNotExist) {
 			httpx.Error(w, r, http.StatusNotFound, "备份不存在")
 			return
@@ -450,9 +454,93 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusInternalServerError, "删除备份失败")
 		return
 	}
-	record(audit.OutcomeSuccess, nil)
+	h.recordDelete(r, name, audit.OutcomeSuccess, nil)
 	flash.Set(w, "backup_deleted", s.SecureCookie)
 	http.Redirect(w, r, "/admin/backups", http.StatusSeeOther)
+}
+
+// batchDelete 删除表格中勾选的一个或多个备份。逐个文件校验并删除，每个文件
+// 单独写审计；全部成功才返回列表，部分失败直接返回错误并保留已删除项的结果。
+func (h *Handler) batchDelete(w http.ResponseWriter, r *http.Request) {
+	if !httpx.ParseForm(w, r) {
+		return
+	}
+	action := strings.TrimSpace(r.PostFormValue("batch_action"))
+	if action == "" {
+		action = strings.TrimSpace(r.PostFormValue("action"))
+	}
+	if action != "delete" {
+		httpx.Error(w, r, http.StatusBadRequest, "不支持的批量操作")
+		return
+	}
+	rawNames := r.PostForm["names"]
+	if len(rawNames) == 0 {
+		httpx.Error(w, r, http.StatusBadRequest, "请先选择要删除的备份")
+		return
+	}
+	seen := make(map[string]struct{}, len(rawNames))
+	names := make([]string, 0, len(rawNames))
+	for _, item := range rawNames {
+		name := strings.TrimSpace(item)
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		if _, err := h.store.Path(name); err != nil {
+			httpx.Error(w, r, http.StatusBadRequest, "备份文件名不合法")
+			return
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		httpx.Error(w, r, http.StatusBadRequest, "请先选择要删除的备份")
+		return
+	}
+
+	deleted := 0
+	allMissing := true
+	for _, name := range names {
+		err := h.store.Delete(name)
+		if err != nil {
+			h.recordDelete(r, name, audit.OutcomeFailure, err)
+			if !errors.Is(err, os.ErrNotExist) {
+				allMissing = false
+				h.log.Error("delete backup", "name", name, "error", err)
+			}
+			continue
+		}
+		deleted++
+		allMissing = false
+		h.recordDelete(r, name, audit.OutcomeSuccess, nil)
+	}
+	if deleted == 0 {
+		if allMissing {
+			httpx.Error(w, r, http.StatusNotFound, "备份不存在或已被删除")
+			return
+		}
+		httpx.Error(w, r, http.StatusInternalServerError, "删除备份失败")
+		return
+	}
+	if deleted < len(names) {
+		httpx.Error(w, r, http.StatusInternalServerError, "部分备份删除失败，请刷新页面查看剩余备份")
+		return
+	}
+	target := "/admin/backups"
+	v := url.Values{}
+	for _, key := range []string{"page", "page_size"} {
+		if val := strings.TrimSpace(r.PostFormValue(key)); val != "" {
+			v.Set(key, val)
+		}
+	}
+	if len(v) > 0 {
+		target += "?" + v.Encode()
+	}
+	s := ctxutil.Session(r.Context())
+	flash.Set(w, "backup_deleted", s.SecureCookie)
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func humanSize(n int64) string {
