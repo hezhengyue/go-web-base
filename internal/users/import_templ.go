@@ -12,7 +12,6 @@ import templruntime "github.com/a-h/templ/runtime"
 import (
 	"net/url"
 
-	"github.com/your-org/go-web-base/internal/platform/jobs"
 	"github.com/your-org/go-web-base/webui/components"
 )
 
@@ -138,7 +137,7 @@ func importEncodingField(importToken string) templ.Component {
 		var templ_7745c5c3_Var4 string
 		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(importToken).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 65, Col: 61}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 64, Col: 61}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
 		if templ_7745c5c3_Err != nil {
@@ -154,7 +153,7 @@ func importEncodingField(importToken string) templ.Component {
 
 // ImportJob 是导入进度页。轮询与渲染完全交给通用 TaskProgress 组件，
 // 业务页面不重复实现计时器。note 是上传时的表头识别提示（可能为空）。
-func ImportJob(csrf string, jobID string, total, done int, status, note string, stats []jobs.Stat) templ.Component {
+func ImportJob(csrf string, jobID string, note string, initial components.TaskSnapshot) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -187,7 +186,7 @@ func ImportJob(csrf string, jobID string, total, done int, status, note string, 
 			var templ_7745c5c3_Var6 string
 			templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(note)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 85, Col: 26}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/users/import.templ`, Line: 84, Col: 26}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 			if templ_7745c5c3_Err != nil {
@@ -202,12 +201,11 @@ func ImportJob(csrf string, jobID string, total, done int, status, note string, 
 			Title:    "导入用户",
 			TaskID:   jobID,
 			StateURL: "/admin/users/import/state?job=" + url.QueryEscape(jobID),
-			Initial: components.TaskSnapshot{
-				Status: status, Total: total, Done: done,
-				Stats:  taskStatsFromJobs(stats),
-				Errors: []components.TaskError{},
-			},
-			Hint: "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
+			Initial:  initial,
+			Hint:     "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
+			CancelURL: "/admin/tasks/" + url.PathEscape(jobID) + "/cancel?next=" +
+				url.QueryEscape("/admin/users/import?job="+url.QueryEscape(jobID)),
+			CancelCSRF: csrf,
 		}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err

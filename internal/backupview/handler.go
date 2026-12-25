@@ -20,7 +20,6 @@ import (
 	"github.com/your-org/go-web-base/internal/platform/audit"
 	"github.com/your-org/go-web-base/internal/platform/backup"
 	"github.com/your-org/go-web-base/internal/platform/ctxutil"
-	"github.com/your-org/go-web-base/internal/platform/jobs"
 	"github.com/your-org/go-web-base/internal/platform/safepath"
 	"github.com/your-org/go-web-base/internal/platform/security"
 	"github.com/your-org/go-web-base/internal/platform/worker"
@@ -29,6 +28,7 @@ import (
 	"github.com/your-org/go-web-base/internal/web/httpx"
 	"github.com/your-org/go-web-base/internal/web/routes"
 	"github.com/your-org/go-web-base/internal/web/taskview"
+	"github.com/your-org/go-web-base/pkg/taskcenter"
 	"github.com/your-org/go-web-base/webui/components"
 )
 
@@ -70,17 +70,17 @@ type Handler struct {
 	db      *sql.DB
 	store   *backup.Store
 	rec     *audit.Recorder
-	jobs    *jobs.Manager
+	tasks   *taskcenter.Manager
 	workers worker.Runner
 	log     *slog.Logger
 	opener  Opener
 }
 
-// New builds the handler. jobs and workers may be nil in tests; the create
+// New builds the handler. tasks and workers may be nil in tests; the create
 // endpoint then reports that backups are not available instead of panicking.
 func New(store *backup.Store, db *sql.DB, rec *audit.Recorder,
-	jm *jobs.Manager, workers worker.Runner, log *slog.Logger) *Handler {
-	return &Handler{db: db, store: store, rec: rec, jobs: jm, workers: workers, log: log, opener: openBackup}
+	tm *taskcenter.Manager, workers worker.Runner, log *slog.Logger) *Handler {
+	return &Handler{db: db, store: store, rec: rec, tasks: tm, workers: workers, log: log, opener: openBackup}
 }
 
 // WithOpener overrides the file opener (tests and special deployments). A nil
@@ -124,8 +124,8 @@ type PageData struct {
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	s := ctxutil.Session(r.Context())
 	var job *components.TaskProgressProps
-	if id := r.URL.Query().Get("job"); id != "" && h.jobs != nil {
-		if snap, ok := h.jobs.Lookup(id, s.UserID); ok && snap.Module == moduleName {
+	if id := r.URL.Query().Get("job"); id != "" && h.tasks != nil {
+		if snap, err := h.tasks.Get(r.Context(), id, s.UserID); err == nil && snap.Module == moduleName {
 			job = &components.TaskProgressProps{
 				Title:          "创建备份",
 				TaskID:         snap.ID,
@@ -133,6 +133,9 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 				Initial:        taskview.ToSnapshot(snap),
 				ReloadOnFinish: true,
 				Hint:           "备份文件写入 data/backups；完成后本页会自动刷新，可在下方下载。",
+				CancelURL: "/admin/tasks/" + url.PathEscape(snap.ID) + "/cancel?next=" +
+					url.QueryEscape("/admin/backups?job="+url.QueryEscape(snap.ID)),
+				CancelCSRF: s.CSRF,
 			}
 		}
 	}
@@ -164,13 +167,13 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
-	if h.jobs == nil {
+	if h.tasks == nil {
 		httpx.Error(w, r, http.StatusNotFound, "任务不存在或已过期")
 		return
 	}
 	s := ctxutil.Session(r.Context())
-	snap, ok := h.jobs.Lookup(r.URL.Query().Get("job"), s.UserID)
-	if !ok || snap.Module != moduleName {
+	snap, err := h.tasks.Get(r.Context(), r.URL.Query().Get("job"), s.UserID)
+	if err != nil || snap.Module != moduleName {
 		httpx.Error(w, r, http.StatusNotFound, "任务不存在或已过期")
 		return
 	}
@@ -185,7 +188,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if !httpx.ParseForm(w, r) {
 		return
 	}
-	if h.jobs == nil || h.workers == nil || h.db == nil {
+	if h.tasks == nil || h.workers == nil || h.db == nil {
 		httpx.Error(w, r, http.StatusServiceUnavailable, "备份功能未启用")
 		return
 	}
@@ -195,57 +198,62 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusBadRequest, "请求令牌不合法，请刷新页面后重试")
 		return
 	}
-	id, created, err := h.jobs.StartOnce(moduleName, s.UserID, "backup:"+token, 0)
+	snap, _, err := h.tasks.Submit(r.Context(), taskcenter.StartRequest{
+		Module:         moduleName,
+		Type:           "backup",
+		Title:          "创建备份",
+		OwnerID:        s.UserID,
+		OwnerName:      s.Username,
+		Total:          0,
+		IdempotencyKey: "backup:" + token,
+	}, func(ctx context.Context, handle *taskcenter.Handle) error {
+		return h.run(ctx, handle, s.UserID, s.Username)
+	})
 	if err != nil {
-		if errors.Is(err, jobs.ErrTooManyRunning) {
+		switch {
+		case errors.Is(err, taskcenter.ErrTooManyRunning):
 			httpx.Error(w, r, http.StatusTooManyRequests, "已有备份任务在运行，请等它结束后再试")
-			return
+		case errors.Is(err, taskcenter.ErrStopped):
+			httpx.Error(w, r, http.StatusServiceUnavailable, "服务正在停止，请稍后再试")
+		default:
+			h.log.Error("start backup job", "error", err)
+			httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		}
-		h.log.Error("start backup job", "error", err)
-		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		return
 	}
-	if created {
-		launch := func(ctx context.Context) { h.run(ctx, id, s.UserID, s.Username) }
-		if !h.workers.Go(launch) {
-			_ = h.jobs.Fail(id, "服务正在停止，无法启动备份")
-			httpx.Error(w, r, http.StatusServiceUnavailable, "服务正在停止，请稍后再试")
-			return
-		}
-	}
-	http.Redirect(w, r, "/admin/backups?job="+url.QueryEscape(id), http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/backups?job="+url.QueryEscape(snap.ID), http.StatusSeeOther)
 }
 
-// run writes the archive in a background worker. The job manager only keeps
-// status in memory; the archive itself is the durable result.
-func (h *Handler) run(ctx context.Context, id string, ownerID int64, actor string) {
+// run writes the archive in a background worker. The task center only records
+// status and history; the archive itself is the durable result. Returning an
+// error (or letting ctx cancel) lets taskcenter decide failed/interrupted/
+// cancelled and preserve the audit semantics.
+func (h *Handler) run(ctx context.Context, handle *taskcenter.Handle, ownerID int64, actor string) (retErr error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			h.log.Error("backup panic", "job", id, "panic", rec)
-			_ = h.jobs.Fail(id, fmt.Sprintf("备份任务异常终止：%v", rec))
+			h.log.Error("backup panic", "job", handle.ID(), "panic", rec)
+			retErr = fmt.Errorf("备份任务异常终止：%v", rec)
 		}
 	}()
 	var files int
 	var bytes int64
 	file, err := h.store.Create(ctx, h.db, func(done, total int, written int64) {
-		_ = h.jobs.Progress(id, done)
+		_ = handle.Progress(done)
 		files = done
 		bytes = written
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			_ = h.jobs.Fail(id, "服务停止，备份未完成")
-			return
+			// 交给任务中心区分用户取消（cancelled）与服务停止（interrupted）。
+			return ctx.Err()
 		}
 		if errors.Is(err, backup.ErrBackupRunning) {
-			_ = h.jobs.Fail(id, "已有备份任务正在运行，请等它结束后再试")
-			return
+			return errors.New("已有备份任务正在运行，请等它结束后再试")
 		}
-		h.log.Error("create backup", "job", id, "error", err)
-		_ = h.jobs.Fail(id, "创建备份失败："+err.Error())
-		return
+		h.log.Error("create backup", "job", handle.ID(), "error", err)
+		return fmt.Errorf("创建备份失败：%w", err)
 	}
-	_ = h.jobs.SetStats(id, []jobs.Stat{
+	_ = handle.SetStats([]taskcenter.Stat{
 		{Key: "files", Label: "文件数", Value: files},
 		{Key: "bytes", Label: "体积(MB)", Value: int(bytes / (1 << 20))},
 	})
@@ -264,11 +272,11 @@ func (h *Handler) run(ctx context.Context, id string, ownerID int64, actor strin
 			TargetName: file.Name,
 			Detail:     map[string]any{"target_name": file.Name, "size_bytes": file.Size},
 		}); err != nil {
-			h.log.Error("audit backup create", "job", id, "error", err)
-			_ = h.jobs.AddError(id, 0, "备份已生成，但审计记录写入失败")
+			h.log.Error("audit backup create", "job", handle.ID(), "error", err)
+			_ = handle.AddError(0, "备份已生成，但审计记录写入失败")
 		}
 	}
-	_ = h.jobs.Finish(id)
+	return nil
 }
 
 func (h *Handler) download(w http.ResponseWriter, r *http.Request) {

@@ -270,7 +270,9 @@ if err := cw.Flush(); err != nil { /* 记日志，此时响应已经开始，不
 
 ---
 
-## 2. jobs：轻量后台任务
+## 2. jobs：轻量后台任务（旧包，新业务改用 pkg/taskcenter）
+
+> 2026-12-25 起，用户导入与系统备份已迁移到公共任务执行中心 `pkg/taskcenter`，新业务模块请按 [task-center.md](task-center.md) 接线，不要再新增 `jobs` 依赖。本节保留旧的进程内 `jobs.Manager` 说明，仅用于理解历史测试与兼容旧代码。
 
 路径：`internal/platform/jobs/jobs.go`、`manager.go`。
 
@@ -730,8 +732,8 @@ if err != nil {
   （`TestParseImportCSVRowWithOnlyRoleIsNotBlank`）。
 - 显示名含非法 UTF-8（孤立续字节、半个汉字、NUL）：`ValidateDisplayName` 直接拒绝
   （`TestValidateDisplayNameRejectsInvalidUTF8`）。
-- 导入中途服务停止：任务失败，但已开通/失败数量仍写进统计
-  （`TestRunImportSavesStatsWhenCancelled`）。
+- 导入中途服务停止：任务中断，但已开通/失败数量仍写进统计
+  （`TestRunImportSavesStatsWhenInterrupted`）。
 - 角色名称带逗号/分号（`财务,运营`、`研发;测试`）：导入按整串匹配，不拆开
   （`TestRoleIDForImportKeepsPunctuationInName`）。
 - CSV 引号/列数错误：报错里带行列号（`TestImportReadErrorKeepsColumn`）。

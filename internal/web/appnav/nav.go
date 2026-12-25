@@ -26,6 +26,7 @@ var navItems = []NavItem{
 	{Label: "审计日志", Href: "/admin/audit", Permission: "audit:read", Group: GroupAdmin},
 	{Label: "系统设置", Href: "/admin/settings", Permission: "settings:read", Group: GroupAdmin},
 	{Label: "备份", Href: "/admin/backups", AdminOnly: true, Group: GroupAdmin},
+	{Label: "任务中心", Href: "/admin/tasks", Group: GroupAdmin},
 }
 
 type group struct {
@@ -97,6 +98,8 @@ func NavIcon(href string) string {
 		return "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6"
 	case "/admin/backups":
 		return "M21 8v13H3V8 M1 3h22v5H1z M10 12h4"
+	case "/admin/tasks":
+		return "M12 22a10 10 0 1 0 0-20a10 10 0 0 0 0 20z M12 6v6l4 2"
 	default:
 		return "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z"
 	}

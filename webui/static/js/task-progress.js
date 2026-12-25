@@ -6,7 +6,25 @@
 // 首次加载自动初始化整页，htmx:afterSwap 后自动初始化新插入的卡片，
 // htmx:beforeCleanupElement 时停掉被移除卡片的轮询。
 (() => {
-  const STATUS_TEXT = { running: "进行中", succeeded: "已完成", failed: "失败" };
+  const STATUS_TEXT = {
+    queued: "排队中",
+    running: "进行中",
+    succeeded: "已完成",
+    failed: "失败",
+    cancel_requested: "正在取消",
+    cancelled: "已取消",
+    interrupted: "已中断",
+  };
+  const STATUS_CLASS = {
+    queued: "task-status-queued",
+    running: "task-status-running",
+    succeeded: "task-status-succeeded",
+    failed: "task-status-failed",
+    cancel_requested: "task-status-cancelling",
+    cancelled: "task-status-cancelled",
+    interrupted: "task-status-interrupted",
+  };
+  const TERMINAL = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
   const PARTIAL_TEXT = "已完成 · 部分失败";
   const MAX_ERROR_ROWS = 20;
   const HOOK = "[data-task-progress]";
@@ -105,12 +123,31 @@
     const partial = data.status === "succeeded" && Number(data.error_total || 0) > 0;
     if (badge) {
       badge.textContent = partial ? PARTIAL_TEXT : (STATUS_TEXT[data.status] || data.status || "");
-      badge.classList.remove("task-status-running", "task-status-succeeded", "task-status-partial", "task-status-failed");
+      badge.classList.remove(
+        "task-status-queued",
+        "task-status-running",
+        "task-status-cancelling",
+        "task-status-succeeded",
+        "task-status-partial",
+        "task-status-failed",
+        "task-status-cancelled",
+        "task-status-interrupted"
+      );
       if (partial) {
         badge.classList.add("task-status-partial");
       } else if (data.status) {
-        badge.classList.add("task-status-" + data.status);
+        badge.classList.add(STATUS_CLASS[data.status] || "task-status-" + data.status);
       }
+    }
+    const message = root.querySelector("[data-task-message]");
+    if (message) {
+      const text = typeof data.message === "string" ? data.message : "";
+      message.textContent = text;
+      message.hidden = !text;
+    }
+    const cancel = root.querySelector("[data-task-cancel]");
+    if (cancel) {
+      cancel.hidden = !(data.status === "queued" || data.status === "running");
     }
     root.dataset.taskStatus = data.status || "";
     renderStats(root, data.stats);
@@ -192,13 +229,12 @@
         const data = await res.json();
         if (state.finished) return; // 渲染前已被清理，丢弃这次结果。
         render(root, data);
-        if (data.status && data.status !== "running") {
+        if (data.status && TERMINAL.has(data.status)) {
           state.finished = true;
-          // 首屏就是已完成时不刷新，避免刷新循环；只有本次真正从进行中
-          // 跑到成功、且业务声明需要重新读取列表时才整页刷新。
+          // 首屏就是终态时不刷新，避免刷新循环；只有本次真正从非终态
+          // 跑到终态、且业务声明需要重新读取列表时才整页刷新。
           if (
-            data.status === "succeeded" &&
-            initialStatus === "running" &&
+            !TERMINAL.has(initialStatus) &&
             root.hasAttribute("data-task-reload-on-finish")
           ) {
             window.location.reload();

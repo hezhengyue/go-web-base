@@ -793,13 +793,21 @@ ul { padding-left: 20px; }
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
-.task-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.task-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .task-head h2 { margin: 0; font-size: 15px; }
+.task-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.task-cancel { margin: 0; }
+.task-cancel[hidden] { display: none; }
 .task-status { flex: 0 0 auto; }
+.task-status-queued { color: var(--muted); background: var(--surface-soft); }
 .task-status-running { color: var(--primary); background: var(--primary-soft); }
+.task-status-cancelling { color: var(--warning); background: var(--warning-soft); }
 .task-status-succeeded { color: var(--success); background: var(--success-soft); }
 .task-status-partial { color: var(--warning); background: var(--warning-soft); }
 .task-status-failed { color: var(--danger); background: var(--danger-soft); }
+.task-status-cancelled { color: var(--muted); background: var(--surface-soft); }
+.task-status-interrupted { color: var(--warning); background: var(--warning-soft); }
+.task-message { margin: 8px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
 .task-bar {
   position: relative;
   height: 8px;

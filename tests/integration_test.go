@@ -67,13 +67,13 @@ func TestMigrationAndIdempotentSeed(t *testing.T) {
 	}
 
 	// 结构版本：00001 基线 + 00002 登录保护 + 00003 口令有效期 + 00004 空闲超时
-	// + 00005 角色名唯一键，不允许再回放出历史补丁。
+	// + 00005 角色名唯一键 + 00006 用户邮箱 + 00007 任务中心，不允许再回放出历史补丁。
 	var version int64
 	if err := db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil {
 		t.Fatalf("read schema version: %v", err)
 	}
-	if version != 6 {
-		t.Fatalf("schema version = %d, want 6", version)
+	if version != 7 {
+		t.Fatalf("schema version = %d, want 7", version)
 	}
 	// 结构层保证“一用户一角色”：user_id 是 user_roles 的主键。
 	var pkCols int
@@ -149,8 +149,8 @@ func TestMigrateFromVersion4ReportsUnicodeRoleNameConflict(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT max(version_id) FROM goose_db_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 6 {
-		t.Fatalf("goose version = %d, want 6", version)
+	if version != 7 {
+		t.Fatalf("goose version = %d, want 7", version)
 	}
 	// SQL 初始化把 name_key 写成 SQLite lower(name)，Σ/ς 都保持原样；
 	// 角色名称不能被动过。

@@ -17,12 +17,13 @@ import (
 
 	"github.com/your-org/go-web-base/internal/platform/csvx"
 	"github.com/your-org/go-web-base/internal/platform/ctxutil"
-	"github.com/your-org/go-web-base/internal/platform/jobs"
 	"github.com/your-org/go-web-base/internal/platform/mail"
 	"github.com/your-org/go-web-base/internal/platform/rbac"
 	"github.com/your-org/go-web-base/internal/platform/security"
 	"github.com/your-org/go-web-base/internal/store"
 	"github.com/your-org/go-web-base/internal/web/httpx"
+	"github.com/your-org/go-web-base/internal/web/taskview"
+	"github.com/your-org/go-web-base/pkg/taskcenter"
 )
 
 // ImportMaxRows 是一次批量导入的行数上限。上限的作用是保护内存和 SMTP：
@@ -102,12 +103,12 @@ func (h *Handler) importForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) renderImportJob(w http.ResponseWriter, r *http.Request, id, csrf string) {
-	snap, ok := h.jobs.Lookup(id, h.actor(r).ID)
-	if !ok || snap.Module != importModule {
+	snap, err := h.tasks.Get(r.Context(), id, h.actor(r).ID)
+	if err != nil || snap.Module != importModule {
 		http.NotFound(w, r)
 		return
 	}
-	h.page(w, r, "导入进度", ImportJob(csrf, id, snap.Total, snap.Done, string(snap.Status), importNote(r), snap.Stats))
+	h.page(w, r, "导入进度", ImportJob(csrf, id, importNote(r), taskview.ToSnapshot(snap)))
 }
 
 // importNote 把"忽略了几列"翻译成一句提示。计数来自 importJobURL 写进去的
@@ -173,8 +174,8 @@ func (h *Handler) importStart(w http.ResponseWriter, r *http.Request) {
 	if !httpx.ParseMultipartForm(w, r, 16<<20) {
 		return
 	}
-	if h.jobs == nil {
-		httpx.Error(w, r, http.StatusServiceUnavailable, "任务管理器未初始化")
+	if h.tasks == nil {
+		httpx.Error(w, r, http.StatusServiceUnavailable, "任务中心未初始化")
 		return
 	}
 	// 没有 worker 生命周期就不接单：降级成裸 goroutine 会让导入在数据库关闭
@@ -261,28 +262,35 @@ func (h *Handler) importStart(w http.ResponseWriter, r *http.Request) {
 		h.renderImportError(w, r, "导入令牌不合法，请刷新页面后重试")
 		return
 	}
-	id, created, err := h.jobs.StartOnce(importModule, actor.ID, "import:"+token, len(rows))
+	// 快照这份配置：运行期间管理员改 SMTP 设置不会影响本批用户。
+	notifier := NewInviteSender(cfg, h.settings.Get("site_name"), h.settings.SiteBaseURL(), h.log)
+	snap, created, err := h.tasks.Submit(r.Context(), taskcenter.StartRequest{
+		Module:         importModule,
+		Type:           importModule,
+		Title:          "导入用户",
+		OwnerID:        actor.ID,
+		OwnerName:      actor.Name,
+		Total:          len(rows),
+		IdempotencyKey: "import:" + token,
+	}, func(ctx context.Context, handle *taskcenter.Handle) error {
+		return h.runImport(ctx, handle, actor, rows, notifier)
+	})
 	if err != nil {
-		if errors.Is(err, jobs.ErrTooManyRunning) {
+		switch {
+		case errors.Is(err, taskcenter.ErrTooManyRunning):
 			h.renderImportError(w, r, "已有导入任务在运行，请等它结束后再试")
-			return
+		case errors.Is(err, taskcenter.ErrStopped):
+			h.renderImportError(w, r, "服务正在停止，请稍后再试")
+		default:
+			h.backendError(w, r, err)
 		}
-		h.backendError(w, r, err)
 		return
 	}
 	if !created {
-		http.Redirect(w, r, "/admin/users/import?job="+url.QueryEscape(id), http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/users/import?job="+url.QueryEscape(snap.ID), http.StatusSeeOther)
 		return
 	}
-	// 快照这份配置：运行期间管理员改 SMTP 设置不会影响本批用户。
-	notifier := NewInviteSender(cfg, h.settings.Get("site_name"), h.settings.SiteBaseURL(), h.log)
-	launch := func(ctx context.Context) { h.runImport(ctx, id, actor, rows, notifier) }
-	if !h.workers.Go(launch) {
-		_ = h.jobs.Fail(id, "服务正在停止，无法启动导入")
-		h.renderImportError(w, r, "服务正在停止，请稍后再试")
-		return
-	}
-	http.Redirect(w, r, importJobURL(id, parsed), http.StatusSeeOther)
+	http.Redirect(w, r, importJobURL(snap.ID, parsed), http.StatusSeeOther)
 }
 
 // importJobURL 生成进度页地址。被忽略的列数通过整数查询参数带过去：
@@ -304,14 +312,14 @@ func importJobURL(id string, parsed parsedImport) string {
 // 别人导入的错误明细。GET /admin/users/import/state?job=xxx
 func (h *Handler) importState(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("job")
-	snap, ok := h.jobs.Lookup(id, h.actor(r).ID)
-	if !ok || snap.Module != importModule {
+	snap, err := h.tasks.Get(r.Context(), id, h.actor(r).ID)
+	if err != nil || snap.Module != importModule {
 		httpx.Error(w, r, http.StatusNotFound, "任务不存在或已过期")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(toTaskSnapshot(snap)); err != nil {
+	if err := json.NewEncoder(w).Encode(taskview.ToSnapshot(snap)); err != nil {
 		h.log.Error("write import state", "error", err)
 	}
 }
@@ -322,13 +330,15 @@ func (h *Handler) importState(w http.ResponseWriter, r *http.Request) {
 // 让任务尽快退出。
 //
 // 这里只做最后兜底（例如建号事务内部 panic）：把已经完成的统计写进去，
-// 再把任务标成失败。拿不到"当前行建的是哪个账号"，逐行回滚由 importOne 负责。
-func (h *Handler) runImport(ctx context.Context, id string, actor Actor, rows []importRow, notifier Notifier) {
+// 再把错误返回给任务中心落成 failed。拿不到"当前行建的是哪个账号"，
+// 逐行回滚由 importOne 负责。任务状态（cancelled/interrupted/failed/succeeded）
+// 全部由任务中心根据 ctx 取消原因和返回错误统一落盘。
+func (h *Handler) runImport(ctx context.Context, handle *taskcenter.Handle, actor Actor, rows []importRow, notifier Notifier) (retErr error) {
 	created, failed, unknown := 0, 0, 0
 	// saveStats 可以在任何退出路径安全调用（包括 panic 恢复和 ctx 取消）：
 	// 管理员需要知道"停之前到底开出去多少个账号、失败多少行"。
 	saveStats := func() {
-		_ = h.jobs.SetStats(id, []jobs.Stat{
+		_ = handle.SetStats([]taskcenter.Stat{
 			{Key: "created", Label: "已开通", Value: created},
 			{Key: "failed", Label: "失败", Value: failed},
 			{Key: "unknown", Label: "待确认", Value: unknown},
@@ -336,9 +346,9 @@ func (h *Handler) runImport(ctx context.Context, id string, actor Actor, rows []
 	}
 	defer func() {
 		if rec := recover(); rec != nil {
-			h.log.Error("users import panic", "job", id, "panic", rec)
+			h.log.Error("users import panic", "job", handle.ID(), "panic", rec)
 			saveStats()
-			_ = h.jobs.Fail(id, fmt.Sprintf("导入任务异常终止：%v", rec))
+			retErr = fmt.Errorf("导入任务异常终止：%v", rec)
 		}
 	}()
 	for i, row := range rows {
@@ -351,29 +361,26 @@ func (h *Handler) runImport(ctx context.Context, id string, actor Actor, rows []
 			} else {
 				failed++
 			}
-			_ = h.jobs.AddError(id, row.line, err.Error())
+			_ = handle.AddError(row.line, err.Error())
 		} else {
 			created++
 		}
-		_ = h.jobs.Progress(id, i+1)
-	}
-	if ctx.Err() != nil {
-		saveStats()
-		_ = h.jobs.Fail(id, "服务停止，导入未完成")
-		return
+		_ = handle.Progress(i + 1)
 	}
 	saveStats()
+	if ctx.Err() != nil {
+		// 交给任务中心区分用户取消（cancelled）与服务停止（interrupted）。
+		return ctx.Err()
+	}
 	if unknown > 0 {
 		// 这些账号已经建好、邮件可能已经发出，不能按"失败"处理，也不能
 		// 让任务显示成功——必须留下明确的人工核对入口。
-		_ = h.jobs.Fail(id, fmt.Sprintf("%d 行邮件投递结果未知，相关账号已保留，请检查收件情况并人工处理", unknown))
-		return
+		return fmt.Errorf("%d 行邮件投递结果未知，相关账号已保留，请检查收件情况并人工处理", unknown)
 	}
 	if created == 0 && failed > 0 {
-		_ = h.jobs.Fail(id, "所有行都导入失败，请根据错误明细修正后重试")
-		return
+		return errors.New("所有行都导入失败，请根据错误明细修正后重试")
 	}
-	_ = h.jobs.Finish(id)
+	return nil
 }
 
 // importOne 处理一行：校验 → 建号 → 发信 → 失败回滚。

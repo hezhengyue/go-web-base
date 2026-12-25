@@ -12,15 +12,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/your-org/go-web-base/internal/config"
 	"github.com/your-org/go-web-base/internal/platform/csvx"
 	"github.com/your-org/go-web-base/internal/platform/database"
-	"github.com/your-org/go-web-base/internal/platform/jobs"
 	"github.com/your-org/go-web-base/internal/platform/mail"
 	"github.com/your-org/go-web-base/internal/platform/rbac"
+	"github.com/your-org/go-web-base/internal/platform/worker"
 	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/pkg/taskcenter"
 )
 
 func TestParseImportCSVUsernameCaseSensitive(t *testing.T) {
@@ -250,8 +253,8 @@ func TestUserSchemaExportAndReimport(t *testing.T) {
 // 没有后台 worker 生命周期时必须拒绝接单，不能降级成裸 goroutine：
 // 否则服务关闭后导入还在写库，属于最难查的一类竞态。
 func TestImportStartRejectsWithoutWorkers(t *testing.T) {
-	db, q, log, _, mgr := importTestEnv(t)
-	h := &Handler{db: db, q: q, log: log, jobs: mgr} // 故意不注入 workers
+	db, q, log, _, mgr, _ := importTestEnv(t)
+	h := &Handler{db: db, q: q, log: log, tasks: mgr} // 故意不注入 workers
 
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -293,19 +296,12 @@ func (panicNotifier) SendInvite(context.Context, Invite) error { panic("boom") }
 // 不能把整个进程带崩。发信 panic 更要紧的是账号要先回滚——只标记任务失败、
 // 却留下一个收不到密码的账号，比直接失败更难收拾。
 func TestRunImportRollsBackOnNotifierPanic(t *testing.T) {
-	db, q, log, actor, mgr := importTestEnv(t)
-	h := &Handler{db: db, q: q, log: log, jobs: mgr}
-	id, err := mgr.Start(importModule, actor.ID, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.runImport(context.Background(), id, actor, []importRow{{line: 1, username: "u-panic", display: "U", email: "u@example.com"}}, panicNotifier{})
-
-	snap, ok := mgr.Lookup(id, actor.ID)
-	if !ok {
-		t.Fatal("task disappeared")
-	}
-	if snap.Status != jobs.StatusFailed {
+	db, q, log, actor, mgr, _ := importTestEnv(t)
+	h := &Handler{db: db, q: q, log: log, tasks: mgr}
+	snap := runImportTask(t, mgr, actor, 1, func(ctx context.Context, handle *taskcenter.Handle) error {
+		return h.runImport(ctx, handle, actor, []importRow{{line: 1, username: "u-panic", display: "U", email: "u@example.com"}}, panicNotifier{})
+	})
+	if snap.Status != taskcenter.StatusFailed {
 		t.Fatalf("status = %s, want failed", snap.Status)
 	}
 	var n int
@@ -327,7 +323,7 @@ func (n cancelNotifier) SendInvite(context.Context, Invite) error {
 
 // ctx 已经取消时，回滚仍然必须成功：清理用自己的 5 秒窗口，不继承取消状态。
 func TestImportOneRollsBackAfterContextCancel(t *testing.T) {
-	db, q, log, actor, _ := importTestEnv(t)
+	db, q, log, actor, _, _ := importTestEnv(t)
 	h := &Handler{db: db, q: q, log: log}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -357,21 +353,14 @@ func (unknownNotifier) SendInvite(context.Context, Invite) error {
 
 // 投递结果未知时保留账号，任务标失败并单独计入"待确认"，不能混进普通失败。
 func TestRunImportKeepsAccountWhenDeliveryUnknown(t *testing.T) {
-	db, q, log, actor, mgr := importTestEnv(t)
-	h := &Handler{db: db, q: q, log: log, jobs: mgr}
-	id, err := mgr.Start(importModule, actor.ID, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.runImport(context.Background(), id, actor, []importRow{
-		{line: 1, username: "u-unknown", display: "未知", email: "unknown@example.com"},
-	}, unknownNotifier{})
-
-	snap, ok := mgr.Lookup(id, actor.ID)
-	if !ok {
-		t.Fatal("task disappeared")
-	}
-	if snap.Status != jobs.StatusFailed {
+	db, q, log, actor, mgr, _ := importTestEnv(t)
+	h := &Handler{db: db, q: q, log: log, tasks: mgr}
+	snap := runImportTask(t, mgr, actor, 1, func(ctx context.Context, handle *taskcenter.Handle) error {
+		return h.runImport(ctx, handle, actor, []importRow{
+			{line: 1, username: "u-unknown", display: "未知", email: "unknown@example.com"},
+		}, unknownNotifier{})
+	})
+	if snap.Status != taskcenter.StatusFailed {
 		t.Fatalf("status = %s, want failed", snap.Status)
 	}
 	stats := map[string]int{}
@@ -393,39 +382,49 @@ func TestRunImportKeepsAccountWhenDeliveryUnknown(t *testing.T) {
 	}
 }
 
-// cancelAfterSend 模拟"第一封发完、服务就被停"：发信成功，但任务 context 已取消。
-type cancelAfterSend struct{ cancel context.CancelFunc }
+// shutdownAfterSend 模拟"第一封发完、服务就被停"：发信已成功，等待任务
+// context 被取消后按发送成功返回，验证已开出的账号会被记账。
+type shutdownAfterSend struct {
+	first chan struct{}
+	once  sync.Once
+}
 
-func (n cancelAfterSend) SendInvite(context.Context, Invite) error {
-	n.cancel()
+func (n *shutdownAfterSend) SendInvite(ctx context.Context, _ Invite) error {
+	n.once.Do(func() { close(n.first) })
+	<-ctx.Done()
 	return nil
 }
 
-// 任务被取消时，已经开出去的账号必须先记账再标失败：只写"服务停止，导入未完成"
-// 会让管理员完全看不出停之前到底建了几个账号。
-func TestRunImportSavesStatsWhenCancelled(t *testing.T) {
-	db, q, log, actor, mgr := importTestEnv(t)
-	h := &Handler{db: db, q: q, log: log, jobs: mgr}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	id, err := mgr.Start(importModule, actor.ID, 2)
+// 任务被服务停止中断时，已经开出去的账号必须先记账再标中断：只写状态会让
+// 管理员看不出停之前到底建了几个账号。
+func TestRunImportSavesStatsWhenInterrupted(t *testing.T) {
+	db, q, log, actor, mgr, workers := importTestEnv(t)
+	h := &Handler{db: db, q: q, log: log, tasks: mgr}
+	notifier := &shutdownAfterSend{first: make(chan struct{})}
+	// 直接提交任务，等第一封邮件进入发送后再停止 worker。
+	snap, _, err := mgr.Submit(context.Background(), taskcenter.StartRequest{
+		Module: importModule, Type: importModule, Title: "导入用户", OwnerID: actor.ID, OwnerName: actor.Name, Total: 2,
+	}, func(ctx context.Context, handle *taskcenter.Handle) error {
+		return h.runImport(ctx, handle, actor, []importRow{
+			{line: 1, username: "u-stop-1", display: "停一", email: "stop1@example.com"},
+			{line: 2, username: "u-stop-2", display: "停二", email: "stop2@example.com"},
+		}, notifier)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.runImport(ctx, id, actor, []importRow{
-		{line: 1, username: "u-stop-1", display: "停一", email: "stop1@example.com"},
-		{line: 2, username: "u-stop-2", display: "停二", email: "stop2@example.com"},
-	}, cancelAfterSend{cancel: cancel})
-
-	snap, ok := mgr.Lookup(id, actor.ID)
-	if !ok {
-		t.Fatal("task disappeared")
+	<-notifier.first
+	workers.Stop()
+	workers.Wait()
+	final, err := mgr.Get(context.Background(), snap.ID, actor.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if snap.Status != jobs.StatusFailed {
-		t.Fatalf("status = %s, want failed", snap.Status)
+	if final.Status != taskcenter.StatusInterrupted {
+		t.Fatalf("status = %s, want interrupted", final.Status)
 	}
 	stats := map[string]int{}
-	for _, s := range snap.Stats {
+	for _, s := range final.Stats {
 		stats[s.Key] = int(s.Value)
 	}
 	if stats["created"] != 1 || stats["failed"] != 0 {
@@ -458,7 +457,7 @@ func TestNewImportTokenPassesOwnWhitelist(t *testing.T) {
 }
 
 // importTestEnv 起一个空库、播种内置管理员，返回测试需要的依赖。
-func importTestEnv(t *testing.T) (*sql.DB, *store.Queries, *slog.Logger, Actor, *jobs.Manager) {
+func importTestEnv(t *testing.T) (*sql.DB, *store.Queries, *slog.Logger, Actor, *taskcenter.Manager, *worker.Group) {
 	t.Helper()
 	cfg := usersTestConfig(t)
 	db, err := database.Open(cfg)
@@ -479,13 +478,45 @@ func importTestEnv(t *testing.T) (*sql.DB, *store.Queries, *slog.Logger, Actor, 
 		t.Fatal(err)
 	}
 	actor := Actor{ID: admin.ID, Name: "admin", Role: rbac.SystemAdminCode, Permissions: rbac.Codes()}
-	return db, q, log, actor, jobs.New(jobs.Options{})
+	workers := worker.NewGroup()
+	t.Cleanup(func() { workers.Stop(); workers.Wait() })
+	mgr, err := taskcenter.New(db, workers, taskcenter.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db, q, log, actor, mgr, workers
+}
+
+// runImportTask 通过任务中心同步等待一次导入任务进入终态并返回快照。
+func runImportTask(t *testing.T, mgr *taskcenter.Manager, actor Actor, total int, run func(context.Context, *taskcenter.Handle) error) taskcenter.Snapshot {
+	t.Helper()
+	snap, _, err := mgr.Submit(context.Background(), taskcenter.StartRequest{
+		Module: importModule, Type: importModule, Title: "导入用户",
+		OwnerID: actor.ID, OwnerName: actor.Name, Total: total,
+	}, run)
+	if err != nil {
+		t.Fatalf("submit import task: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, err := mgr.Get(context.Background(), snap.ID, actor.ID)
+		if err != nil {
+			t.Fatalf("get import task: %v", err)
+		}
+		if got.Status.Terminal() {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout waiting import task, status=%s", got.Status)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // 角色名称里的逗号、分号都是合法字符，导入必须原样按名称匹配，不能把它们
 // 当多角色分隔符拆开。一个用户只挂一个角色（user_roles.user_id 是主键）。
 func TestRoleIDForImportKeepsPunctuationInName(t *testing.T) {
-	db, q, log, actor, _ := importTestEnv(t)
+	db, q, log, actor, _, _ := importTestEnv(t)
 	h := &Handler{db: db, q: q, log: log}
 	for i, name := range []string{"财务,运营", "研发;测试"} {
 		if _, err := db.Exec(`INSERT INTO roles (code, name, description, name_key) VALUES (?, ?, '', ?)`,

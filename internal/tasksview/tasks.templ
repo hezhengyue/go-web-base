@@ -1,0 +1,370 @@
+package tasksview
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"time"
+
+	templpkg "github.com/a-h/templ"
+
+	"github.com/your-org/go-web-base/internal/web/taskview"
+	"github.com/your-org/go-web-base/pkg/taskcenter"
+	"github.com/your-org/go-web-base/webui/components"
+)
+
+func statusText(t taskcenter.Snapshot) string {
+	switch t.Status {
+	case taskcenter.StatusQueued:
+		return "排队中"
+	case taskcenter.StatusRunning:
+		return "进行中"
+	case taskcenter.StatusSucceeded:
+		if t.ErrorTotal > 0 {
+			return "已完成 · 部分失败"
+		}
+		return "已完成"
+	case taskcenter.StatusFailed:
+		return "失败"
+	case taskcenter.StatusCancelRequested:
+		return "正在取消"
+	case taskcenter.StatusCancelled:
+		return "已取消"
+	case taskcenter.StatusInterrupted:
+		return "已中断"
+	default:
+		return string(t.Status)
+	}
+}
+
+func statusClass(t taskcenter.Snapshot) string {
+	switch t.Status {
+	case taskcenter.StatusQueued:
+		return "task-status-queued"
+	case taskcenter.StatusRunning:
+		return "task-status-running"
+	case taskcenter.StatusSucceeded:
+		if t.ErrorTotal > 0 {
+			return "task-status-partial"
+		}
+		return "task-status-succeeded"
+	case taskcenter.StatusFailed:
+		return "task-status-failed"
+	case taskcenter.StatusCancelRequested:
+		return "task-status-cancelling"
+	case taskcenter.StatusCancelled:
+		return "task-status-cancelled"
+	case taskcenter.StatusInterrupted:
+		return "task-status-interrupted"
+	default:
+		return "task-status-running"
+	}
+}
+
+func taskTitle(t taskcenter.Snapshot) string {
+	if t.Title != "" {
+		return t.Title
+	}
+	if t.Type != "" {
+		return t.Type
+	}
+	return t.Module
+}
+
+func taskSub(t taskcenter.Snapshot) string {
+	if t.Type != "" && t.Type != t.Module {
+		return t.Module + " · " + t.Type
+	}
+	return t.Module
+}
+
+func progressSummary(t taskcenter.Snapshot) string {
+	if t.Total > 0 {
+		return fmt.Sprintf("%d / %d（%d%%）", t.Done, t.Total, t.Percent())
+	}
+	return fmt.Sprintf("已处理 %d", t.Done)
+}
+
+func ownerLabel(t taskcenter.Snapshot) string {
+	if t.OwnerName != "" {
+		return t.OwnerName
+	}
+	return "用户 #" + strconv.FormatInt(t.OwnerID, 10)
+}
+
+func formatTime(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return t.Local().Format("2006-01-02 15:04:05")
+}
+
+func formatOptTime(t *time.Time) string {
+	if t == nil || t.IsZero() {
+		return "—"
+	}
+	return t.Local().Format("2006-01-02 15:04:05")
+}
+
+func eventTypeLabel(kind string) string {
+	switch kind {
+	case taskcenter.EventCreated:
+		return "已创建"
+	case taskcenter.EventStarted:
+		return "开始执行"
+	case taskcenter.EventStage:
+		return "阶段"
+	case taskcenter.EventCancelRequested:
+		return "请求取消"
+	case taskcenter.EventSucceeded:
+		return "已完成"
+	case taskcenter.EventFailed:
+		return "失败"
+	case taskcenter.EventCancelled:
+		return "已取消"
+	case taskcenter.EventInterrupted:
+		return "已中断"
+	default:
+		return kind
+	}
+}
+
+func defaultDash(v string) string {
+	if v == "" {
+		return "—"
+	}
+	return v
+}
+
+templ List(v ListView) {
+	@components.FilterBar(components.FilterBarProps{
+		Action:    "/admin/tasks",
+		Left:      taskListLeft(),
+		Fields:    taskListFilters(v.Q, v.Status, v.PageSize),
+		ResetHref: "/admin/tasks",
+	})
+	@components.Card(components.CardProps{
+		Class: "ui-list-card",
+		Body:  taskListCard(v),
+	})
+}
+
+templ taskListLeft() {
+	<div class="ui-toolbar-left">
+		<span class="muted">仅显示当前账号的任务</span>
+	</div>
+}
+
+templ taskListFilters(q, status string, pageSize int) {
+	<input
+		type="search"
+		name="q"
+		value={ q }
+		placeholder="搜索"
+		aria-label="搜索任务标题、模块或任务 ID"
+		autocomplete="off"
+	/>
+	<input type="hidden" name="page_size" value={ strconv.Itoa(pageSize) }/>
+	@components.Popover(components.PopoverProps{
+		ID:    "tasks-filter-panel",
+		Label: "筛选",
+		Title: "筛选任务",
+		Body:  taskStatusFilter(status),
+	})
+	@components.Popover(components.PopoverProps{
+		ID:    "tasks-columns-panel",
+		Label: "显示列",
+		Title: "选择显示列",
+		Body:  taskColumnPanel(),
+	})
+}
+
+templ taskStatusFilter(status string) {
+	<div class="ui-popover-title">筛选条件</div>
+	<div class="ui-popover-field">
+		<label for="tasks-status-filter">任务状态</label>
+		<select id="tasks-status-filter" name="status">
+			<option value="" selected?={ status == "" }>全部状态</option>
+			<option value="queued" selected?={ status == "queued" }>排队中</option>
+			<option value="running" selected?={ status == "running" }>进行中</option>
+			<option value="cancel_requested" selected?={ status == "cancel_requested" }>正在取消</option>
+			<option value="succeeded" selected?={ status == "succeeded" }>已完成</option>
+			<option value="failed" selected?={ status == "failed" }>失败</option>
+			<option value="cancelled" selected?={ status == "cancelled" }>已取消</option>
+			<option value="interrupted" selected?={ status == "interrupted" }>已中断</option>
+		</select>
+	</div>
+	<div class="ui-popover-actions">
+		<a class="ui-btn ui-btn--secondary" href="/admin/tasks">重置</a>
+		<button type="submit" class="ui-btn ui-btn--primary">确定</button>
+	</div>
+}
+
+templ taskColumnPanel() {
+	<div class="ui-popover-title">显示列</div>
+	<div class="ui-column-options" data-ui-columns="tasks">
+		<label><input type="checkbox" data-ui-column-toggle="task" checked/> 任务</label>
+		<label><input type="checkbox" data-ui-column-toggle="status" checked/> 状态</label>
+		<label><input type="checkbox" data-ui-column-toggle="progress" checked/> 进度</label>
+		<label><input type="checkbox" data-ui-column-toggle="created" checked/> 创建时间</label>
+		<label><input type="checkbox" data-ui-column-toggle="finished" checked/> 结束时间</label>
+		<label><input type="checkbox" data-ui-column-toggle="actions" checked/> 操作</label>
+	</div>
+}
+
+templ taskListCard(v ListView) {
+	@components.DataTable(components.DataTableProps{
+		ID:          "tasks",
+		ColumnCount: 6,
+		Head:        taskTableHead(),
+		Rows:        taskTableRows(v),
+		Empty:       len(v.Items) == 0,
+		EmptyContent: components.EmptyState(components.EmptyStateProps{
+			Title:       "没有符合条件的任务",
+			Description: "任务提交后会出现在这里；可以调整筛选条件查看历史记录。",
+			Compact:     true,
+		}),
+	})
+	@components.ListFooter(components.ListFooterProps{
+		Right: taskPagination(v),
+	})
+}
+
+templ taskTableHead() {
+	<tr>
+		<th data-col="task">任务</th>
+		<th data-col="status">状态</th>
+		<th data-col="progress">进度</th>
+		<th data-col="created">创建时间</th>
+		<th data-col="finished">结束时间</th>
+		<th data-col="actions">操作</th>
+	</tr>
+}
+
+templ taskTableRows(v ListView) {
+	for _, t := range v.Items {
+		<tr>
+			<td data-col="task">
+				<a href={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID)) }>{ taskTitle(t) }</a>
+				<div class="muted task-sub">{ taskSub(t) }</div>
+			</td>
+			<td data-col="status">
+				<span class={ "pill task-status " + statusClass(t) }>{ statusText(t) }</span>
+			</td>
+			<td data-col="progress">{ progressSummary(t) }</td>
+			<td data-col="created">{ formatTime(t.CreatedAt) }</td>
+			<td data-col="finished">{ formatOptTime(t.FinishedAt) }</td>
+			<td data-col="actions">
+				<div class="ui-row-actions">
+					<a class="ui-link-btn" href={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID)) }>查看</a>
+					if t.Status.CanCancel() {
+						<form method="post" action={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID) + "/cancel") } data-confirm="确认取消这个任务？已处理的结果不会回滚。" data-confirm-tone="danger">
+							<input type="hidden" name="_csrf" value={ v.CSRF }/>
+							<input type="hidden" name="next" value={ v.Next }/>
+							<button type="submit" class="ui-link-btn">取消</button>
+						</form>
+					}
+					if t.Status.Terminal() {
+						<form method="post" action={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID) + "/delete") } data-confirm="确认删除这个任务记录？事件也会一并清理。" data-confirm-tone="danger">
+							<input type="hidden" name="_csrf" value={ v.CSRF }/>
+							<button type="submit" class="ui-link-btn ui-link-btn--danger">删除</button>
+						</form>
+					}
+				</div>
+			</td>
+		</tr>
+	}
+}
+
+templ taskPagination(v ListView) {
+	@components.Pagination(components.PaginationProps{
+		Action:          "/admin/tasks",
+		Query:           v.Query,
+		Page:            v.Page,
+		TotalPages:      v.TotalPages,
+		Total:           v.Total,
+		PageSize:        v.PageSize,
+		PageSizeOptions: []int{10, 20, 50, 100},
+		Label:           "任务分页",
+	})
+}
+
+templ Detail(v DetailView) {
+	@components.PageHeader(components.PageHeaderProps{
+		Title:       "任务详情",
+		Description: taskTitle(v.Task),
+		Actions:     detailActions(v),
+	})
+	@components.TaskProgress(components.TaskProgressProps{
+		Title:          taskTitle(v.Task),
+		TaskID:         v.Task.ID,
+		StateURL:       v.StateURL,
+		Initial:        taskview.ToSnapshot(v.Task),
+		ReloadOnFinish: true,
+		CancelURL:      v.CancelURL,
+		CancelCSRF:     v.CSRF,
+	})
+	@components.Card(components.CardProps{Class: "ui-list-card", Body: detailInfo(v)})
+	@components.Card(components.CardProps{Class: "ui-list-card", Body: detailEvents(v)})
+	<p><a href="/admin/tasks">返回任务中心</a></p>
+}
+
+templ detailActions(v DetailView) {
+	<a class="ui-btn ui-btn--secondary" href="/admin/tasks">返回列表</a>
+	if v.Task.Status.Terminal() {
+		<form method="post" action={ templpkg.URL(v.DeleteURL) } data-confirm="确认删除这个任务记录？事件也会一并清理。" data-confirm-tone="danger">
+			<input type="hidden" name="_csrf" value={ v.CSRF }/>
+			<button type="submit" class="ui-btn ui-btn--secondary">删除任务</button>
+		</form>
+	}
+}
+
+templ detailInfo(v DetailView) {
+	<table class="kv">
+		<tr><th>任务 ID</th><td><code class="detail">{ v.Task.ID }</code></td></tr>
+		<tr><th>模块 / 类型</th><td>{ v.Task.Module } / { v.Task.Type }</td></tr>
+		<tr><th>发起人</th><td>{ ownerLabel(v.Task) }</td></tr>
+		<tr><th>状态</th><td><span class={ "pill task-status " + statusClass(v.Task) }>{ statusText(v.Task) }</span></td></tr>
+		<tr><th>进度</th><td>{ progressSummary(v.Task) }</td></tr>
+		<tr><th>创建时间</th><td>{ formatTime(v.Task.CreatedAt) }</td></tr>
+		<tr><th>开始时间</th><td>{ formatOptTime(v.Task.StartedAt) }</td></tr>
+		<tr><th>结束时间</th><td>{ formatOptTime(v.Task.FinishedAt) }</td></tr>
+		if v.Task.CancelRequestedAt != nil {
+			<tr><th>请求取消时间</th><td>{ formatOptTime(v.Task.CancelRequestedAt) }</td></tr>
+		}
+		if v.Task.CancelReason != "" {
+			<tr><th>取消原因</th><td>{ v.Task.CancelReason }</td></tr>
+		}
+		if v.Task.Message != "" {
+			<tr><th>结果说明</th><td>{ v.Task.Message }</td></tr>
+		}
+	</table>
+}
+
+templ detailEvents(v DetailView) {
+	<div class="ui-list-toolbar-main">
+		<h2>阶段事件</h2>
+		<span class="pill ui-count">{ strconv.Itoa(len(v.Events)) } 条</span>
+	</div>
+	if len(v.Events) == 0 {
+		<p class="muted">暂无事件</p>
+	} else {
+		<div class="ui-table-wrap">
+			<table class="ui-table">
+				<thead>
+					<tr><th>时间</th><th>类型</th><th>阶段</th><th>说明</th></tr>
+				</thead>
+				<tbody>
+					for _, ev := range v.Events {
+						<tr>
+							<td>{ formatTime(ev.CreatedAt) }</td>
+							<td>{ eventTypeLabel(ev.Type) }</td>
+							<td>{ defaultDash(ev.Stage) }</td>
+							<td>{ defaultDash(ev.Message) }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}

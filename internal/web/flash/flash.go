@@ -63,6 +63,8 @@ var messages = map[string]string{
 	"mail_test_sent":         "测试邮件已发送，请检查收件箱（也可能在垃圾邮件里）。",
 	"password_changed":       "密码修改成功。",
 	"backup_deleted":         "备份已删除。",
+	"task_cancel_requested":  "已请求取消任务，等待后台任务退出。",
+	"task_deleted":           "任务记录已删除。",
 }
 
 // Lookup 返回提示的完整信息。成功提示统一 3 秒自动消失。

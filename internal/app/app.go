@@ -21,7 +21,6 @@ import (
 	"github.com/your-org/go-web-base/internal/platform/backup"
 	"github.com/your-org/go-web-base/internal/platform/ctxutil"
 	"github.com/your-org/go-web-base/internal/platform/database"
-	"github.com/your-org/go-web-base/internal/platform/jobs"
 	"github.com/your-org/go-web-base/internal/platform/media"
 	"github.com/your-org/go-web-base/internal/platform/security"
 	"github.com/your-org/go-web-base/internal/platform/session"
@@ -31,12 +30,14 @@ import (
 	"github.com/your-org/go-web-base/internal/platform/worker"
 	"github.com/your-org/go-web-base/internal/settingsview"
 	"github.com/your-org/go-web-base/internal/store"
+	"github.com/your-org/go-web-base/internal/tasksview"
 	"github.com/your-org/go-web-base/internal/users"
 	"github.com/your-org/go-web-base/internal/web/applayout"
 	"github.com/your-org/go-web-base/internal/web/appstatic"
 	"github.com/your-org/go-web-base/internal/web/branding"
 	"github.com/your-org/go-web-base/internal/web/flash"
 	"github.com/your-org/go-web-base/internal/web/middleware"
+	"github.com/your-org/go-web-base/pkg/taskcenter"
 	webuistatic "github.com/your-org/go-web-base/webui/static"
 )
 
@@ -61,6 +62,7 @@ type Runtime struct {
 	db           *sql.DB
 	handler      http.Handler
 	workers      *worker.Group
+	tasks        *taskcenter.Manager
 	bootstrapped bool
 	initialPass  string
 	ready        func(string)
@@ -108,7 +110,18 @@ func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, e
 		}
 	}
 	workers := worker.NewGroup()
-	handler, err := newHandler(cfg, db, log, workers, Options{})
+	// 任务中心必须先于 HTTP 服务启动完成遗留任务回收：上次进程遗留的
+	// queued/running/cancel_requested 只标记 interrupted，不会自动续跑。
+	taskMgr, err := taskcenter.New(db, workers, taskcenter.Options{})
+	if err != nil {
+		return nil, fmt.Errorf("task center: %w", err)
+	}
+	if recovered, err := taskMgr.RecoverInterrupted(context.Background()); err != nil {
+		return nil, fmt.Errorf("recover interrupted tasks: %w", err)
+	} else if recovered > 0 {
+		log.Warn("recovered interrupted tasks on startup", "count", recovered)
+	}
+	handler, err := newHandler(cfg, db, log, workers, Options{taskManager: taskMgr})
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +141,7 @@ func Open(cfg config.Config, log *slog.Logger, allowBootstrap bool) (*Runtime, e
 	}
 	ok = true
 	return &Runtime{
-		cfg: cfg, log: log, db: db, handler: handler, workers: workers,
+		cfg: cfg, log: log, db: db, handler: handler, workers: workers, tasks: taskMgr,
 		bootstrapped: createdAdmin,
 		initialPass:  initialPass,
 		readyCh:      make(chan error, 1),
@@ -201,7 +214,7 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 	defer cancel()
 
 	var cleanupWG sync.WaitGroup
-	cleanupWG.Add(2)
+	cleanupWG.Add(3)
 	go func() {
 		defer cleanupWG.Done()
 		purgeExpiredSessions(runCtx, r.db, r.log)
@@ -209,6 +222,10 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 	go func() {
 		defer cleanupWG.Done()
 		purgeAuditLogs(runCtx, r.db, r.log)
+	}()
+	go func() {
+		defer cleanupWG.Done()
+		purgeExpiredTasks(runCtx, r.tasks, r.log)
 	}()
 	stopWorkers := func() {
 		if r.workers != nil {
@@ -331,6 +348,37 @@ func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+	}
+}
+
+// purgeExpiredTasks 定期清理超过保留期的终态任务及其事件：启动时先跑一次，
+// 之后每 24 小时一次。清理不触碰业务模块自己的记录表。
+func purgeExpiredTasks(ctx context.Context, tasks *taskcenter.Manager, log *slog.Logger) {
+	if tasks == nil {
+		return
+	}
+	runOnce := func() {
+		deleted, err := tasks.PurgeExpired(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Error("task history purge", "error", err)
+			}
+			return
+		}
+		if deleted > 0 {
+			log.Info("task history purged", "deleted", deleted)
+		}
+	}
+	runOnce()
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runOnce()
 		}
 	}
 }
@@ -458,6 +506,9 @@ func buildUploadPolicy(cfg config.Config) (*middleware.UploadPolicy, error) {
 // only opener for archives.
 type Options struct {
 	BackupOpener backupview.Opener
+	// taskManager 只供 Open 注入已创建并在 HTTP 启动前完成恢复的任务中心；
+	// 其余调用方留空，newHandler 会自行创建并回收遗留任务。
+	taskManager *taskcenter.Manager
 }
 
 // NewHandler builds the full HTTP handler tree. It is exported so tests can
@@ -550,11 +601,25 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	}
 
 	authH := auth.New(db, q, sm, rec, settingsStore, loginLimiter, cfg, log)
-	// 批量导入依赖任务管理器与设置缓存：两者都显式注入，缺任意一个时
-	// 导入入口会明确报错。任务只存内存，进程重启后进度页显示"已失效"。
-	jobMgr := jobs.New(jobs.Options{})
-	usersH := users.New(db, q, sm, rec, cfg, log, jobMgr, workers, settingsStore)
+	taskMgr := opts.taskManager
+	if taskMgr == nil {
+		var err error
+		taskMgr, err = taskcenter.New(db, workers, taskcenter.Options{})
+		if err != nil {
+			return nil, fmt.Errorf("task center: %w", err)
+		}
+		if recovered, err := taskMgr.RecoverInterrupted(context.Background()); err != nil {
+			return nil, fmt.Errorf("recover interrupted tasks: %w", err)
+		} else if recovered > 0 {
+			log.Warn("recovered interrupted tasks on startup", "count", recovered)
+		}
+	}
+	// 批量导入依赖任务中心与设置缓存：两者都显式注入，缺任意一个时
+	// 导入入口会明确报错。任务主记录与事件持久化在数据库中，进程重启后
+	// 遗留任务由任务中心标记为 interrupted，不会自动续跑。
+	usersH := users.New(db, q, sm, rec, cfg, log, taskMgr, workers, settingsStore)
 	auditH := auditview.New(q, rec, log)
+	tasksH := tasksview.New(taskMgr, log)
 	// 媒体变更（Logo/favicon，以后的人脸照片）和备份快照共用一把协调锁：
 	// 上传先落新文件、再改库、最后删旧文件；备份在同一把共享锁内拍数据库
 	// 快照并暂存媒体集合，避免归档里出现“库指向旧图、媒体只有新图”。
@@ -565,7 +630,7 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	}
 	// 备份是系统级数据导出：只允许超级管理员，不新增权限点。数据库快照
 	// 用 VACUUM INTO，媒体与证书从 data/ 暂存，备份目录本身不递归打包。
-	backupH := backupview.New(backup.NewStore(cfg.DataDir, mediaCoord), db, rec, jobMgr, workers, log)
+	backupH := backupview.New(backup.NewStore(cfg.DataDir, mediaCoord), db, rec, taskMgr, workers, log)
 	if opts.BackupOpener != nil {
 		backupH = backupH.WithOpener(opts.BackupOpener)
 	}
@@ -576,6 +641,7 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	usersRoutes := usersH.Routes()
 	settingsRoutes := settingsH.Routes()
 	auditRoutes := auditH.Routes()
+	tasksRoutes := tasksH.Routes()
 
 	authOnly := func(h http.Handler) http.Handler { return middleware.Require(sm, rec, "")(h) }
 	need := func(p string, h http.Handler) http.Handler { return middleware.Require(sm, rec, p)(h) }
@@ -583,7 +649,7 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	// 权限声明与路由注册合并为一张表：漏写权限包装会在装配时直接报错，
 	// 而不是留下一条只登录即可访问的管理路由。
 	business, err := registerBusiness(
-		businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, backupRoutes),
+		businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, backupRoutes, tasksRoutes),
 		guards{authOnly: authOnly, need: need, adminOnly: adminOnly},
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			target := "/account"

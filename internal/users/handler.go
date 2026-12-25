@@ -15,7 +15,6 @@ import (
 	"github.com/your-org/go-web-base/internal/platform/audit"
 	"github.com/your-org/go-web-base/internal/platform/ctxutil"
 	"github.com/your-org/go-web-base/internal/platform/dberr"
-	"github.com/your-org/go-web-base/internal/platform/jobs"
 	"github.com/your-org/go-web-base/internal/platform/rbac"
 	"github.com/your-org/go-web-base/internal/platform/session"
 	"github.com/your-org/go-web-base/internal/platform/settings"
@@ -25,6 +24,7 @@ import (
 	"github.com/your-org/go-web-base/internal/web/flash"
 	"github.com/your-org/go-web-base/internal/web/httpx"
 	"github.com/your-org/go-web-base/internal/web/routes"
+	"github.com/your-org/go-web-base/pkg/taskcenter"
 	"github.com/your-org/go-web-base/webui/components"
 )
 
@@ -52,9 +52,9 @@ type Handler struct {
 	cfg config.Config
 	log *slog.Logger
 
-	// 批量导入依赖：任务管理器、邮件投递器、设置缓存、后台 worker 生命周期。
+	// 批量导入依赖：任务中心、邮件投递器、设置缓存、后台 worker 生命周期。
 	// 都由 app 注入，缺任意一个时导入入口会明确报错，而不是退化成"悄悄不工作"。
-	jobs     *jobs.Manager
+	tasks    *taskcenter.Manager
 	workers  worker.Runner
 	settings *settings.Store
 }
@@ -63,14 +63,14 @@ type Handler struct {
 // time: there is no With* phase that leaves a half-initialized handler able to
 // serve requests and only report "not enabled" at runtime.
 func New(db *sql.DB, q *store.Queries, sm *session.Manager, rec *audit.Recorder,
-	cfg config.Config, log *slog.Logger, jm *jobs.Manager, workers worker.Runner,
+	cfg config.Config, log *slog.Logger, tm *taskcenter.Manager, workers worker.Runner,
 	st *settings.Store) *Handler {
-	if jm == nil || workers == nil || st == nil || q == nil || sm == nil || rec == nil || db == nil || log == nil {
+	if tm == nil || workers == nil || st == nil || q == nil || sm == nil || rec == nil || db == nil || log == nil {
 		panic("users.New: 缺少必需依赖，必须由 app 一次性注入")
 	}
 	return &Handler{
 		db: db, q: q, sm: sm, rec: rec, cfg: cfg, log: log,
-		jobs: jm, workers: workers, settings: st,
+		tasks: tm, workers: workers, settings: st,
 	}
 }
 

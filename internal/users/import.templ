@@ -3,7 +3,6 @@ package users
 import (
 	"net/url"
 
-	"github.com/your-org/go-web-base/internal/platform/jobs"
 	"github.com/your-org/go-web-base/webui/components"
 )
 
@@ -78,7 +77,7 @@ templ importEncodingField(importToken string) {
 
 // ImportJob 是导入进度页。轮询与渲染完全交给通用 TaskProgress 组件，
 // 业务页面不重复实现计时器。note 是上传时的表头识别提示（可能为空）。
-templ ImportJob(csrf string, jobID string, total, done int, status, note string, stats []jobs.Stat) {
+templ ImportJob(csrf string, jobID string, note string, initial components.TaskSnapshot) {
 	<div class="narrow-lg">
 		@components.PageHeader(components.PageHeaderProps{Title: "导入进度"})
 		if note != "" {
@@ -88,12 +87,11 @@ templ ImportJob(csrf string, jobID string, total, done int, status, note string,
 			Title:    "导入用户",
 			TaskID:   jobID,
 			StateURL: "/admin/users/import/state?job=" + url.QueryEscape(jobID),
-			Initial: components.TaskSnapshot{
-				Status: status, Total: total, Done: done,
-				Stats: taskStatsFromJobs(stats),
-				Errors: []components.TaskError{},
-			},
-			Hint: "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
+			Initial:  initial,
+			Hint:     "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
+			CancelURL: "/admin/tasks/" + url.PathEscape(jobID) + "/cancel?next=" +
+				url.QueryEscape("/admin/users/import?job="+url.QueryEscape(jobID)),
+			CancelCSRF: csrf,
 		})
 		<p><a href="/admin/users/import">再导入一个文件</a> · <a href="/admin/users">返回用户列表</a></p>
 	</div>

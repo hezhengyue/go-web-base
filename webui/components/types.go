@@ -279,6 +279,21 @@ type TaskSnapshot struct {
 	Stats      []TaskStat  `json:"stats"`
 	Errors     []TaskError `json:"errors"`
 	ErrorTotal int         `json:"error_total"`
+
+	// 以下字段为任务中心新增的向后兼容扩展；旧调用方只读前六个字段即可。
+	ID                string `json:"id,omitempty"`
+	Module            string `json:"module,omitempty"`
+	Type              string `json:"type,omitempty"`
+	Title             string `json:"title,omitempty"`
+	OwnerID           int64  `json:"owner_id,omitempty"`
+	OwnerName         string `json:"owner_name,omitempty"`
+	Message           string `json:"message,omitempty"`
+	CancelReason      string `json:"cancel_reason,omitempty"`
+	CreatedAt         string `json:"created_at,omitempty"`
+	UpdatedAt         string `json:"updated_at,omitempty"`
+	StartedAt         string `json:"started_at,omitempty"`
+	FinishedAt        string `json:"finished_at,omitempty"`
+	CancelRequestedAt string `json:"cancel_requested_at,omitempty"`
 }
 
 // Normalize returns a copy with nil slices replaced by empty slices and an
@@ -306,4 +321,8 @@ type TaskProgressProps struct {
 	Initial        TaskSnapshot
 	ReloadOnFinish bool
 	Hint           string
+	// CancelURL 与 CancelCSRF 同时非空时渲染“取消任务”按钮；任务进入终态或
+	// 已请求取消后按钮自动隐藏。没有这两个字段的旧调用方不受影响。
+	CancelURL  string
+	CancelCSRF string
 }

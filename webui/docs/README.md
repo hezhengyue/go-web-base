@@ -54,7 +54,7 @@ go-web-base/
 │   ├── applayout/                # 仅把 Base 数据转成 webui Props
 │   ├── appnav/
 │   ├── appstatic/                # Base 专属 /app-static/ 资源
-│   ├── taskview/                 # jobs.Snapshot → TaskSnapshot 唯一映射
+│   ├── taskview/                 # taskcenter.Snapshot → TaskSnapshot 唯一映射
 │   ├── httpx/
 │   └── middleware/
 └── ...
@@ -200,8 +200,9 @@ go test ./...
 }
 ```
 
-- `status` 公共值只有 `running`、`succeeded`、`failed`。
-- `go-web-base` 当前 `internal/platform/jobs` 只有 `running` / `succeeded` / `failed`，没有 `queued`、`pending`、`cancelled`；`internal/web/taskview.ToSnapshot` 是唯一映射入口，未知未来状态映射为 `failed`。
+- `status` 公共值：`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`、`interrupted`。终态为 `succeeded`、`failed`、`cancelled`、`interrupted`；任务中心页面与 `task-progress.js` 以终态决定是否继续轮询。`internal/web/taskview.ToSnapshot` 是 `taskcenter.Snapshot` 到本协议的唯一映射入口，未知未来状态映射为 `failed`。
+- 扩展字段（均可选、向后兼容）：`id`、`module`、`type`、`title`、`owner_id`、`owner_name`、`message`、`cancel_reason`、`created_at`、`updated_at`、`started_at`、`finished_at`、`cancel_requested_at`。原有六字段 `status/total/done/stats/errors/error_total` 保持不变。
+- `TaskProgressProps` 新增可选 `CancelURL`、`CancelCSRF`；提供时渲染取消表单（`data-task-cancel`），不提供时旧调用方行为不变。
 - `stats`、`errors` 必须始终序列化为 `[]`，不能是 `null`；`components.Normalize` 在服务端渲染前兜底。
 - `status=succeeded` 且 `error_total>0` 时，首屏和 `task-progress.js` 都显示“已完成 · 部分失败”，并展示错误明细。
 - 业务 Handler 负责把自己的内部任务结构转换成 `TaskSnapshot`；公共 JS 不写任何项目专属解析逻辑。
@@ -389,22 +390,24 @@ templ policyNameInput(data PolicyEditData) {
 服务端首屏：
 
 ```go
-snap := taskview.ToSnapshot(manager.Snapshot(jobID)) // Go 值，stats/errors 已保证非 nil
+snap := taskview.ToSnapshot(snapshot) // snapshot 来自 pkg/taskcenter.Manager.Get；Go 值，stats/errors 已保证非 nil
 @components.TaskProgress(components.TaskProgressProps{
-    Title:    "批量导入用户",
-    TaskID:   jobID,
-    StateURL: "/admin/users/import/" + jobID + "/state",
-    Initial:  snap,
+    Title:      "批量导入用户",
+    TaskID:     taskID,
+    StateURL:   "/admin/users/import/state?job=" + taskID,
+    CancelURL:  "/admin/tasks/" + taskID + "/cancel?next=" + url.QueryEscape("/admin/users/import?job="+taskID),
+    CancelCSRF: csrf,
+    Initial:    snap,
 })
 ```
 
-状态接口 Handler（以 `baidu-face` 为例，把内部任务转换成统一 JSON）：
+状态接口 Handler（以 Base 任务中心或业务项目为例）：
 
 ```go
 func (h *ImportHandler) State(w http.ResponseWriter, r *http.Request) {
-    snap := taskview.ToSnapshot(h.jobs.Snapshot(r.PathValue("id")))
+    snap := taskview.ToSnapshot(h.tasks.Get(r.Context(), jobID, ownerID)) // 先校验归属与 module
     // 如果业务项目没有 taskview，可自行转换，但必须遵守同一 JSON 协议：
-    // status 仅 running/succeeded/failed；stats/errors 空值写 [] 而不是 null。
+    // status 为七种公共值之一；stats/errors 空值写 [] 而不是 null。
     w.Header().Set("Content-Type", "application/json; charset=utf-8")
     w.Header().Set("Cache-Control", "no-store")
     _ = json.NewEncoder(w).Encode(snap)

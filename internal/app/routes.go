@@ -30,7 +30,7 @@ type routeDef struct {
 // businessRouteTable is the single source of truth for patterns AND their
 // permission wrappers. Adding a sub-route inside a module without adding it
 // here is rejected at startup by validateRouteTable (fail-closed).
-func businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, backupRoutes *routes.Mux) []routeDef {
+func businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, backupRoutes, tasksRoutes *routes.Mux) []routeDef {
 	return []routeDef{
 		{Pattern: "GET /login", Guard: guardPublic, Module: authRoutes},
 		{Pattern: "POST /login", Guard: guardPublic, Module: authRoutes},
@@ -86,6 +86,15 @@ func businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, ba
 		{Pattern: "GET /admin/backups/state", Guard: guardAdmin, Module: backupRoutes},
 		{Pattern: "GET /admin/backups/{name}/download", Guard: guardAdmin, Module: backupRoutes},
 		{Pattern: "POST /admin/backups/{name}/delete", Guard: guardAdmin, Module: backupRoutes},
+
+		// 任务中心：任意已登录用户只能查看、取消、删除自己的任务，
+		// 归属校验在任务中心服务层完成（不新增权限点）。
+		{Pattern: "GET /admin/tasks", Guard: guardAuth, Module: tasksRoutes},
+		{Pattern: "GET /admin/tasks/{id}", Guard: guardAuth, Module: tasksRoutes},
+		{Pattern: "GET /admin/tasks/{id}/state", Guard: guardAuth, Module: tasksRoutes},
+		{Pattern: "GET /admin/tasks/{id}/events", Guard: guardAuth, Module: tasksRoutes},
+		{Pattern: "POST /admin/tasks/{id}/cancel", Guard: guardAuth, Module: tasksRoutes},
+		{Pattern: "POST /admin/tasks/{id}/delete", Guard: guardAuth, Module: tasksRoutes},
 	}
 }
 

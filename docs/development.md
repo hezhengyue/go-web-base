@@ -4,7 +4,7 @@
 
 ## 后台任务：统一走 worker.Runner
 
-`internal/platform/worker` 管理后台 goroutine 的生命周期；`platform/jobs.Manager` 只管理任务进度和结果。两者不要合并：
+`internal/platform/worker` 管理后台 goroutine 的生命周期；`pkg/taskcenter` 负责任务状态、进度、阶段事件、取消、历史与持久化。两者不要合并：
 
 - `worker.Runner.Go(func(context.Context)) bool` 是业务模块唯一允许的后台任务入口。
 - `platform/worker.Group` 由 `app` 创建并注入；`Go` 在服务停止后返回 `false`，调用方必须拒绝任务，不得退回裸 `go fn()`。
@@ -28,16 +28,31 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 
 `app.newHandler` 把同一个 `*worker.Group` 注入用户导入、备份等模块。新增模块时同样注入，不要各自建 goroutine 管理器。
 
-## jobs.Manager 的能力边界
+## 任务中心（pkg/taskcenter，新业务统一使用）
 
-`platform/jobs.Manager` 是**进程内**任务状态管理器：
+新业务模块的后台任务**必须**使用 `pkg/taskcenter`，不要再接入 `internal/platform/jobs`：
+
+- `pkg/taskcenter` 是公共包，只依赖 Go 标准库，不得引用 Base 的 `internal/...`、`store`、templ 页面、业务模块或 HTTP Handler。
+- 任务主记录与阶段事件使用 `task_center_tasks` / `task_center_events`，由应用自己的 Goose migration 管理（Base 参考 `db/migrations/00007_task_center.sql`）；不要覆盖或删除业务模块自己的记录表。
+- 可选状态：`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`、`interrupted`；终态不可被进度/统计覆盖。
+- 创建只有 `Manager.Submit` 一个入口：带 `IdempotencyKey` 时按 `Module + OwnerID + Key` 幂等；并发上限 `MaxRunning`；worker 已停止时返回 `ErrStopped` 并把任务落为 `interrupted`。
+- 取消：`Manager.RequestCancel` 改状态为 `cancel_requested`，并以 `ErrCancelledByUser` 取消真实 worker Context；worker 退出后落 `cancelled`。服务停止由父 Context 取消并落 `interrupted`。进程重启后遗留活动任务由 `RecoverInterrupted` 标 `interrupted`，不自动续跑。
+- 任务执行体通过 `*taskcenter.Handle` 更新进度/统计/错误/阶段事件；终态后调用返回 `ErrFinished`。错误明细最多 100 条、事件最多 200 条，消息与阶段名有字符上限。
+- 任务查询/取消/删除必须带 `OwnerID`（非本人统一 `ErrNotFound`）；活动任务不可删除，删除终态任务会级联清理事件。
+- 终态任务默认保留 30 天，由 `PurgeExpired` 清理；Base 启动先跑一次、之后每 24 小时一次。
+- 页面/API 复用 `webui` 的 `TaskProgress`；任务历史页面只展示当前登录用户自己的任务，不新增 RBAC 权限点。
+- 现有参考实现：用户 CSV 导入（`internal/users`）、系统备份（`internal/backupview`）、任务中心页面（`internal/tasksview`）。完整 API 与状态机见 [docs/task-center.md](task-center.md)。
+
+### jobs.Manager 的能力边界（旧包，仅历史兼容）
+
+`internal/platform/jobs.Manager` 是**进程内**任务状态管理器：
 
 - 能记录 running/succeeded/failed、进度、统计项和错误明细；
 - 不能持久化，进程重启或崩溃后任务状态会丢失；
 - 不负责断点续跑、重试、定时调度或跨实例协调；
 - 不能保证“已经开始的事务/已消费的消息”在重启后自动恢复。
 
-重要业务如果需要重启后恢复，必须由业务模块自己建数据库任务表或 Outbox，记录任务 ID、输入、进度、结果和错误摘要；jobs 只作为前端进度展示的轻量适配层，不要为了通用 Base 默认引入重量级任务引擎。
+用户导入与系统备份已迁移到 `pkg/taskcenter`；`platform/jobs` 目前只被历史测试引用，新业务不要再使用，也不要把它当持久化队列。
 
 ## 审计事件：先校验，再写库
 
