@@ -1028,6 +1028,8 @@ func groupIntro(name string) string {
 		return "空闲退出、会话总时限和单账号并发会话都在这一组。"
 	case settings.GroupAudit:
 		return "日志保留 180–3650 天，每天自动清理过期记录。"
+	case settings.GroupTasks:
+		return "任务历史保留 1–3650 天，每天自动清理已结束的任务记录与事件。"
 	case settings.GroupMail:
 		return "配置 SMTP 后先保存再发送测试邮件；未启用或测试未通过前，批量导入不会开始。"
 	default:

@@ -321,7 +321,7 @@ func TestSettingsPageGroups(t *testing.T) {
 		t.Fatalf("settings page = %d", page.Code)
 	}
 	body := page.Body.String()
-	groups := []string{"站点与品牌", "登录防护", "口令策略", "会话安全", "审计日志"}
+	groups := []string{"站点与品牌", "登录防护", "口令策略", "会话安全", "审计日志", "任务中心"}
 	pos := -1
 	for _, g := range groups {
 		at := strings.Index(body, "<h2>"+g+"</h2>")

@@ -40,6 +40,8 @@ func Module(v string) string {
 		return "审计"
 	case "backup":
 		return "备份"
+	case "taskcenter":
+		return "任务中心"
 	case "security":
 		return "安全"
 	default:
@@ -127,6 +129,8 @@ func TargetType(v string) string {
 		return "备份"
 	case "audit_log":
 		return "审计记录"
+	case "task_center_tasks":
+		return "任务记录"
 	default:
 		return v
 	}

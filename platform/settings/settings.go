@@ -78,6 +78,7 @@ const (
 	GroupPassword = "口令策略"
 	GroupSession  = "会话安全"
 	GroupAudit    = "审计日志"
+	GroupTasks    = "任务中心"
 	GroupMail     = "邮件服务"
 )
 
@@ -194,6 +195,15 @@ var definitions = []Definition{
 		Max:     3650,
 		Default: "180",
 		Group:   GroupAudit,
+	},
+	{
+		Key: "task_retention_days", Label: "任务历史保留天数",
+		Help:    "最短 1 天，最长 3650 天；每天自动清理超过保留期的已结束任务及事件，清理动作本身会记一条审计，运行中的任务不会被清理。",
+		Kind:    KindInt,
+		Min:     1,
+		Max:     3650,
+		Default: "30",
+		Group:   GroupTasks,
 	},
 	{
 		Key: "mail_enabled", Label: "启用邮件发送",
@@ -436,6 +446,19 @@ func EnsureDefaults(ctx context.Context, db *sql.DB, log *slog.Logger) (int, err
 				}
 			}
 		}
+		if row.Key == "task_retention_days" {
+			n, err := strconv.Atoi(strings.TrimSpace(row.Value))
+			if err != nil || n < TaskRetentionMinDays || n > TaskRetentionMaxDays {
+				if err := q.UpsertSetting(ctx, store.UpsertSettingParams{
+					Key: row.Key, Value: strconv.Itoa(DefaultTaskRetentionDays), UpdatedAt: row.UpdatedAt,
+				}); err != nil {
+					return added, fmt.Errorf("normalise %s: %w", row.Key, err)
+				}
+				if log != nil {
+					log.Info("task retention normalised", "from", row.Value, "to", DefaultTaskRetentionDays)
+				}
+			}
+		}
 	}
 	for _, d := range defs {
 		if have[d.Key] {
@@ -570,9 +593,21 @@ func (s *Store) MaxSessionsPerUser() int {
 	return s.getIntRange("max_sessions_per_user", 0, 0, 20)
 }
 
+// 任务中心历史保留天数的取值范围与默认值。
+const (
+	TaskRetentionMinDays     = 1
+	TaskRetentionMaxDays     = 3650
+	DefaultTaskRetentionDays = 30
+)
+
 // AuditRetentionDays 返回审计日志保留天数；范围 180–3650，历史 0 值按下限 180 处理。
 func (s *Store) AuditRetentionDays() int {
 	return s.getIntRange("audit_retention_days", 180, 180, 3650)
+}
+
+// TaskRetentionDays 返回任务中心已结束任务的保留天数；范围 1–3650。
+func (s *Store) TaskRetentionDays() int {
+	return s.getIntRange("task_retention_days", DefaultTaskRetentionDays, TaskRetentionMinDays, TaskRetentionMaxDays)
 }
 
 // MailEnabled 表示邮件总开关是否打开。

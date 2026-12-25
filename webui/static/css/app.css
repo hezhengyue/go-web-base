@@ -20,6 +20,10 @@
   --success-soft: #ecfdf3;
   --warning: #b45309;
   --warning-soft: #fffbeb;
+  --table-head-bg: #f2f6fd;
+  --table-head-text: #52627a;
+  --table-border: #e7edf6;
+  --table-row-hover: #f4f8ff;
   --sidebar: #f7f9fd;
   --sidebar-hover: #edf3ff;
   --sidebar-active: #e6efff;
@@ -490,10 +494,10 @@ p.pill { margin: 15px 0 3px; }
 table { width: 100%; margin-top: 14px; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 th {
   padding: 9px 12px;
-  color: #667085;
-  background: #f8fafc;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  color: var(--table-head-text);
+  background: var(--table-head-bg);
+  border-top: 1px solid var(--table-border);
+  border-bottom: 1px solid var(--table-border);
   text-align: left;
   font-size: 11.5px;
   font-weight: 680;
@@ -504,19 +508,19 @@ th:first-child { border-radius: 6px 0 0 6px; }
 th:last-child { border-radius: 0 6px 6px 0; }
 td {
   padding: 9px 12px;
-  color: #344054;
-  border-bottom: 1px solid #edf0f4;
+  color: var(--text);
+  border-bottom: 1px solid var(--table-border);
   vertical-align: middle;
 }
 tbody tr { transition: background .12s ease; }
-tbody tr:hover { background: #f9fbfe; }
+tbody tr:hover { background: var(--table-row-hover); }
 tbody tr:last-child td { border-bottom-color: transparent; }
 /* 账号信息这类只有几行的小表：首行和最后一行都保留完整横线，避免列间或底部像被截断。
    列表页仍按原规则收掉首行顶线和最后一行分隔线。 */
 table.kv tr:first-child th,
-table.kv tr:first-child td { border-top: 1px solid var(--line); }
+table.kv tr:first-child td { border-top: 1px solid var(--table-border); }
 table.kv tr:first-child td:last-child { border-radius: 0 6px 6px 0; }
-table.kv tbody tr:last-child td { border-bottom-color: #edf0f4; }
+table.kv tbody tr:last-child td { border-bottom-color: var(--table-border); }
 tr.empty-row:hover { background: transparent; }
 .empty-row td { padding: 44px 10px; text-align: center; }
 .empty-hint { margin: 0 0 4px; color: var(--muted); font-weight: 650; }

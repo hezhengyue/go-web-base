@@ -39,7 +39,7 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 - 取消：`Manager.RequestCancel` 改状态为 `cancel_requested`，并以 `ErrCancelledByUser` 取消真实 worker Context；worker 退出后落 `cancelled`。服务停止由父 Context 取消并落 `interrupted`。进程重启后遗留活动任务由 `RecoverInterrupted` 标 `interrupted`，不自动续跑。
 - 任务执行体通过 `*taskcenter.Handle` 更新进度/统计/错误/阶段事件；终态后调用返回 `ErrFinished`。错误明细最多 100 条、事件最多 200 条，消息与阶段名有字符上限。
 - 任务查询/取消/删除必须带 `OwnerID`（非本人统一 `ErrNotFound`）；活动任务不可删除，删除终态任务会级联清理事件。Base 页面不提供人工删除入口，仅使用 30 天保留期自动清理；超级管理员全局查看使用只读的 `GetAny` / `EventsAny`，取消仍只允许本人。
-- 终态任务默认保留 30 天，由 `PurgeExpired` 清理；Base 启动先跑一次、之后每 24 小时一次。
+- 终态任务默认保留 30 天，由 `PurgeExpired` 清理；Base 通过系统设置「任务历史保留天数」（1–3650 天）调用 `PurgeBefore` 动态清理，启动先跑一次、之后每 24 小时一次。
 - 页面/API 复用 `webui` 的 `TaskProgress`；任务历史页面按 `tasks:read` 查看、`tasks:write` 取消自己的任务，普通用户只看自己的任务，超级管理员可只读查看全部任务。
 - 现有参考实现：用户 CSV 导入（`internal/users`）、系统备份（`internal/backupview`）、任务中心页面（`internal/tasksview`）。完整 API 与状态机见 [docs/task-center.md](task-center.md)。
 

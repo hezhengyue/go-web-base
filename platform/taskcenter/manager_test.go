@@ -654,6 +654,42 @@ func TestPurgeExpiredReleasesIdempotencyKey(t *testing.T) {
 	waitStatus(t, m, second.ID, 1, StatusSucceeded)
 }
 
+func TestPurgeBeforeUsesCutoff(t *testing.T) {
+	db := newTestDB(t)
+	runner := newTestRunner()
+	defer runner.Stop()
+	var mu sync.Mutex
+	now := time.Unix(1700000000, 0)
+	m := newTestManager(t, db, runner, Options{Now: func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}})
+	first := submit(t, m, baseReq(1, "first"), func(ctx context.Context, h *Handle) error { return nil })
+	waitStatus(t, m, first.ID, 1, StatusSucceeded)
+	mu.Lock()
+	now = now.Add(2 * time.Hour)
+	mu.Unlock()
+	second := submit(t, m, baseReq(1, "second"), func(ctx context.Context, h *Handle) error { return nil })
+	waitStatus(t, m, second.ID, 1, StatusSucceeded)
+
+	// 截止时间落在 first 与 second 之间：只清理更早的 first。
+	cutoff := time.Unix(1700003600, 0)
+	n, err := m.PurgeBefore(context.Background(), cutoff)
+	if err != nil || n != 1 {
+		t.Fatalf("purge before = %d, %v", n, err)
+	}
+	if _, err := m.Get(context.Background(), first.ID, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("first task still exists: %v", err)
+	}
+	if _, err := m.Get(context.Background(), second.ID, 1); err != nil {
+		t.Fatalf("second task should survive: %v", err)
+	}
+	if _, err := m.PurgeBefore(context.Background(), time.Time{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("zero cutoff = %v, want ErrInvalid", err)
+	}
+}
+
 func TestSubmitValidationAndNilRunner(t *testing.T) {
 	db := newTestDB(t)
 	m := newTestManager(t, db, nil, Options{})

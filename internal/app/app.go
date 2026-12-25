@@ -271,7 +271,7 @@ func (r *Runtime) Run(ctx context.Context) (runErr error) {
 	}()
 	go func() {
 		defer cleanupWG.Done()
-		purgeExpiredTasks(runCtx, r.tasks, r.log)
+		purgeExpiredTasks(runCtx, r.db, r.tasks, r.log)
 	}()
 	stopWorkers := func() {
 		if r.workers != nil {
@@ -398,14 +398,27 @@ func purgeExpiredSessions(ctx context.Context, db *sql.DB, log *slog.Logger) {
 	}
 }
 
-// purgeExpiredTasks 定期清理超过保留期的终态任务及其事件：启动时先跑一次，
-// 之后每 24 小时一次。清理不触碰业务模块自己的记录表。
-func purgeExpiredTasks(ctx context.Context, tasks *taskcenter.Manager, log *slog.Logger) {
+// purgeExpiredTasks 按系统设置「任务历史保留天数」清理超过保留期的终态任务
+// 及其事件：启动时先跑一次，之后每 24 小时一次，与审计日志清理规则一致。
+// 清理不触碰业务模块自己的记录表，也不会清理运行中的任务。
+func purgeExpiredTasks(ctx context.Context, db *sql.DB, tasks *taskcenter.Manager, log *slog.Logger) {
 	if tasks == nil {
 		return
 	}
+	st := settings.New(db)
 	runOnce := func() {
-		deleted, err := tasks.PurgeExpired(ctx)
+		if err := st.Load(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Error("task history purge: load settings", "error", err)
+			}
+			return
+		}
+		days := st.TaskRetentionDays()
+		if days <= 0 {
+			return
+		}
+		cutoff := time.Now().AddDate(0, 0, -days)
+		deleted, err := tasks.PurgeBefore(ctx, cutoff)
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Error("task history purge", "error", err)
@@ -413,7 +426,15 @@ func purgeExpiredTasks(ctx context.Context, tasks *taskcenter.Manager, log *slog
 			return
 		}
 		if deleted > 0 {
-			log.Info("task history purged", "deleted", deleted)
+			if err := audit.New(db, log).Record(ctx, audit.Event{
+				EventType: audit.EventSystem, Module: "taskcenter", Action: "purge", Outcome: audit.OutcomeSuccess,
+				ActorName:  "system",
+				TargetType: "task_center_tasks",
+				Detail:     map[string]any{"deleted": deleted, "retention_days": days},
+			}); err != nil && ctx.Err() == nil {
+				log.Error("task history purge: record audit", "error", err)
+			}
+			log.Info("task history purged", "deleted", deleted, "retention_days", days)
 		}
 	}
 	runOnce()

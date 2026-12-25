@@ -14,6 +14,7 @@ import (
 	"github.com/hezhengyue/go-web-base/internal/store"
 	"github.com/hezhengyue/go-web-base/platform/security"
 	"github.com/hezhengyue/go-web-base/platform/session"
+	"github.com/hezhengyue/go-web-base/platform/settings"
 )
 
 // 会话总时限设成 0 时不写绝对截止时间，Cookie 也退化成浏览器会话 Cookie；
@@ -267,5 +268,57 @@ func TestAuditRetentionDeletesOldRows(t *testing.T) {
 	}
 	if oldLeft != 0 || freshLeft != 1 {
 		t.Fatalf("old=%d fresh=%d, want 0/1", oldLeft, freshLeft)
+	}
+}
+
+// 任务历史保留：只接受 1–3650 天，合法值落库并能被设置缓存读取。
+func TestTaskRetentionRange(t *testing.T) {
+	db, cfg := newDB(t)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := login(t, h, db, "admin", testPassword)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+
+	for _, badVal := range []string{"0", "-1", "3651", "abc"} {
+		bad := url.Values{"task_retention_days": {badVal}}
+		if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(bad.Encode()), cookie, csrf, false); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s days = %d, want 400: %s", badVal, rec.Code, rec.Body.String())
+		}
+	}
+
+	good := url.Values{"task_retention_days": {"7"}}
+	if rec := request(h, http.MethodPost, "/admin/settings", strings.NewReader(good.Encode()), cookie, csrf, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("7 days = %d: %s", rec.Code, rec.Body.String())
+	}
+	var stored string
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT value FROM app_settings WHERE key = 'task_retention_days'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "7" {
+		t.Fatalf("stored = %q, want 7", stored)
+	}
+	st := settings.New(db)
+	if err := st.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.TaskRetentionDays(); got != 7 {
+		t.Fatalf("TaskRetentionDays = %d, want 7", got)
+	}
+
+	page := request(h, http.MethodGet, "/admin/settings", nil, cookie, "", false)
+	body := page.Body.String()
+	for _, want := range []string{
+		"<h2>" + settings.GroupTasks + "</h2>",
+		`id="setting-task_retention_days"`,
+		`name="task_retention_days"`,
+		"任务历史保留天数",
+		`value="7"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("settings page missing %q", want)
+		}
 	}
 }

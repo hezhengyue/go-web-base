@@ -30,7 +30,7 @@
 | `platform/settings` | `Definition`、`Configure`、`Definitions`、`Store.Get`、`Update(ctx, db, log, values, actor)`、`ResetDefaults` |
 | `platform/security` | 口令策略、用户名/邮箱/角色名校验、Token、`ConfigureDetailKeys`、`BuildDetail` |
 | `platform/database` | `Open`、`Migrate`、`MigrateModule`、`MigrateAll`、`Seed*`、`CheckDataRoot/CheckDataMounts`、`Migration` |
-| `platform/taskcenter` | `Manager`、`Handle`、`Runner`、`StartRequest`、`Snapshot`、`Event`；`Submit`/`Get`/`List`/`Events`/`RequestCancel`/`Delete`/`RecoverInterrupted`/`PurgeExpired` |
+| `platform/taskcenter` | `Manager`、`Handle`、`Runner`、`StartRequest`、`Snapshot`、`Event`；`Submit`/`Get`/`GetAny`/`List`/`Events`/`EventsAny`/`RequestCancel`/`Delete`/`RecoverInterrupted`/`PurgeExpired`/`PurgeBefore` |
 | `platform/worker` | 后台 worker 生命周期与 `Runner` 实现 |
 | `platform/backup` | 系统级备份存储/快照/恢复（与业务备份概念分离） |
 | `platform/media` | 媒体协调器（业务模块写入公共媒体目录时应复用同一语义） |

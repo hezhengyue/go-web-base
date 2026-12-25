@@ -303,12 +303,24 @@ func (m *Manager) RecoverInterrupted(ctx context.Context) (int, error) {
 	return m.store.recoverInterrupted(ctx, m.now())
 }
 
-// PurgeExpired 删除超过保留期的终态任务与事件，返回删除的任务数。
+// PurgeExpired 删除超过构造时 Retention 保留期的终态任务与事件，返回删除的任务数。
 func (m *Manager) PurgeExpired(ctx context.Context) (int, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return m.store.purgeExpired(ctx, m.now().Add(-m.opts.Retention))
+	return m.PurgeBefore(ctx, m.now().Add(-m.opts.Retention))
+}
+
+// PurgeBefore 删除在 cutoff 之前进入终态的任务与事件，返回删除的任务数。
+// 供应用按系统设置中的保留天数动态清理；不影响运行中的任务。
+func (m *Manager) PurgeBefore(ctx context.Context, cutoff time.Time) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if cutoff.IsZero() {
+		return 0, fmt.Errorf("%w: 清理截止时间不能为空", ErrInvalid)
+	}
+	return m.store.purgeExpired(ctx, cutoff)
 }
 
 func normalizeRequest(req StartRequest) (StartRequest, error) {

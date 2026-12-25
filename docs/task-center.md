@@ -37,6 +37,8 @@ snapAny, _ := mgr.GetAny(ctx, id)
 eventsAny, _ := mgr.EventsAny(ctx, id)
 _, _ = mgr.RequestCancel(ctx, id, ownerID, "用户取消任务")
 deleted, _ := mgr.PurgeExpired(ctx)
+// 应用按系统设置中的保留天数动态清理：只删除 cutoff 之前进入终态的任务
+deleted, _ = mgr.PurgeBefore(ctx, time.Now().AddDate(0, 0, -days))
 ```
 
 - 归属：`Get` / `Events` / `RequestCancel` / `Delete` 都按 `OwnerID` 校验，非本人或不存在统一返回 `ErrNotFound`。`GetAny` / `EventsAny` 仅供超级管理员只读查看，不参与取消/删除等写操作。
@@ -44,7 +46,7 @@ deleted, _ := mgr.PurgeExpired(ctx)
 - 幂等：`Module + OwnerID + IdempotencyKey` 在保留期内只对应一个任务；空 key 每次新建。
 - 并发上限：默认同时非终态任务 `MaxRunning=8`，超出返回 `ErrTooManyRunning`。
 - 错误映射：`ErrStopped`（worker 已停止）、`ErrFinished`（终态不可更新/取消）、`ErrNotCancellable`、`ErrActive`（活动任务不可删）、`ErrInvalid`。
-- 限制：错误明细最多 `MaxErrors=100` 条，事件最多 `MaxEvents=200` 条；错误消息 1024 字符、事件消息 512 字符、阶段名 64 字符；终态保留 `DefaultRetention=30天`。
+- 限制：错误明细最多 `MaxErrors=100` 条，事件最多 `MaxEvents=200` 条；错误消息 1024 字符、事件消息 512 字符、阶段名 64 字符；`DefaultRetention=30天` 是 `PurgeExpired` 的默认保留期，Base 通过 `PurgeBefore` 按系统设置动态传入截止时间。
 - `Manager.Options()` 返回补齐默认值后的配置副本。
 
 ## 状态机
@@ -76,7 +78,7 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 
 ## Base 接入
 
-- `internal/app/app.go`：`Open` 与 `newHandler` 都会创建 `taskcenter.Manager`；启动时执行 `RecoverInterrupted`；`Run` 启动先清理一次过期任务，之后每 24 小时一次。
+- `internal/app/app.go`：`Open` 与 `newHandler` 都会创建 `taskcenter.Manager`；启动时执行 `RecoverInterrupted`；`Run` 启动先按系统设置「任务历史保留天数」清理一次过期任务，之后每 24 小时重新读取设置并清理；实际删除记录时写一条 `system/taskcenter/purge` 审计。
 - 用户导入 `internal/users`：`Submit` 幂等键 `import:<token>`，保留逐行错误、统计、邮件未知结果与回滚语义；取消按钮指向导入进度页。
 - 系统备份 `internal/backupview`：`Submit` 幂等键 `backup:<token>`，保留单任务锁与审计语义；取消按钮指向备份页。
 - 任务中心页面 `internal/tasksview`：
@@ -85,7 +87,7 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
   - `GET /admin/tasks/{id}/state`：`TaskSnapshot` JSON（`Cache-Control: no-store`）；
   - `GET /admin/tasks/{id}/events`：事件 JSON；
   - `POST /admin/tasks/{id}/cancel`：请求取消（CSRF、归属校验，只能取消自己的任务；`next` 仅允许 `/admin/` 站内路径）。
-- 任务记录不提供人工物理删除入口，由终态保留期自动清理；`platform/taskcenter` 的 `Delete` 仅作为底层 API 保留。
+- 任务记录不提供人工物理删除入口，由系统设置「任务历史保留天数」（默认 30 天，范围 1–3650 天）自动清理；`platform/taskcenter` 的 `Delete` 仅作为底层 API 保留。
 - 路由守卫在 `internal/app/routes.go` 统一声明：查看使用 `tasks:read`，取消使用 `tasks:write`；取消的归属仍由服务层按当前登录用户校验。备份页/导入页只有具备 `tasks:write` 时才显示请求取消按钮。
 
 ## 测试记录（2026-12-25 实际执行）
@@ -116,8 +118,8 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 ## 已知限制与有意不做
 
 - 不做自动重试、断点续跑、定时调度、跨实例协调。
-- 任务历史只保留 30 天（终态任务由定期清理删除）。
+- 任务历史默认保留 30 天，可在系统设置「任务历史保留天数」调整为 1–3650 天，终态任务由定期清理删除。
 - 事件超过 200 条会丢弃最旧事件；错误明细超过 100 条只累计总数。
-- 任务页面只给当前用户看自己的任务；没有跨用户的任务管理页面。
+- 普通用户的任务页面只显示自己的任务；超级管理员可只读查看全部任务，但不能取消或删除他人任务。
 - 旧 `platform/jobs` 仍保留但不再被用户导入/备份使用，新业务不要继续接入。
 - 公共模块路径已统一为 `github.com/hezhengyue/go-web-base`（仓库当前为 Public）；当前可引用版本为 `v0.1.1`，发布与版本引用规则见 `BASE_COMPATIBILITY.md`。
