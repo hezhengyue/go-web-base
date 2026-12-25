@@ -23,7 +23,7 @@ require github.com/hezhengyue/go-web-base vX.Y.Z
 5. 不在 Base 仓库中合并任何业务项目代码。
 6. 发布后使用独立临时模块实际拉取正式版本（不使用 `replace`）完成外部消费验收：`make verify-external-release VERSION=v0.1.0`（或运行 `bash scripts/verify-external-version.sh v0.1.0`，GitHub Actions 的 `external-consumer` 工作流也可手动填写版本触发）。
 
-> 当前状态：`v0.1.0` Tag 已推送至提交 `f3f6cbe`（仓库为 Public）；已用独立临时模块完成 `make verify-external-release VERSION=v0.1.0` 正式版本消费验证；GitHub Release 说明页尚未创建。后续修复使用新的提交和版本发布，不要移动已推送的 Tag。
+> 当前状态：`v0.1.0` Tag 已推送至提交 `f3f6cbe`（仓库为 Public）；已用独立临时模块完成 `make verify-external-release VERSION=v0.1.0` 正式版本消费验证；GitHub Release 说明页尚未创建。当前 `master` 的收尾修复尚未作为新版本发布，后续修复使用新的提交和版本发布，不要移动已推送的 Tag。
 
 ## 3. 业务项目升级流程
 

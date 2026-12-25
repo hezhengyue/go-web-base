@@ -7,7 +7,8 @@
 | 项目 | 值 |
 | --- | --- |
 | Base 模块路径 | `github.com/hezhengyue/go-web-base` |
-| 当前代码基线 | `v0.1.0`（Tag 指向提交 `f3f6cbe`，已推送；正式版本外部消费验证通过，GitHub Release 尚未创建） |
+| 当前 master 状态 | 包含 `v0.1.0` 之后的验收收尾修复，尚未作为新版本发布 |
+| 已验证发布基线 | `v0.1.0`（Tag 指向提交 `f3f6cbe`，已推送；正式版本外部消费验证通过，GitHub Release 尚未创建） |
 | 下游项目模块 | 示例：`github.com/hezhengyue/network` |
 | 下游引用方式 | `require github.com/hezhengyue/go-web-base v0.1.0`；后续按实际发布的新 Tag 升级 |
 | 本地开发 replace | 仅限 `replace github.com/hezhengyue/go-web-base => ../go-web-base`，不得进入正式构建或发布 |
@@ -62,7 +63,7 @@
 
 1. 确认 `go.mod` 模块路径为 `github.com/hezhengyue/go-web-base`，运行 `make check-release`。
 2. 运行 `gofmt`、`go vet ./...`、`go test ./...`、`go build ./...`、`make check-generated`、`make test-external`。
-3. 在 Base 仓库打语义化版本 Tag（首个可引用版本建议为 `v0.1.0`）并通过 GitHub Release 说明变更与安全修复。
+3. 在 Base 仓库打语义化版本 Tag（后续版本例如 `v0.1.1`，已有已推送的 Tag 不得移动）并通过 GitHub Release 说明变更与安全修复。
 4. 业务项目通过 `require github.com/hezhengyue/go-web-base vX.Y.Z` 引用；Dependabot/CI 按 `docs/upgrading.md` 配置。
 5. Base 更新不会自动改变已编译业务程序；必须升级模块版本、重新编译、测试并部署。
 

@@ -5,6 +5,7 @@
 ## 0. 当前发布状态
 
 - 已验证发布基线：`v0.1.0` Tag 指向提交 `f3f6cbe`，已推送到 GitHub。
+- 当前 `master` 包含 `v0.1.0` 之后的验收收尾修复（业务路由注册错误处理、业务迁移预校验等），尚未作为新版本发布；正式接入仍应引用 `v0.1.0`，待新 Tag 发布后再升级。
 - 模块路径：`github.com/hezhengyue/go-web-base`，仓库当前为 Public；可直接通过 Go Proxy/Git 拉取，不需要 `GOPRIVATE` 或私有仓库凭据。
 - **`v0.1.0` 已可按正式 Go Module 版本引用**，并已在不使用本地 `replace` 的独立临时模块中完成拉取、测试和编译验证。
 - GitHub Release 说明页尚未创建，不影响 Go Module 按已有 Tag 拉取；发布说明可在 GitHub 页面补建。
@@ -213,9 +214,9 @@ make test-external
 cd examples/externalapp && go test ./... -count=1
 ```
 
-示例中的 `replace => ../..` 仅用于仓库内离线验证；真实业务项目必须在 Base 正式发布后改用正式版本号依赖，不依赖 Base 本地目录。
+示例中的 `replace => ../..` 仅用于仓库内离线验证；真实业务项目必须改用正式版本号依赖（当前为 `v0.1.0`），不依赖 Base 本地目录。
 
-发布后执行正式版本消费验收（复制示例到临时独立模块，移除 `replace`，通过 Go Proxy 拉取实际 Tag 并运行测试/编译）：
+正式版本消费验收（当前 `v0.1.0` 已通过；复制示例到临时独立模块，移除 `replace`，通过 Go Proxy 拉取实际 Tag 并运行测试/编译）：
 
 ```bash
 make verify-external-release VERSION=v0.1.0
