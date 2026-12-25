@@ -242,6 +242,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := ctxutil.Session(r.Context())
+	clientIP := ctxutil.ClientIP(r.Context())
+	userAgent := r.UserAgent()
+	requestID := ctxutil.RequestID(r.Context())
 	token := strings.TrimSpace(r.PostFormValue("token"))
 	if len(token) == 0 || len(token) > 64 {
 		httpx.Error(w, r, http.StatusBadRequest, "请求令牌不合法，请刷新页面后重试")
@@ -253,11 +256,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		Title:          "创建备份",
 		OwnerID:        s.UserID,
 		OwnerName:      s.Username,
-		ClientIP:       ctxutil.ClientIP(r.Context()),
+		ClientIP:       clientIP,
 		Total:          0,
 		IdempotencyKey: "backup:" + token,
 	}, func(ctx context.Context, handle *taskcenter.Handle) error {
-		return h.run(ctx, handle, s.UserID, s.Username)
+		return h.run(ctx, handle, s.UserID, s.Username, clientIP, userAgent, requestID)
 	})
 	if err != nil {
 		switch {
@@ -278,7 +281,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 // status and history; the archive itself is the durable result. Returning an
 // error (or letting ctx cancel) lets taskcenter decide failed/interrupted/
 // cancelled and preserve the audit semantics.
-func (h *Handler) run(ctx context.Context, handle *taskcenter.Handle, ownerID int64, actor string) (retErr error) {
+func (h *Handler) run(ctx context.Context, handle *taskcenter.Handle, ownerID int64, actor, clientIP, userAgent, requestID string) (retErr error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			h.log.Error("backup panic", "job", handle.ID(), "panic", rec)
@@ -313,6 +316,9 @@ func (h *Handler) run(ctx context.Context, handle *taskcenter.Handle, ownerID in
 			TargetType: "backup",
 			TargetID:   file.Name,
 			TargetName: file.Name,
+			IP:         clientIP,
+			UserAgent:  userAgent,
+			RequestID:  requestID,
 			Detail:     map[string]any{"target_name": file.Name, "size_bytes": file.Size},
 		}); err != nil {
 			h.log.Error("audit backup create", "job", handle.ID(), "error", err)

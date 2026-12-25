@@ -86,6 +86,21 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	if got := latestAuditOutcome(t, db, "backup", "backup"); got != "success" {
 		t.Fatalf("backup create audit outcome=%q, want success", got)
 	}
+	// 手动创建备份的审计与任务中心必须记录同一个来源 IP。
+	var auditIP, taskIP string
+	if err := db.QueryRow(
+		`SELECT ip FROM audit_logs WHERE module = 'backup' AND action = 'backup' ORDER BY id DESC LIMIT 1`,
+	).Scan(&auditIP); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(
+		`SELECT client_ip FROM task_center_tasks WHERE id = ?`, jobID,
+	).Scan(&taskIP); err != nil {
+		t.Fatal(err)
+	}
+	if auditIP == "" || auditIP != taskIP {
+		t.Fatalf("backup create audit ip=%q, task center ip=%q", auditIP, taskIP)
+	}
 
 	list := request(h, http.MethodGet, "/admin/backups", nil, cookie, "", false)
 	name := backupName.FindString(list.Body.String())

@@ -306,7 +306,7 @@ td .ui-link-btn--danger:hover,
 .ui-form-footer-copy strong { color: var(--text); font-size: 13.5px; }
 .ui-form-footer-copy p { margin: 3px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .ui-form-footer > .ui-form-footer-extra { min-height: 38px; padding-inline: 16px; }
-.ui-form-footer-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-end; gap: 10px; }
+.ui-form-footer-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; }
 .ui-form-footer-actions .ui-btn,
 .ui-form-footer-actions button,
 .ui-import-form .ui-form-actions .ui-btn { min-height: 38px; padding-inline: 16px; }

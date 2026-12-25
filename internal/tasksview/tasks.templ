@@ -320,6 +320,8 @@ templ Detail(v DetailView) {
 	@components.Card(components.CardProps{Class: "ui-list-card", Body: detailInfo(v)})
 	@components.Card(components.CardProps{Class: "ui-list-card", Body: detailEvents(v)})
 	@components.FormFooter(components.FormFooterProps{
+		Title:       "任务详情",
+		Hint:        "查看任务状态、执行信息与阶段事件。",
 		CancelHref:  "/admin/tasks",
 		CancelLabel: "返回列表",
 	})
