@@ -19,7 +19,7 @@ recovered, err := mgr.RecoverInterrupted(ctx)
 
 snap, created, err := mgr.Submit(ctx, taskcenter.StartRequest{
     Module: "persons", Type: "persons-import", Title: "导入人员",
-    OwnerID: actorID, OwnerName: actorName, Total: total,
+    OwnerID: actorID, OwnerName: actorName, ClientIP: clientIP, Total: total,
     IdempotencyKey: "import:" + token,
 }, func(ctx context.Context, h *taskcenter.Handle) error {
     h.Stage("解析", "开始解析 CSV")
@@ -38,6 +38,7 @@ deleted, _ := mgr.PurgeExpired(ctx)
 ```
 
 - 归属：`Get` / `Events` / `RequestCancel` / `Delete` 都按 `OwnerID` 校验，非本人或不存在统一返回 `ErrNotFound`。
+- 来源 IP：`StartRequest.ClientIP` 随任务落库（为空时页面显示 `—`），由调用方从请求上下文 `ctxutil.ClientIP` 传入；Base 的用户导入与系统备份任务已接入。
 - 幂等：`Module + OwnerID + IdempotencyKey` 在保留期内只对应一个任务；空 key 每次新建。
 - 并发上限：默认同时非终态任务 `MaxRunning=8`，超出返回 `ErrTooManyRunning`。
 - 错误映射：`ErrStopped`（worker 已停止）、`ErrFinished`（终态不可更新/取消）、`ErrNotCancellable`、`ErrActive`（活动任务不可删）、`ErrInvalid`。
@@ -67,6 +68,7 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 
 - `task_center_tasks`：任务主记录，状态有 CHECK 约束，`(module, owner_id, idempotency_key)` 部分唯一索引（空 key 不参与），按用户创建时间和状态更新时间建索引。
 - `task_center_events`：阶段事件，`task_id` 外键 `ON DELETE CASCADE`。
+- `00008_task_center_client_ip.sql`：为 `task_center_tasks` 增加 `client_ip` 列（老任务默认空串）。
 
 不修改任何业务表（用户、备份、审计等）。
 
@@ -76,13 +78,13 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 - 用户导入 `internal/users`：`Submit` 幂等键 `import:<token>`，保留逐行错误、统计、邮件未知结果与回滚语义；取消按钮指向导入进度页。
 - 系统备份 `internal/backupview`：`Submit` 幂等键 `backup:<token>`，保留单任务锁与审计语义；取消按钮指向备份页。
 - 任务中心页面 `internal/tasksview`：
-  - `GET /admin/tasks`：只显示当前登录用户自己的任务，支持搜索、状态筛选、分页、显示列；
-  - `GET /admin/tasks/{id}`：任务详情与阶段事件；
+  - `GET /admin/tasks`：只显示当前登录用户自己的任务，支持搜索、状态筛选、分页、显示列，展示操作者与来源 IP；
+  - `GET /admin/tasks/{id}`：任务详情与阶段事件（含来源 IP）；
   - `GET /admin/tasks/{id}/state`：`TaskSnapshot` JSON（`Cache-Control: no-store`）；
   - `GET /admin/tasks/{id}/events`：事件 JSON；
   - `POST /admin/tasks/{id}/cancel`：请求取消（CSRF、归属校验、`next` 仅允许 `/admin/` 站内路径）；
   - `POST /admin/tasks/{id}/delete`：删除终态任务并级联清理事件。
-- 路由守卫在 `internal/app/routes.go` 统一声明为 `guardAuth`（不新增权限点），归属由服务层校验。
+- 路由守卫在 `internal/app/routes.go` 统一声明：查看使用 `tasks:read`，取消/删除使用 `tasks:write`；归属仍由服务层按当前登录用户校验。备份页/导入页只有具备 `tasks:write` 时才显示请求取消按钮。
 
 ## 测试记录（2026-12-25 实际执行）
 

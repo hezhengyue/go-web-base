@@ -108,7 +108,8 @@ func (h *Handler) renderImportJob(w http.ResponseWriter, r *http.Request, id, cs
 		http.NotFound(w, r)
 		return
 	}
-	h.page(w, r, "导入进度", ImportJob(csrf, id, importNote(r), taskview.ToSnapshot(snap)))
+	s := ctxutil.Session(r.Context())
+	h.page(w, r, "导入进度", ImportJob(csrf, id, importNote(r), taskview.ToSnapshot(snap), s.HasPermission(rbac.PermTasksWrite)))
 }
 
 // importNote 把"忽略了几列"翻译成一句提示。计数来自 importJobURL 写进去的
@@ -270,6 +271,7 @@ func (h *Handler) importStart(w http.ResponseWriter, r *http.Request) {
 		Title:          "导入用户",
 		OwnerID:        actor.ID,
 		OwnerName:      actor.Name,
+		ClientIP:       actor.IP,
 		Total:          len(rows),
 		IdempotencyKey: "import:" + token,
 	}, func(ctx context.Context, handle *taskcenter.Handle) error {

@@ -20,6 +20,7 @@ import (
 	"github.com/hezhengyue/go-web-base/platform/audit"
 	"github.com/hezhengyue/go-web-base/platform/backup"
 	"github.com/hezhengyue/go-web-base/platform/ctxutil"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
 	"github.com/hezhengyue/go-web-base/platform/safepath"
 	"github.com/hezhengyue/go-web-base/platform/security"
 	"github.com/hezhengyue/go-web-base/platform/taskcenter"
@@ -138,6 +139,7 @@ type PageData struct {
 	PageSize   int
 	TotalPages int
 	Total      int
+	CanWrite   bool
 }
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
@@ -155,9 +157,11 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 					Initial:        taskview.ToSnapshot(snap),
 					ReloadOnFinish: true,
 					Hint:           "备份文件写入 data/backups；完成后本页会自动刷新，可在下方下载。",
-					CancelURL: "/admin/tasks/" + url.PathEscape(snap.ID) + "/cancel?next=" +
-						url.QueryEscape("/admin/backups?job="+url.QueryEscape(snap.ID)),
-					CancelCSRF: s.CSRF,
+				}
+				if s.HasPermission(rbac.PermTasksWrite) {
+					job.CancelURL = "/admin/tasks/" + url.PathEscape(snap.ID) + "/cancel?next=" +
+						url.QueryEscape("/admin/backups?job="+url.QueryEscape(snap.ID))
+					job.CancelCSRF = s.CSRF
 				}
 			}
 		}
@@ -205,6 +209,7 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		PageSize:   pageSize,
 		TotalPages: totalPages,
 		Total:      total,
+		CanWrite:   s.HasPermission(rbac.PermBackupWrite),
 	}
 	if err := httpx.RenderOr500(w, r, http.StatusOK, applayout.Page("备份", r.URL.Path, s, Page(data))); err != nil {
 		h.log.Error("render backup page", "error", err)
@@ -249,6 +254,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		Title:          "创建备份",
 		OwnerID:        s.UserID,
 		OwnerName:      s.Username,
+		ClientIP:       ctxutil.ClientIP(r.Context()),
 		Total:          0,
 		IdempotencyKey: "backup:" + token,
 	}, func(ctx context.Context, handle *taskcenter.Handle) error {

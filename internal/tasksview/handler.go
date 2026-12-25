@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/hezhengyue/go-web-base/platform/ctxutil"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
 	"github.com/hezhengyue/go-web-base/platform/taskcenter"
 	"github.com/hezhengyue/go-web-base/platform/web/applayout"
 	"github.com/hezhengyue/go-web-base/platform/web/flash"
@@ -75,6 +76,7 @@ type ListView struct {
 	CSRF       string
 	Query      map[string][]string
 	Next       string
+	CanWrite   bool
 }
 
 // DetailView is the task detail page input.
@@ -87,6 +89,7 @@ type DetailView struct {
 	StateURL  string
 	HasCancel bool
 	DeleteURL string
+	CanWrite  bool
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -145,10 +148,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	nextValues.Set("page", strconv.Itoa(page))
 	nextValues.Set("page_size", strconv.Itoa(pageSize))
+	canWrite := s.HasPermission(rbac.PermTasksWrite)
 	view := ListView{
 		Items: items, Q: q, Status: status, Page: page, PageSize: pageSize,
 		TotalPages: totalPages, Total: total, CSRF: s.CSRF, Query: query,
-		Next: "/admin/tasks?" + nextValues.Encode(),
+		Next: "/admin/tasks?" + nextValues.Encode(), CanWrite: canWrite,
 	}
 	if err := httpx.RenderOr500(w, r, http.StatusOK, applayout.Page("任务中心", r.URL.Path, s, List(view))); err != nil {
 		h.log.Error("render tasks", "error", err)
@@ -179,13 +183,17 @@ func (h *Handler) detail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := "/admin/tasks/" + url.PathEscape(id)
+	canWrite := s.HasPermission(rbac.PermTasksWrite)
 	view := DetailView{
 		Task: snap, Events: events, CSRF: s.CSRF,
 		Next:      base,
-		CancelURL: base + "/cancel?next=" + url.QueryEscape(base),
 		StateURL:  base + "/state",
-		HasCancel: snap.Status.CanCancel(),
 		DeleteURL: base + "/delete",
+		CanWrite:  canWrite,
+	}
+	if canWrite {
+		view.CancelURL = base + "/cancel?next=" + url.QueryEscape(base)
+		view.HasCancel = snap.Status.CanCancel()
 	}
 	if err := httpx.RenderOr500(w, r, http.StatusOK, applayout.Page("任务详情", r.URL.Path, s, Detail(view))); err != nil {
 		h.log.Error("render task detail", "error", err)

@@ -305,6 +305,7 @@ func normalizeRequest(req StartRequest) (StartRequest, error) {
 	req.Type = strings.TrimSpace(req.Type)
 	req.Title = strings.TrimSpace(req.Title)
 	req.OwnerName = strings.TrimSpace(req.OwnerName)
+	req.ClientIP = strings.TrimSpace(req.ClientIP)
 	req.IdempotencyKey = strings.TrimSpace(req.IdempotencyKey)
 	if req.Module == "" {
 		return StartRequest{}, fmt.Errorf("%w: 模块名不能为空", ErrInvalid)
@@ -326,6 +327,9 @@ func normalizeRequest(req StartRequest) (StartRequest, error) {
 	}
 	if utf8.RuneCountInString(req.OwnerName) > 128 {
 		req.OwnerName = clipRunes(req.OwnerName, 128)
+	}
+	if utf8.RuneCountInString(req.ClientIP) > 64 {
+		req.ClientIP = clipRunes(req.ClientIP, 64)
 	}
 	if len(req.IdempotencyKey) > 256 || strings.ContainsRune(req.IdempotencyKey, '\x00') {
 		return StartRequest{}, fmt.Errorf("%w: 幂等键不合法", ErrInvalid)

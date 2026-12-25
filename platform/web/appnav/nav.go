@@ -27,11 +27,11 @@ type NavItem struct {
 
 var coreNavItems = []NavItem{
 	{Label: "用户管理", Href: "/admin/users", Permission: "users:read", Group: GroupAdmin},
-	{Label: "角色与权限", Href: "/admin/roles", AdminOnly: true, Group: GroupAdmin},
+	{Label: "角色与权限", Href: "/admin/roles", Permission: "roles:read", Group: GroupAdmin},
 	{Label: "审计日志", Href: "/admin/audit", Permission: "audit:read", Group: GroupAdmin},
 	{Label: "系统设置", Href: "/admin/settings", Permission: "settings:read", Group: GroupAdmin},
-	{Label: "备份", Href: "/admin/backups", AdminOnly: true, Group: GroupAdmin},
-	{Label: "任务中心", Href: "/admin/tasks", Group: GroupAdmin},
+	{Label: "备份", Href: "/admin/backups", Permission: "backup:read", Group: GroupAdmin},
+	{Label: "任务中心", Href: "/admin/tasks", Permission: "tasks:read", Group: GroupAdmin},
 }
 
 var (

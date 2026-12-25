@@ -138,10 +138,9 @@ func defaultDash(v string) string {
 
 templ List(v ListView) {
 	@components.FilterBar(components.FilterBarProps{
-		Action:    "/admin/tasks",
-		Left:      taskListLeft(),
-		Fields:    taskListFilters(v.Q, v.Status, v.PageSize),
-		ResetHref: "/admin/tasks",
+		Action: "/admin/tasks",
+		Left:   taskListLeft(),
+		Fields: taskListFilters(v.Q, v.Status, v.PageSize),
 	})
 	@components.Card(components.CardProps{
 		Class: "ui-list-card",
@@ -150,9 +149,7 @@ templ List(v ListView) {
 }
 
 templ taskListLeft() {
-	<div class="ui-toolbar-left">
-		<span class="muted">仅显示当前账号的任务</span>
-	</div>
+	<div class="ui-toolbar-left"></div>
 }
 
 templ taskListFilters(q, status string, pageSize int) {
@@ -206,6 +203,8 @@ templ taskColumnPanel() {
 		<label><input type="checkbox" data-ui-column-toggle="task" checked/> 任务</label>
 		<label><input type="checkbox" data-ui-column-toggle="status" checked/> 状态</label>
 		<label><input type="checkbox" data-ui-column-toggle="progress" checked/> 进度</label>
+		<label><input type="checkbox" data-ui-column-toggle="operator" checked/> 操作者</label>
+		<label><input type="checkbox" data-ui-column-toggle="client_ip" checked/> 来源 IP</label>
 		<label><input type="checkbox" data-ui-column-toggle="created" checked/> 创建时间</label>
 		<label><input type="checkbox" data-ui-column-toggle="finished" checked/> 结束时间</label>
 		<label><input type="checkbox" data-ui-column-toggle="actions" checked/> 操作</label>
@@ -215,7 +214,7 @@ templ taskColumnPanel() {
 templ taskListCard(v ListView) {
 	@components.DataTable(components.DataTableProps{
 		ID:          "tasks",
-		ColumnCount: 6,
+		ColumnCount: 8,
 		Head:        taskTableHead(),
 		Rows:        taskTableRows(v),
 		Empty:       len(v.Items) == 0,
@@ -235,6 +234,8 @@ templ taskTableHead() {
 		<th data-col="task">任务</th>
 		<th data-col="status">状态</th>
 		<th data-col="progress">进度</th>
+		<th data-col="operator">操作者</th>
+		<th data-col="client_ip">来源 IP</th>
 		<th data-col="created">创建时间</th>
 		<th data-col="finished">结束时间</th>
 		<th data-col="actions">操作</th>
@@ -252,19 +253,21 @@ templ taskTableRows(v ListView) {
 				<span class={ "pill task-status " + statusClass(t) }>{ statusText(t) }</span>
 			</td>
 			<td data-col="progress">{ progressSummary(t) }</td>
+			<td data-col="operator">{ ownerLabel(t) }</td>
+			<td data-col="client_ip">{ defaultDash(t.ClientIP) }</td>
 			<td data-col="created">{ formatTime(t.CreatedAt) }</td>
 			<td data-col="finished">{ formatOptTime(t.FinishedAt) }</td>
 			<td data-col="actions">
 				<div class="ui-row-actions">
 					<a class="ui-link-btn" href={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID)) }>查看</a>
-					if t.Status.CanCancel() {
+					if v.CanWrite && t.Status.CanCancel() {
 						<form method="post" action={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID) + "/cancel") } data-confirm="确认取消这个任务？已处理的结果不会回滚。" data-confirm-tone="danger">
 							<input type="hidden" name="_csrf" value={ v.CSRF }/>
 							<input type="hidden" name="next" value={ v.Next }/>
 							<button type="submit" class="ui-link-btn">取消</button>
 						</form>
 					}
-					if t.Status.Terminal() {
+					if v.CanWrite && t.Status.Terminal() {
 						<form method="post" action={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID) + "/delete") } data-confirm="确认删除这个任务记录？事件也会一并清理。" data-confirm-tone="danger">
 							<input type="hidden" name="_csrf" value={ v.CSRF }/>
 							<button type="submit" class="ui-link-btn ui-link-btn--danger">删除</button>
@@ -311,7 +314,7 @@ templ Detail(v DetailView) {
 
 templ detailActions(v DetailView) {
 	<a class="ui-btn ui-btn--secondary" href="/admin/tasks">返回列表</a>
-	if v.Task.Status.Terminal() {
+	if v.CanWrite && v.Task.Status.Terminal() {
 		<form method="post" action={ templpkg.URL(v.DeleteURL) } data-confirm="确认删除这个任务记录？事件也会一并清理。" data-confirm-tone="danger">
 			<input type="hidden" name="_csrf" value={ v.CSRF }/>
 			<button type="submit" class="ui-btn ui-btn--secondary">删除任务</button>
@@ -324,6 +327,7 @@ templ detailInfo(v DetailView) {
 		<tr><th>任务 ID</th><td><code class="detail">{ v.Task.ID }</code></td></tr>
 		<tr><th>模块 / 类型</th><td>{ v.Task.Module } / { v.Task.Type }</td></tr>
 		<tr><th>发起人</th><td>{ ownerLabel(v.Task) }</td></tr>
+		<tr><th>来源 IP</th><td>{ defaultDash(v.Task.ClientIP) }</td></tr>
 		<tr><th>状态</th><td><span class={ "pill task-status " + statusClass(v.Task) }>{ statusText(v.Task) }</span></td></tr>
 		<tr><th>进度</th><td>{ progressSummary(v.Task) }</td></tr>
 		<tr><th>创建时间</th><td>{ formatTime(v.Task.CreatedAt) }</td></tr>

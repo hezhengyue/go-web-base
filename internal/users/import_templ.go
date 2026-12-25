@@ -153,7 +153,7 @@ func importEncodingField(importToken string) templ.Component {
 
 // ImportJob 是导入进度页。轮询与渲染完全交给通用 TaskProgress 组件，
 // 业务页面不重复实现计时器。note 是上传时的表头识别提示（可能为空）。
-func ImportJob(csrf string, jobID string, note string, initial components.TaskSnapshot) templ.Component {
+func ImportJob(csrf string, jobID string, note string, initial components.TaskSnapshot, canCancel bool) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -198,13 +198,12 @@ func ImportJob(csrf string, jobID string, note string, initial components.TaskSn
 			}
 		}
 		templ_7745c5c3_Err = components.TaskProgress(components.TaskProgressProps{
-			Title:    "导入用户",
-			TaskID:   jobID,
-			StateURL: "/admin/users/import/state?job=" + url.QueryEscape(jobID),
-			Initial:  initial,
-			Hint:     "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
-			CancelURL: "/admin/tasks/" + url.PathEscape(jobID) + "/cancel?next=" +
-				url.QueryEscape("/admin/users/import?job="+url.QueryEscape(jobID)),
+			Title:      "导入用户",
+			TaskID:     jobID,
+			StateURL:   "/admin/users/import/state?job=" + url.QueryEscape(jobID),
+			Initial:    initial,
+			Hint:       "可以关闭页面，任务会继续执行；发信失败的行会自动回滚。",
+			CancelURL:  importCancelURL(jobID, canCancel),
 			CancelCSRF: csrf,
 		}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
@@ -216,6 +215,14 @@ func ImportJob(csrf string, jobID string, note string, initial components.TaskSn
 		}
 		return nil
 	})
+}
+
+func importCancelURL(jobID string, canCancel bool) string {
+	if !canCancel {
+		return ""
+	}
+	return "/admin/tasks/" + url.PathEscape(jobID) + "/cancel?next=" +
+		url.QueryEscape("/admin/users/import?job="+url.QueryEscape(jobID))
 }
 
 var _ = templruntime.GeneratedTemplate

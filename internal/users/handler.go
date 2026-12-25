@@ -77,8 +77,8 @@ func New(db *sql.DB, q *store.Queries, sm *session.Manager, rec *audit.Recorder,
 // Routes returns the users sub-router.
 //
 // 权限只有模块级的 read/write：用户管理下的建号、改资料、启停、重置密码、
-// 分配角色都属于 users:write；角色与权限的配置只对超级管理员开放（路由层
-// 用 middleware.RequireAdmin 守住），没有 roles:* 权限点。
+// 分配角色都属于 users:write；角色与权限由 roles:read / roles:write 控制，
+// 非超级管理员的服务层授权范围由 roles_service 按 Covers 限制。
 func (h *Handler) Routes() *routes.Mux {
 	mux := routes.New()
 	mux.HandleFunc("GET /admin/users", h.list)
@@ -541,7 +541,8 @@ func (h *Handler) roleList(w http.ResponseWriter, r *http.Request) {
 			perms[role.ID] = append(perms[role.ID], row.Permission)
 		}
 	}
-	h.page(w, r, "角色与权限", RoleList(roles, perms))
+	s := ctxutil.Session(r.Context())
+	h.page(w, r, "角色与权限", RoleList(roles, perms, s.HasPermission(rbac.PermRolesWrite)))
 }
 
 // levelsFromForm 读取「模块 → 无/只读/管理」三选一的提交值。
@@ -610,7 +611,8 @@ func (h *Handler) roleEdit(w http.ResponseWriter, r *http.Request) {
 		h.backendError(w, r, err)
 		return
 	}
-	h.page(w, r, "角色详情", RoleEdit(ctxutil.Session(r.Context()).CSRF, role, assigned, rbac.Modules(), inUse, ""))
+	s := ctxutil.Session(r.Context())
+	h.page(w, r, "角色详情", RoleEdit(s.CSRF, role, assigned, rbac.Modules(), inUse, "", s.HasPermission(rbac.PermRolesWrite)))
 }
 
 func (h *Handler) roleUpdate(w http.ResponseWriter, r *http.Request) {

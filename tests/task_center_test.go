@@ -14,6 +14,7 @@ import (
 
 	"github.com/hezhengyue/go-web-base/internal/store"
 	"github.com/hezhengyue/go-web-base/platform/config"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
 )
 
 func TestTaskCenterRoutesListOwnershipFiltersAndPagination(t *testing.T) {
@@ -33,9 +34,16 @@ func TestTaskCenterRoutesListOwnershipFiltersAndPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	readerRole := seedRole(t, db, "task-reader", []string{rbac.PermTasksRead, rbac.PermTasksWrite})
+	if err := store.New(db).AssignUserRole(context.Background(), store.AssignUserRoleParams{
+		UserID: reader.ID, RoleID: readerRole,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	readerCookie, _ := makeSession(t, db, cfg, "reader1")
 
 	insertTaskRow(t, db, "task-admin-1", adminID, "admin", "succeeded", "管理员任务一", now-30)
+	mustExec(t, db, `UPDATE task_center_tasks SET client_ip = '10.1.2.3' WHERE id = 'task-admin-1'`)
 	insertTaskRow(t, db, "task-admin-2", adminID, "admin", "failed", "管理员任务二", now-20)
 	insertTaskRow(t, db, "task-admin-3", adminID, "admin", "running", "管理员任务三", now-10)
 	insertTaskRow(t, db, "task-reader-1", reader.ID, "reader1", "succeeded", "只读用户任务", now-5)
@@ -51,9 +59,16 @@ func TestTaskCenterRoutesListOwnershipFiltersAndPagination(t *testing.T) {
 		t.Fatalf("list status=%d body=%s", list.Code, list.Body.String())
 	}
 	body := list.Body.String()
-	for _, want := range []string{"管理员任务一", "管理员任务二", "管理员任务三"} {
+	for _, want := range []string{"管理员任务一", "管理员任务二", "管理员任务三",
+		`data-col="operator"`, `data-col="client_ip"`, "操作者", "来源 IP", "10.1.2.3",
+		`data-ui-column-toggle="operator"`, `data-ui-column-toggle="client_ip"`} {
 		if !strings.Contains(body, want) {
-			t.Fatalf("list missing own task %q", want)
+			t.Fatalf("list missing %q", want)
+		}
+	}
+	for _, gone := range []string{"仅显示当前账号的任务", `title="">重置</a>`} {
+		if strings.Contains(body, gone) {
+			t.Fatalf("task list still renders %q", gone)
 		}
 	}
 	if strings.Contains(body, "只读用户任务") {
@@ -225,6 +240,67 @@ func TestTaskCenterCancelCSRFAndSafeRedirect(t *testing.T) {
 	}
 	if eventCount != 1 {
 		t.Fatalf("cancel_requested events after repeat = %d, want 1", eventCount)
+	}
+}
+
+// 任务中心按 tasks:read / tasks:write 控制：无权限 403，只读不能取消/删除。
+func TestTaskCenterPermissions(t *testing.T) {
+	db, cfg := newDB(t)
+	ctx := context.Background()
+	q := store.New(db)
+	now := time.Now().Unix()
+
+	createUser := func(name string, roleID int64) *http.Cookie {
+		u, err := q.CreateUser(ctx, store.CreateUserParams{
+			Username: name, DisplayName: name, PasswordHash: "unused",
+			Status: "active", MustChangePassword: 0, CreatedAt: now, UpdatedAt: now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if roleID > 0 {
+			if err := q.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: u.ID, RoleID: roleID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cookie, _ := makeSession(t, db, cfg, name)
+		insertTaskRow(t, db, "task-"+name, u.ID, name, "succeeded", name+" 的任务", now)
+		insertTaskRow(t, db, "task-"+name+"-run", u.ID, name, "running", name+" 运行中任务", now+1)
+		return cookie
+	}
+
+	none := createUser("tasknone", 0)
+	readOnlyRole := seedRole(t, db, "task-readonly-role", []string{rbac.PermTasksRead})
+	readOnly := createUser("taskreader", readOnlyRole)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if rec := request(h, http.MethodGet, "/admin/tasks", nil, none, "", false); rec.Code != http.StatusForbidden {
+		t.Fatalf("no permission GET /admin/tasks = %d, want 403", rec.Code)
+	}
+
+	page := request(h, http.MethodGet, "/admin/tasks", nil, readOnly, "", false)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "taskreader 的任务") {
+		t.Fatalf("readonly list status=%d body=%s", page.Code, page.Body.String())
+	}
+	if strings.Contains(page.Body.String(), "/delete\"") || strings.Contains(page.Body.String(), "/cancel\"") {
+		t.Fatal("readonly task list must not render cancel/delete forms")
+	}
+	detail := request(h, http.MethodGet, "/admin/tasks/task-taskreader", nil, readOnly, "", false)
+	if detail.Code != http.StatusOK || strings.Contains(detail.Body.String(), "删除任务") {
+		t.Fatalf("readonly detail status=%d body=%s", detail.Code, detail.Body.String())
+	}
+
+	_, csrf := makeSession(t, db, cfg, "taskreader")
+	form := strings.NewReader(url.Values{"_csrf": {csrf}}.Encode())
+	if rec := request(h, http.MethodPost, "/admin/tasks/task-taskreader-run/delete", form, readOnly, csrf, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("readonly delete = %d, want 403", rec.Code)
+	}
+	form = strings.NewReader(url.Values{"_csrf": {csrf}}.Encode())
+	if rec := request(h, http.MethodPost, "/admin/tasks/task-taskreader-run/cancel", form, readOnly, csrf, false); rec.Code != http.StatusForbidden {
+		t.Fatalf("readonly cancel = %d, want 403", rec.Code)
 	}
 }
 

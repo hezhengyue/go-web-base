@@ -34,6 +34,15 @@ func newTestDB(t *testing.T) *sql.DB {
 	if _, err := db.Exec(up); err != nil {
 		t.Fatalf("apply migration: %v", err)
 	}
+	rawIP, err := os.ReadFile(filepath.Join("..", "..", "db", "migrations", "00008_task_center_client_ip.sql"))
+	if err != nil {
+		t.Fatalf("read client_ip migration: %v", err)
+	}
+	upIP := strings.Split(string(rawIP), "-- +goose Down")[0]
+	upIP = strings.ReplaceAll(upIP, "-- +goose Up", "")
+	if _, err := db.Exec(upIP); err != nil {
+		t.Fatalf("apply client_ip migration: %v", err)
+	}
 	return db
 }
 
@@ -122,6 +131,23 @@ func submit(t *testing.T, m *Manager, req StartRequest, run RunFunc) Snapshot {
 
 func baseReq(owner int64, key string) StartRequest {
 	return StartRequest{Module: "demo", Type: "demo-task", Title: "演示任务", OwnerID: owner, OwnerName: "tester", Total: 10, IdempotencyKey: key}
+}
+
+func TestStartRequestPersistsClientIP(t *testing.T) {
+	db := newTestDB(t)
+	runner := newTestRunner()
+	defer runner.Stop()
+	m := newTestManager(t, db, runner, Options{})
+	req := baseReq(1, "client-ip")
+	req.ClientIP = "  10.0.0.8  "
+	snap := submit(t, m, req, func(ctx context.Context, h *Handle) error { return nil })
+	if snap.ClientIP != "10.0.0.8" {
+		t.Fatalf("submitted client ip = %q, want 10.0.0.8", snap.ClientIP)
+	}
+	snap = waitStatus(t, m, snap.ID, 1, StatusSucceeded)
+	if snap.ClientIP != "10.0.0.8" {
+		t.Fatalf("persisted client ip = %q, want 10.0.0.8", snap.ClientIP)
+	}
 }
 
 func TestStatusTransitionsTerminalProtectionAndEvents(t *testing.T) {

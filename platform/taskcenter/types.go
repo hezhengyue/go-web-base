@@ -144,6 +144,7 @@ type Snapshot struct {
 	Title             string     `json:"title,omitempty"`
 	OwnerID           int64      `json:"owner_id,omitempty"`
 	OwnerName         string     `json:"owner_name,omitempty"`
+	ClientIP          string     `json:"client_ip,omitempty"`
 	Status            Status     `json:"status"`
 	Total             int        `json:"total"`
 	Done              int        `json:"done"`
@@ -197,6 +198,7 @@ type StartRequest struct {
 	Title          string
 	OwnerID        int64
 	OwnerName      string
+	ClientIP       string
 	Total          int
 	IdempotencyKey string
 }

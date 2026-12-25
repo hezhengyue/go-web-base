@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-const taskColumns = `id, module, task_type, title, owner_id, owner_name, status,
+const taskColumns = `id, module, task_type, title, owner_id, owner_name, client_ip, status,
 	total, done, stats, errors, error_total, message, cancel_reason,
 	created_at, updated_at, started_at, finished_at, cancel_requested_at`
 
@@ -86,11 +86,11 @@ func (s *store) create(ctx context.Context, req StartRequest, maxRunning int, no
 	}
 	nowUnix := now.Unix()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO task_center_tasks
-		(id, module, task_type, title, owner_id, owner_name, status,
+		(id, module, task_type, title, owner_id, owner_name, client_ip, status,
 		 total, done, stats, errors, error_total, idempotency_key,
 		 message, cancel_reason, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '[]', '[]', 0, ?, '', '', ?, ?)`,
-		id, req.Module, req.Type, req.Title, req.OwnerID, req.OwnerName, string(StatusQueued),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '[]', '[]', 0, ?, '', '', ?, ?)`,
+		id, req.Module, req.Type, req.Title, req.OwnerID, req.OwnerName, req.ClientIP, string(StatusQueued),
 		req.Total, req.IdempotencyKey, nowUnix, nowUnix,
 	); err != nil {
 		return Snapshot{}, false, fmt.Errorf("insert task: %w", err)
@@ -746,7 +746,7 @@ func scanSnapshot(row interface{ Scan(...any) error }) (Snapshot, error) {
 	var started, finished, cancelReq sql.NullInt64
 	if err := row.Scan(
 		&snap.ID, &snap.Module, &snap.Type, &snap.Title,
-		&snap.OwnerID, &snap.OwnerName, &status,
+		&snap.OwnerID, &snap.OwnerName, &snap.ClientIP, &status,
 		&snap.Total, &snap.Done, &statsJSON, &errorsJSON, &snap.ErrorTotal,
 		&snap.Message, &snap.CancelReason,
 		&created, &updated, &started, &finished, &cancelReq,
