@@ -26,8 +26,8 @@ func TestListToolbarOrder(t *testing.T) {
 	if !(export < filter && filter < columns) {
 		t.Fatalf("toolbar order export=%d filter=%d columns=%d, want 导出 → 筛选 → 显示列", export, filter, columns)
 	}
-	if strings.Contains(body, "placeholder=") {
-		t.Fatal("search input should not render placeholder text")
+	if !strings.Contains(body, `placeholder="搜索"`) {
+		t.Fatal("search input should render the fixed placeholder 搜索")
 	}
 	for _, want := range []string{
 		`data-ui-popover-trigger`, `id="audit-filter-panel"`, `id="audit-columns-panel"`,

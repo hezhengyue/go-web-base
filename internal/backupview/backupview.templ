@@ -71,13 +71,13 @@ templ backupTableRows(files []FileView, csrf string) {
 
 templ restoreCard() {
 	<h2>恢复</h2>
-	<p class="muted">恢复不提供页面按钮，必须停服务后手工操作。ZIP 里的目录是 <code>db/</code>、<code>media/</code>、<code>certs/</code>，不是 <code>data/db/</code>；不要直接把 ZIP 解压到应用根目录。</p>
+	<p class="muted">必须停服务后手工恢复，ZIP 里的 <code>db/</code>、<code>media/</code>、<code>certs/</code> 对应 <code>data/</code> 目录。</p>
 	<ol class="muted">
 		<li>停止服务（Windows 服务管理器 / Linux systemd）。</li>
-		<li>把当前整个 <code>data/</code> 另存到应用目录外，保留回滚副本。</li>
-		<li>整体移走旧的 <code>data/db/</code>（必须包含 <code>goweb.db-wal</code>、<code>goweb.db-shm</code>、<code>goweb.db-journal</code>），并整体移走旧的 <code>data/media/</code>、<code>data/certs/</code>；不要只覆盖 <code>goweb.db</code> 或同名文件。</li>
-		<li>把 ZIP 解压到临时目录，再将 <code>db/</code>、<code>media/</code>、<code>certs/</code> 复制到 <code>&lt;AppDir&gt;/data/</code> 下；<code>manifest.json</code> 忽略。</li>
-		<li>检查 <code>data/</code> 目录权限（Windows LocalService / Linux goweb 可写），并确认 <code>.env</code> 的 <code>APP_ENV</code>、<code>ADDR</code>、<code>TLS_MODE</code> 与当前环境一致。</li>
+		<li>把当前整个 <code>data/</code> 另存到应用目录外。</li>
+		<li>移走旧的 <code>data/db/</code>（含 <code>goweb.db-wal</code>、<code>goweb.db-shm</code>、<code>goweb.db-journal</code>）、<code>data/media/</code>、<code>data/certs/</code>。</li>
+		<li>把 ZIP 解压到临时目录，将 <code>db/</code>、<code>media/</code>、<code>certs/</code> 复制到 <code>&lt;AppDir&gt;/data/</code>。</li>
+		<li>确认 <code>data/</code> 目录权限，以及 <code>.env</code> 的 <code>APP_ENV</code>、<code>ADDR</code>、<code>TLS_MODE</code> 与当前环境一致。</li>
 		<li>启动服务，验证登录、站点图片和 TLS 证书。</li>
 	</ol>
 }

@@ -53,10 +53,11 @@ type PopoverProps struct {
 	Body  templ.Component
 }
 
+// ListSearchProps 是列表工具栏搜索框的参数。占位文字固定为「搜索」，
+// 不开放给调用方自定义。
 type ListSearchProps struct {
-	Target      string
-	Placeholder string
-	Label       string
+	Target string
+	Label  string
 }
 
 type ListToolbarProps struct {
