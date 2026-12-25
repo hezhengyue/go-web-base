@@ -3,6 +3,7 @@ package tests
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -46,17 +47,6 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	}
 	jobID := strings.TrimPrefix(loc, "/admin/backups?job=")
 
-	jobPage := request(h, http.MethodGet, loc, nil, cookie, "", false)
-	if jobPage.Code != http.StatusOK || !strings.Contains(jobPage.Body.String(), "data-task-progress") {
-		t.Fatalf("backup job page status=%d body=%s", jobPage.Code, jobPage.Body.String())
-	}
-	if !strings.Contains(jobPage.Body.String(), "/admin/backups/state?job=") {
-		t.Fatal("backup job page is missing the state URL used by task-progress.js")
-	}
-	if !strings.Contains(jobPage.Body.String(), "data-task-reload-on-finish") {
-		t.Fatal("backup job page should reload after a successful backup")
-	}
-
 	deadline := time.Now().Add(20 * time.Second)
 	var snap jobs.Snapshot
 	for {
@@ -77,6 +67,17 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	}
 	if snap.Status != jobs.StatusSucceeded {
 		t.Fatalf("backup job status=%s errors=%+v", snap.Status, snap.Errors)
+	}
+	// 已完成的备份直接看列表即可，不再展示没有后续操作的进度卡和 0 MB 统计。
+	jobPage := request(h, http.MethodGet, loc, nil, cookie, "", false)
+	if jobPage.Code != http.StatusOK {
+		t.Fatalf("completed backup page status=%d body=%s", jobPage.Code, jobPage.Body.String())
+	}
+	if strings.Contains(jobPage.Body.String(), "data-task-progress") {
+		t.Fatal("completed backup page should not render the finished progress card")
+	}
+	if strings.Contains(jobPage.Body.String(), "体积(MB)") || strings.Contains(jobPage.Body.String(), "文件数") {
+		t.Fatal("backup page should not render the old truncated size stats")
 	}
 	if got := latestAuditOutcome(t, db, "backup", "backup"); got != "success" {
 		t.Fatalf("backup create audit outcome=%q, want success", got)
@@ -136,6 +137,65 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	}
 	if got := latestAuditOutcome(t, db, "backup", "delete"); got != "success" {
 		t.Fatalf("backup delete audit outcome=%q, want success", got)
+	}
+}
+
+// 备份列表必须分页，避免备份积累后页面无限变长。
+func TestBackupListPagination(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, _ := makeSession(t, db, cfg, "admin")
+
+	dir := filepath.Join(cfg.DataDir, "backups")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 25; i++ {
+		name := fmt.Sprintf("backup-20260101-0000%02d.zip", i)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("PK\x03\x04"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page1 := request(h, http.MethodGet, "/admin/backups", nil, cookie, "", false)
+	if page1.Code != http.StatusOK {
+		t.Fatalf("page 1 status=%d body=%s", page1.Code, page1.Body.String())
+	}
+	body1 := page1.Body.String()
+	if got := strings.Count(body1, "data-ui-row"); got != 10 {
+		t.Fatalf("page 1 rows=%d, want 10", got)
+	}
+	if !strings.Contains(body1, "ui-pagination") || !strings.Contains(body1, "共 <strong>25</strong> 条") {
+		t.Fatal("backup page is missing pagination with total count")
+	}
+	if !strings.Contains(body1, "page=2") || !strings.Contains(body1, "page_size=10") {
+		t.Fatal("backup pagination is missing page/page_size links")
+	}
+
+	page2 := request(h, http.MethodGet, "/admin/backups?page=2&page_size=10", nil, cookie, "", false)
+	if page2.Code != http.StatusOK {
+		t.Fatalf("page 2 status=%d", page2.Code)
+	}
+	body2 := page2.Body.String()
+	if got := strings.Count(body2, "data-ui-row"); got != 10 {
+		t.Fatalf("page 2 rows=%d, want 10", got)
+	}
+	if body1 == body2 {
+		t.Fatal("page 2 returned the same rows as page 1")
+	}
+
+	page3 := request(h, http.MethodGet, "/admin/backups?page=3&page_size=10", nil, cookie, "", false)
+	if got := strings.Count(page3.Body.String(), "data-ui-row"); got != 5 {
+		t.Fatalf("page 3 rows=%d, want 5", got)
+	}
+
+	large := request(h, http.MethodGet, "/admin/backups?page_size=100", nil, cookie, "", false)
+	if got := strings.Count(large.Body.String(), "data-ui-row"); got != 25 {
+		t.Fatalf("page_size=100 rows=%d, want 25", got)
 	}
 }
 

@@ -34,6 +34,21 @@ import (
 
 const moduleName = "backup"
 
+const defaultBackupPageSize = 10
+
+func parseBackupPageSize(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return defaultBackupPageSize
+	}
+	switch n {
+	case 10, 20, 50, 100:
+		return n
+	default:
+		return defaultBackupPageSize
+	}
+}
+
 // 备份下载可能远大于普通页面，不能沿用 http.Server 的 40 秒绝对写超时。
 // 这里按文件大小给一个独立的写截止时间：至少留出基础时间，按最低可接受
 // 吞吐量估算，并设置上限，避免慢连接无限占用。实际下载开始时通过
@@ -114,11 +129,15 @@ type FileView struct {
 
 // PageData is the whole page input.
 type PageData struct {
-	CSRF    string
-	Token   string
-	Job     *components.TaskProgressProps
-	Files   []FileView
-	Message string
+	CSRF       string
+	Token      string
+	Job        *components.TaskProgressProps
+	Files      []FileView
+	Message    string
+	Page       int
+	PageSize   int
+	TotalPages int
+	Total      int
 }
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
@@ -126,16 +145,20 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	var job *components.TaskProgressProps
 	if id := r.URL.Query().Get("job"); id != "" && h.tasks != nil {
 		if snap, err := h.tasks.Get(r.Context(), id, s.UserID); err == nil && snap.Module == moduleName {
-			job = &components.TaskProgressProps{
-				Title:          "创建备份",
-				TaskID:         snap.ID,
-				StateURL:       "/admin/backups/state?job=" + url.QueryEscape(snap.ID),
-				Initial:        taskview.ToSnapshot(snap),
-				ReloadOnFinish: true,
-				Hint:           "备份文件写入 data/backups；完成后本页会自动刷新，可在下方下载。",
-				CancelURL: "/admin/tasks/" + url.PathEscape(snap.ID) + "/cancel?next=" +
-					url.QueryEscape("/admin/backups?job="+url.QueryEscape(snap.ID)),
-				CancelCSRF: s.CSRF,
+			// 成功的备份任务已经写进列表，不再渲染没有后续操作的“已完成”进度卡；
+			// 运行中、排队中和失败的任务仍展示进度、取消按钮或错误明细。
+			if snap.Status != taskcenter.StatusSucceeded {
+				job = &components.TaskProgressProps{
+					Title:          "创建备份",
+					TaskID:         snap.ID,
+					StateURL:       "/admin/backups/state?job=" + url.QueryEscape(snap.ID),
+					Initial:        taskview.ToSnapshot(snap),
+					ReloadOnFinish: true,
+					Hint:           "备份文件写入 data/backups；完成后本页会自动刷新，可在下方下载。",
+					CancelURL: "/admin/tasks/" + url.PathEscape(snap.ID) + "/cancel?next=" +
+						url.QueryEscape("/admin/backups?job="+url.QueryEscape(snap.ID)),
+					CancelCSRF: s.CSRF,
+				}
 			}
 		}
 	}
@@ -146,6 +169,19 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("list backups", "error", err)
 		httpx.Error(w, r, http.StatusInternalServerError, "读取备份列表失败")
 		return
+	}
+	total := len(files)
+	pageSize := parseBackupPageSize(r.URL.Query().Get("page_size"))
+	totalPages := (total + pageSize - 1) / pageSize
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	page := components.ParsePage(r.URL.Query().Get("page"), totalPages)
+	if total > 0 {
+		start, end := components.PageRange(page, pageSize, total)
+		files = files[start-1 : end]
+	} else {
+		files = nil
 	}
 	views := make([]FileView, 0, len(files))
 	for _, f := range files {
@@ -160,7 +196,16 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, r, http.StatusInternalServerError, "服务器内部错误，请稍后重试")
 		return
 	}
-	data := PageData{CSRF: s.CSRF, Token: token, Job: job, Files: views}
+	data := PageData{
+		CSRF:       s.CSRF,
+		Token:      token,
+		Job:        job,
+		Files:      views,
+		Page:       page,
+		PageSize:   pageSize,
+		TotalPages: totalPages,
+		Total:      total,
+	}
 	if err := httpx.RenderOr500(w, r, http.StatusOK, applayout.Page("备份", r.URL.Path, s, Page(data))); err != nil {
 		h.log.Error("render backup page", "error", err)
 	}
@@ -235,12 +280,9 @@ func (h *Handler) run(ctx context.Context, handle *taskcenter.Handle, ownerID in
 			retErr = fmt.Errorf("备份任务异常终止：%v", rec)
 		}
 	}()
-	var files int
-	var bytes int64
+	// 备份大小已在列表的“大小”列展示；这里不再放会被截断成 0 MB 的统计项。
 	file, err := h.store.Create(ctx, h.db, func(done, total int, written int64) {
 		_ = handle.Progress(done)
-		files = done
-		bytes = written
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -253,10 +295,6 @@ func (h *Handler) run(ctx context.Context, handle *taskcenter.Handle, ownerID in
 		h.log.Error("create backup", "job", handle.ID(), "error", err)
 		return fmt.Errorf("创建备份失败：%w", err)
 	}
-	_ = handle.SetStats([]taskcenter.Stat{
-		{Key: "files", Label: "文件数", Value: files},
-		{Key: "bytes", Label: "体积(MB)", Value: int(bytes / (1 << 20))},
-	})
 	// 备份文件已经落盘成功，审计失败不能把任务改成失败；把这条警告挂到
 	// 成功任务下，页面能看到“备份成功但审计缺失”，后台日志保留具体错误。
 	if h.rec != nil {
