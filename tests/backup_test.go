@@ -29,8 +29,11 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 	cookie, csrf := makeSession(t, db, cfg, "admin")
 
 	page := request(h, http.MethodGet, "/admin/backups", nil, cookie, "", false)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "创建备份") {
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "立即备份") {
 		t.Fatalf("backup page status=%d body=%s", page.Code, page.Body.String())
+	}
+	if strings.Contains(page.Body.String(), "在后台生成 ZIP") || strings.Contains(page.Body.String(), "不会覆盖或自动清理旧备份") {
+		t.Fatal("backup page should keep only the backup button without explanatory paragraphs")
 	}
 	if !strings.Contains(page.Body.String(), "task-progress.js") {
 		t.Fatal("backup page does not load task-progress.js; the job card cannot poll")

@@ -59,13 +59,10 @@ templ backupPagination(data PageData) {
 }
 
 templ createBackupBody(csrf string, token string) {
-	<h2>创建备份</h2>
-	<p class="muted">在后台生成 ZIP，写入 data/backups；可以离开本页，任务会继续执行。备份目录为 data/backups；ZIP 内含 db/、media/、certs/ 与 manifest.json。</p>
-	<p class="muted">每次备份都是完整快照，不会覆盖或自动清理旧备份；备份数量越多占用空间越大，请按需删除旧备份。</p>
 	<form method="post" action="/admin/backups">
 		<input type="hidden" name="_csrf" value={ csrf }/>
 		<input type="hidden" name="token" value={ token }/>
-		<p><button type="submit" class="ui-btn ui-btn--primary">立即备份</button></p>
+		<button type="submit" class="ui-btn ui-btn--primary">立即备份</button>
 	</form>
 }
 
