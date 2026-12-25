@@ -665,36 +665,34 @@ templ recentLoginRows(logins []store.ListRecentLoginsByActorRow) {
 	}
 }
 
-// RoleList 是角色总览。按 roles:read / roles:write 控制查看和编辑入口；
+// RoleList 是角色总览。整个角色与权限模块仅超级管理员可访问；
 // 内置 admin 显示「全部」且不提供编辑入口。
-templ RoleList(roles []store.Role, perms map[int64][]string, canWrite bool) {
+templ RoleList(roles []store.Role, perms map[int64][]string) {
 	<div class="ui-toolbar">
 		<div class="ui-toolbar-left">
-			@roleListActions(canWrite)
+			@roleListActions()
 		</div>
 	</div>
 	@components.Card(components.CardProps{
 		Class: "ui-list-card",
-		Body:  roleListBody(roles, perms, canWrite),
+		Body:  roleListBody(roles, perms),
 	})
 }
 
-templ roleListBody(roles []store.Role, perms map[int64][]string, canWrite bool) {
+templ roleListBody(roles []store.Role, perms map[int64][]string) {
 	@components.DataTable(components.DataTableProps{
 		ID:          "roles",
 		ColumnCount: 4,
 		Head:        roleTableHead(),
-		Rows:        roleTableRows(roles, perms, canWrite),
+		Rows:        roleTableRows(roles, perms),
 		Empty:       len(roles) == 0,
 		EmptyContent: components.EmptyState(components.EmptyStateProps{Title: "还没有角色", Compact: true}),
 	})
 }
 
-templ roleListActions(canWrite bool) {
+templ roleListActions() {
 	<div class="actions">
-		if canWrite {
-			<a class="ui-btn ui-btn--primary" href="/admin/roles/new">新建角色</a>
-		}
+		<a class="ui-btn ui-btn--primary" href="/admin/roles/new">新建角色</a>
 		<a class="ui-btn ui-btn--secondary" href="/admin/users">去用户管理分配角色</a>
 	</div>
 }
@@ -703,7 +701,7 @@ templ roleTableHead() {
 	<tr><th>角色名称</th><th>权限</th><th>说明</th><th>操作</th></tr>
 }
 
-templ roleTableRows(roles []store.Role, perms map[int64][]string, canWrite bool) {
+templ roleTableRows(roles []store.Role, perms map[int64][]string) {
 	for _, role := range roles {
 		<tr data-ui-row>
 			<td class="nowrap">{ role.Name }</td>
@@ -721,13 +719,7 @@ templ roleTableRows(roles []store.Role, perms map[int64][]string, canWrite bool)
 				}
 			</td>
 			<td>{ role.Description }</td>
-			<td class="nowrap">
-				if canWrite {
-					<a class="ui-link-btn" href={ templpkg.URL(rolePath(role.ID)) }>编辑</a>
-				} else {
-					<a class="ui-link-btn" href={ templpkg.URL(rolePath(role.ID)) }>查看</a>
-				}
-			</td>
+			<td class="nowrap"><a class="ui-link-btn" href={ templpkg.URL(rolePath(role.ID)) }>编辑</a></td>
 		</tr>
 	}
 }
@@ -802,18 +794,16 @@ templ roleNewFields(modules []rbac.Module) {
 		<input id="description" name="description" type="text" autocomplete="off"/>
 	</div>
 	<h2>模块权限</h2>
-	<p class="hint ui-field-hint">拥有「角色与权限：管理」的账号可以配置角色；非超级管理员只能授出自己已有的权限点。</p>
+	<p class="hint ui-field-hint">角色与权限的配置只有超级管理员可以修改。</p>
 	@permissionGrid(modules, nil, false)
 }
 
-// RoleEdit 同时承担「查看」和「编辑」。内置 admin 角色或无 roles:write 时只读展示。
-templ RoleEdit(csrf string, role store.Role, assigned []string, modules []rbac.Module, inUse int64, message string, canWrite bool) {
+// RoleEdit 同时承担「查看」和「编辑」。内置 admin 角色只读展示全部权限。
+templ RoleEdit(csrf string, role store.Role, assigned []string, modules []rbac.Module, inUse int64, message string) {
 	<div class="page-mid">
 		@components.PageHeader(components.PageHeaderProps{Title: role.Name})
 		if rbac.IsSystemRole(role.Code) {
 			<p class="notice">超级管理员角色受保护：自动拥有代码中注册的全部权限，不能改名、改权限或删除。</p>
-		} else if !canWrite {
-			<p class="notice">当前账号只有「角色与权限」只读权限，不能修改角色。</p>
 		}
 		@components.Card(components.CardProps{
 			Body: components.FormLayout(components.FormLayoutProps{
@@ -824,11 +814,11 @@ templ RoleEdit(csrf string, role store.Role, assigned []string, modules []rbac.M
 				CSRFName:   "_csrf",
 				CSRFValue:  csrf,
 				Errors:     message,
-				Body:       roleEditFields(role, assigned, modules, rbac.IsSystemRole(role.Code) || !canWrite),
+				Body:       roleEditFields(role, assigned, modules, rbac.IsSystemRole(role.Code)),
 			}),
 		})
-		@roleEditFooter(role, inUse, canWrite)
-		if canWrite && !rbac.IsSystemRole(role.Code) {
+		@roleEditFooter(role, inUse)
+		if !rbac.IsSystemRole(role.Code) {
 			@roleDeleteForm(csrf, role.ID)
 		}
 	</div>
@@ -848,8 +838,8 @@ templ roleEditFields(role store.Role, assigned []string, modules []rbac.Module, 
 	@permissionGrid(modules, assigned, disabled)
 }
 
-templ roleEditFooter(role store.Role, inUse int64, canWrite bool) {
-	if rbac.IsSystemRole(role.Code) || !canWrite {
+templ roleEditFooter(role store.Role, inUse int64) {
+	if rbac.IsSystemRole(role.Code) {
 		@components.FormFooter(components.FormFooterProps{
 			CancelHref: "/admin/roles",
 		})

@@ -139,7 +139,6 @@ type PageData struct {
 	PageSize   int
 	TotalPages int
 	Total      int
-	CanWrite   bool
 }
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +208,6 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		PageSize:   pageSize,
 		TotalPages: totalPages,
 		Total:      total,
-		CanWrite:   s.HasPermission(rbac.PermBackupWrite),
 	}
 	if err := httpx.RenderOr500(w, r, http.StatusOK, applayout.Page("备份", r.URL.Path, s, Page(data))); err != nil {
 		h.log.Error("render backup page", "error", err)

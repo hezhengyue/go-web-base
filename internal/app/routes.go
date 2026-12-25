@@ -84,14 +84,14 @@ func businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, ba
 		{Pattern: "GET /admin/users/{id}/roles/dialog", Guard: guardPermission, Permission: rbac.PermUsersWrite, Module: usersRoutes},
 		{Pattern: "POST /admin/users/{id}/roles", Guard: guardPermission, Permission: rbac.PermUsersWrite, Module: usersRoutes},
 
-		// 角色与权限：roles:read 查看角色与权限定义，roles:write 新建/修改/删除；
-		// 非超级管理员的服务层授权范围由 roles_service 按 Covers 限制。
-		{Pattern: "GET /admin/roles", Guard: guardPermission, Permission: rbac.PermRolesRead, Module: usersRoutes},
-		{Pattern: "GET /admin/roles/new", Guard: guardPermission, Permission: rbac.PermRolesWrite, Module: usersRoutes},
-		{Pattern: "POST /admin/roles", Guard: guardPermission, Permission: rbac.PermRolesWrite, Module: usersRoutes},
-		{Pattern: "GET /admin/roles/{id}", Guard: guardPermission, Permission: rbac.PermRolesRead, Module: usersRoutes},
-		{Pattern: "POST /admin/roles/{id}", Guard: guardPermission, Permission: rbac.PermRolesWrite, Module: usersRoutes},
-		{Pattern: "POST /admin/roles/{id}/delete", Guard: guardPermission, Permission: rbac.PermRolesWrite, Module: usersRoutes},
+		// 角色与权限属于最高信任级别：整个模块只允许超级管理员访问。
+		// 普通账号管理用户时通过 users:write 分配已有角色，并受 Covers 检查。
+		{Pattern: "GET /admin/roles", Guard: guardAdmin, Module: usersRoutes},
+		{Pattern: "GET /admin/roles/new", Guard: guardAdmin, Module: usersRoutes},
+		{Pattern: "POST /admin/roles", Guard: guardAdmin, Module: usersRoutes},
+		{Pattern: "GET /admin/roles/{id}", Guard: guardAdmin, Module: usersRoutes},
+		{Pattern: "POST /admin/roles/{id}", Guard: guardAdmin, Module: usersRoutes},
+		{Pattern: "POST /admin/roles/{id}/delete", Guard: guardAdmin, Module: usersRoutes},
 
 		{Pattern: "GET /admin/audit", Guard: guardPermission, Permission: rbac.PermAuditRead, Module: auditRoutes},
 		{Pattern: "GET /admin/audit/export", Guard: guardPermission, Permission: rbac.PermAuditRead, Module: auditRoutes},
@@ -102,21 +102,21 @@ func businessRouteTable(authRoutes, usersRoutes, settingsRoutes, auditRoutes, ba
 		{Pattern: "POST /admin/settings/reset", Guard: guardPermission, Permission: rbac.PermSettingsWrite, Module: settingsRoutes},
 		{Pattern: "POST /admin/settings/mail/test", Guard: guardPermission, Permission: rbac.PermSettingsWrite, Module: settingsRoutes},
 
-		// 备份含全站数据库与证书：只读可查看/下载，管理才能创建/删除。
-		{Pattern: "GET /admin/backups", Guard: guardPermission, Permission: rbac.PermBackupRead, Module: backupRoutes},
-		{Pattern: "POST /admin/backups", Guard: guardPermission, Permission: rbac.PermBackupWrite, Module: backupRoutes},
-		{Pattern: "GET /admin/backups/state", Guard: guardPermission, Permission: rbac.PermBackupRead, Module: backupRoutes},
-		{Pattern: "GET /admin/backups/{name}/download", Guard: guardPermission, Permission: rbac.PermBackupRead, Module: backupRoutes},
-		{Pattern: "POST /admin/backups/{name}/delete", Guard: guardPermission, Permission: rbac.PermBackupWrite, Module: backupRoutes},
+		// 备份含全站数据库与证书：属于最高信任级别，只允许超级管理员访问，
+		// 不进入可分配权限目录。
+		{Pattern: "GET /admin/backups", Guard: guardAdmin, Module: backupRoutes},
+		{Pattern: "POST /admin/backups", Guard: guardAdmin, Module: backupRoutes},
+		{Pattern: "GET /admin/backups/state", Guard: guardAdmin, Module: backupRoutes},
+		{Pattern: "GET /admin/backups/{name}/download", Guard: guardAdmin, Module: backupRoutes},
+		{Pattern: "POST /admin/backups/{name}/delete", Guard: guardAdmin, Module: backupRoutes},
 
-		// 任务中心：只读可查看自己的任务，管理才能取消/删除；
-		// 归属校验仍在任务中心服务层按当前登录用户执行。
+		// 任务中心：只读可查看任务（普通用户仅自己的，超级管理员可查看全部），
+		// 取消只能操作自己的任务；任务记录不做人工物理删除，由保留期自动清理。
 		{Pattern: "GET /admin/tasks", Guard: guardPermission, Permission: rbac.PermTasksRead, Module: tasksRoutes},
 		{Pattern: "GET /admin/tasks/{id}", Guard: guardPermission, Permission: rbac.PermTasksRead, Module: tasksRoutes},
 		{Pattern: "GET /admin/tasks/{id}/state", Guard: guardPermission, Permission: rbac.PermTasksRead, Module: tasksRoutes},
 		{Pattern: "GET /admin/tasks/{id}/events", Guard: guardPermission, Permission: rbac.PermTasksRead, Module: tasksRoutes},
 		{Pattern: "POST /admin/tasks/{id}/cancel", Guard: guardPermission, Permission: rbac.PermTasksWrite, Module: tasksRoutes},
-		{Pattern: "POST /admin/tasks/{id}/delete", Guard: guardPermission, Permission: rbac.PermTasksWrite, Module: tasksRoutes},
 	}
 	for _, r := range extra {
 		g := guardKind(r.Guard)

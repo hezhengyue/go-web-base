@@ -693,8 +693,9 @@ func newHandler(cfg config.Config, db *sql.DB, log *slog.Logger, workers *worker
 	if err != nil {
 		return nil, err
 	}
-	// 备份是系统级数据导出：只允许超级管理员，不新增权限点。数据库快照
-	// 用 VACUUM INTO，媒体与证书从 data/ 暂存，备份目录本身不递归打包。
+	// 备份是系统级数据导出：只允许超级管理员（路由 guardAdmin），不进入
+	// 可分配权限目录。数据库快照用 VACUUM INTO，媒体与证书从 data/ 暂存，
+	// 备份目录本身不递归打包。
 	backupH := backupview.New(backup.NewStore(cfg.DataDir, mediaCoord), db, rec, taskMgr, workers, log)
 	if opts.BackupOpener != nil {
 		backupH = backupH.WithOpener(opts.BackupOpener)

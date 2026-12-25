@@ -29,10 +29,11 @@ type RoleInput struct {
 
 // CreateRoleTx 在一个事务里写入角色、权限授权和审计记录。
 //
-// 调用者必须持有 roles:write；非超级管理员只能授出自己已拥有的权限点，
-// 由 ensureRoleGrantScope 逐项校验，避免通过新建角色提权。
+// 角色与权限的定义属于系统最高信任级别配置，只允许超级管理员操作：
+// 能改角色权限的人就可能给自己造一个全权限角色。普通管理员通过 SetRoleTx
+// 分配已有角色，并受 Covers 范围限制。
 func CreateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger, in RoleInput) (int64, error) {
-	if !in.Actor.Can(rbac.PermRolesWrite) {
+	if !in.Actor.IsAdmin() {
 		return 0, ErrForbidden
 	}
 	name := strings.TrimSpace(in.Name)
@@ -46,9 +47,6 @@ func CreateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	perms, err := rbac.ValidatePermissions(in.Permissions)
 	if err != nil {
 		return 0, fmt.Errorf("%w：%v", ErrInvalidInput, err)
-	}
-	if err := ensureRoleGrantScope(in.Actor, perms); err != nil {
-		return 0, err
 	}
 	// 名称唯一：先给一个可读的错误，再由数据库唯一索引兜底并发。
 	if err := ensureRoleNameFree(ctx, q, name, 0); err != nil {
@@ -97,7 +95,7 @@ func CreateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 // 删除，需先解除分配）。内置 admin 角色不允许修改。
 func UpdateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 	roleID int64, in RoleInput) error {
-	if !in.Actor.Can(rbac.PermRolesWrite) {
+	if !in.Actor.IsAdmin() {
 		return ErrForbidden
 	}
 	name := strings.TrimSpace(in.Name)
@@ -129,20 +127,11 @@ func UpdateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	if rbac.IsSystemRole(role.Code) {
 		return ErrSystemRole
 	}
-	if !in.Actor.IsAdmin() && role.Code == in.Actor.Role {
-		return ErrForbidden
-	}
 	if name != role.Name {
 		return ErrRoleNameImmutable
 	}
 	before, err := rolePermissions(ctx, qt, roleID)
 	if err != nil {
-		return err
-	}
-	if err := ensureRoleGrantScope(in.Actor, before); err != nil {
-		return err
-	}
-	if err := ensureRoleGrantScope(in.Actor, perms); err != nil {
 		return err
 	}
 	if err := qt.UpdateRole(ctx, store.UpdateRoleParams{
@@ -174,7 +163,7 @@ func UpdateRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 // DeleteRoleTx 删除角色。仍在被账号使用的角色不允许删除，必须先解除分配。
 func DeleteRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.Logger,
 	roleID int64, actor Actor) error {
-	if !actor.Can(rbac.PermRolesWrite) {
+	if !actor.IsAdmin() {
 		return ErrForbidden
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -192,16 +181,6 @@ func DeleteRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 	}
 	if rbac.IsSystemRole(role.Code) {
 		return ErrSystemRole
-	}
-	if !actor.IsAdmin() && role.Code == actor.Role {
-		return ErrForbidden
-	}
-	current, err := rolePermissions(ctx, qt, roleID)
-	if err != nil {
-		return err
-	}
-	if err := ensureRoleGrantScope(actor, current); err != nil {
-		return err
 	}
 	inUse, err := qt.CountRoleUsers(ctx, roleID)
 	if err != nil {
@@ -226,14 +205,6 @@ func DeleteRoleTx(ctx context.Context, db *sql.DB, q *store.Queries, log *slog.L
 		return fmt.Errorf("audit delete role: %w", err)
 	}
 	return tx.Commit()
-}
-
-// ensureRoleGrantScope 保证非超级管理员只能授出自己已经拥有的权限点。
-func ensureRoleGrantScope(actor Actor, perms []string) error {
-	if actor.IsAdmin() || rbac.Covers(actor.Permissions, perms) {
-		return nil
-	}
-	return ErrGrantScope
 }
 
 func grantPermissions(ctx context.Context, qt *store.Queries, roleID int64, codes []string) error {

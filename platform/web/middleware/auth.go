@@ -127,8 +127,9 @@ func isSafeMethod(m string) bool {
 // RequireAdmin 只放行登录且持有内置超级管理员角色的账号。
 //
 // 角色与权限的定义属于系统安全配置：能改角色权限的人就能给自己造一个全
-// 权限角色，所以这里不给普通管理员任何入口，也不注册 roles:write 之类的
-// 权限点。普通管理员只能在用户管理里分配"现有的、不高于自己"的角色。
+// 权限角色；系统备份包含数据库、媒体与证书，属于同一信任级别。所以这里不
+// 给普通管理员任何入口，也不注册 roles:write、backup:write 之类的权限点。
+// 普通管理员只能在用户管理里分配"现有的、不高于自己"的角色。
 func RequireAdmin(sm *session.Manager, rec *audit.Recorder) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

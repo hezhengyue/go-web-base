@@ -164,6 +164,10 @@ func (s *store) list(ctx context.Context, f ListFilter, now time.Time) ([]Snapsh
 		where = append(where, "owner_id = ?")
 		args = append(args, f.OwnerID)
 	}
+	if owner := strings.TrimSpace(f.OwnerName); owner != "" {
+		where = append(where, `owner_name LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+escapeLike(owner)+"%")
+	}
 	if f.Module != "" {
 		where = append(where, "module = ?")
 		args = append(args, f.Module)
@@ -233,6 +237,25 @@ func (s *store) events(ctx context.Context, id string, ownerID int64) ([]Event, 
 	if err != nil {
 		return nil, err
 	}
+	return s.eventsByID(ctx, id)
+}
+
+// eventsAny 是管理员只读视图使用的事件查询：不校验 owner，只能用于读取，
+// 取消/删除等写操作仍必须走带 ownerID 校验的方法。
+func (s *store) eventsAny(ctx context.Context, id string) ([]Event, error) {
+	var exists int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM task_center_tasks WHERE id = ?`, id).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.eventsByID(ctx, id)
+}
+
+func (s *store) eventsByID(ctx context.Context, id string) ([]Event, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, task_id, event_type, stage, message, created_at
 		 FROM task_center_events WHERE task_id = ? ORDER BY id ASC`, id)

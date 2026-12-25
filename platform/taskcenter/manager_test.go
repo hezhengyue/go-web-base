@@ -592,6 +592,33 @@ func TestListFilterOwnershipSearchPagination(t *testing.T) {
 	if total != 2 || len(items) != 1 || items[0].ID != a.ID {
 		t.Fatalf("pagination = %+v total=%d", items, total)
 	}
+	if _, err := db.Exec(`UPDATE task_center_tasks SET owner_name = 'alice' WHERE id = ?`, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE task_center_tasks SET owner_name = 'bob' WHERE id = ?`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	items, total, _ = m.List(context.Background(), ListFilter{OwnerName: "ali"})
+	if total != 1 || len(items) != 1 || items[0].ID != b.ID {
+		t.Fatalf("owner name filter = %+v total=%d", items, total)
+	}
+	// 管理员只读接口可以跨用户查看，但不放宽取消/删除的所有权校验。
+	if _, err := m.Get(context.Background(), c.ID, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner Get = %v, want ErrNotFound", err)
+	}
+	snapAny, err := m.GetAny(context.Background(), c.ID)
+	if err != nil || snapAny.OwnerID != 2 {
+		t.Fatalf("GetAny = %+v, %v", snapAny, err)
+	}
+	if events, err := m.EventsAny(context.Background(), c.ID); err != nil || len(events) == 0 {
+		t.Fatalf("EventsAny = %v, %v", events, err)
+	}
+	if _, err := m.RequestCancel(context.Background(), c.ID, 1, "越权取消"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner RequestCancel = %v, want ErrNotFound", err)
+	}
+	if err := m.Delete(context.Background(), c.ID, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner Delete = %v, want ErrNotFound", err)
+	}
 	if _, _, err := m.List(context.Background(), ListFilter{Status: "bogus"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("invalid status filter = %v, want ErrInvalid", err)
 	}

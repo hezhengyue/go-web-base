@@ -267,8 +267,14 @@ func (m *Manager) Get(ctx context.Context, id string, ownerID int64) (Snapshot, 
 	return m.store.get(ctx, id, ownerID, "")
 }
 
+// GetAny 按 ID 查询任意用户的任务快照，仅供超级管理员全局只读视图使用。
+// 只读方法，不参与取消、删除等写操作的归属校验。
+func (m *Manager) GetAny(ctx context.Context, id string) (Snapshot, error) {
+	return m.store.getByID(ctx, id)
+}
+
 // List 返回任务历史与总数。调用方必须自行决定 OwnerID 过滤范围：普通页面
-// 总是传入当前登录用户 ID，避免看到别人的任务。
+// 总是传入当前登录用户 ID，避免看到别人的任务；超级管理员全局视图可留空。
 func (m *Manager) List(ctx context.Context, filter ListFilter) ([]Snapshot, int, error) {
 	return m.store.list(ctx, filter, m.now())
 }
@@ -276,6 +282,11 @@ func (m *Manager) List(ctx context.Context, filter ListFilter) ([]Snapshot, int,
 // Events 返回任务的全部阶段事件（按时间顺序）。所有权校验与 Get 一致。
 func (m *Manager) Events(ctx context.Context, id string, ownerID int64) ([]Event, error) {
 	return m.store.events(ctx, id, ownerID)
+}
+
+// EventsAny 返回任意用户任务的全部阶段事件，仅供超级管理员全局只读视图使用。
+func (m *Manager) EventsAny(ctx context.Context, id string) ([]Event, error) {
+	return m.store.eventsAny(ctx, id)
 }
 
 // Delete 删除一个已进入终态的任务，并级联清理它的事件；非终态返回 ErrActive。

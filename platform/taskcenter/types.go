@@ -206,13 +206,14 @@ type StartRequest struct {
 // ListFilter 是任务历史查询条件。OwnerID > 0 时只返回该用户的任务；
 // 传 0 表示不按用户过滤（仅供受控的管理/运维代码使用）。
 type ListFilter struct {
-	OwnerID int64
-	Module  string
-	Type    string
-	Status  Status
-	Query   string
-	Limit   int
-	Offset  int
+	OwnerID   int64
+	OwnerName string
+	Module    string
+	Type      string
+	Status    Status
+	Query     string
+	Limit     int
+	Offset    int
 }
 
 // Options 配置任务中心。零值可用，缺省项按默认常量补齐。

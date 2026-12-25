@@ -15,11 +15,9 @@ templ Page(data PageData) {
 	})
 	@components.Errors(data.Message)
 
-	if data.CanWrite {
-		<div class="ui-page-actions">
-			@createBackupBody(data.CSRF, data.Token)
-		</div>
-	}
+	<div class="ui-page-actions">
+		@createBackupBody(data.CSRF, data.Token)
+	</div>
 
 	if data.Job != nil {
 		@components.TaskProgress(*data.Job)
@@ -42,7 +40,7 @@ templ backupListBody(data PageData) {
 		ID:          "backups",
 		ColumnCount: 4,
 		Head:        backupTableHead(),
-		Rows:        backupTableRows(data.Files, data.CSRF, data.CanWrite),
+		Rows:        backupTableRows(data.Files, data.CSRF),
 	})
 	@components.ListFooter(components.ListFooterProps{
 		Right: backupPagination(data),
@@ -72,7 +70,7 @@ templ backupTableHead() {
 	<tr><th>文件</th><th>时间</th><th>大小</th><th>操作</th></tr>
 }
 
-templ backupTableRows(files []FileView, csrf string, canWrite bool) {
+templ backupTableRows(files []FileView, csrf string) {
 	for _, f := range files {
 		<tr data-ui-row>
 			<td>{ f.Name }</td>
@@ -81,12 +79,10 @@ templ backupTableRows(files []FileView, csrf string, canWrite bool) {
 			<td>
 				<div class="actions">
 					<a class="ui-btn ui-btn--secondary" href={ "/admin/backups/" + f.Name + "/download" }>下载</a>
-					if canWrite {
-						<form method="post" action={ "/admin/backups/" + f.Name + "/delete" } data-confirm={ "确认删除备份“" + f.Name + "”？删除后无法恢复。" } data-confirm-tone="danger">
-							<input type="hidden" name="_csrf" value={ csrf }/>
-							<button type="submit" class="ui-btn ui-btn--danger">删除</button>
-						</form>
-					}
+					<form method="post" action={ "/admin/backups/" + f.Name + "/delete" } data-confirm={ "确认删除备份“" + f.Name + "”？删除后无法恢复。" } data-confirm-tone="danger">
+						<input type="hidden" name="_csrf" value={ csrf }/>
+						<button type="submit" class="ui-btn ui-btn--danger">删除</button>
+					</form>
 				</div>
 			</td>
 		</tr>

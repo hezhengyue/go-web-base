@@ -26,18 +26,14 @@ const (
 )
 
 // 权限点常量。模块级：只读 + 管理（管理包含只读）。
-// 非超级管理员要拿到 roles:write，必须自身已拥有 roles:write，且授出的
-// 角色权限不能超出自己的权限集合；服务层会逐项校验，避免提权。
+// 角色与权限、系统备份属于最高信任级别，仅超级管理员可用，不进入可分配
+// 权限目录；普通账号通过 users:write 分配已有角色，并受 Covers 范围检查。
 const (
 	PermUsersRead     = "users:read"
 	PermUsersWrite    = "users:write"
-	PermRolesRead     = "roles:read"
-	PermRolesWrite    = "roles:write"
 	PermAuditRead     = "audit:read"
 	PermSettingsRead  = "settings:read"
 	PermSettingsWrite = "settings:write"
-	PermBackupRead    = "backup:read"
-	PermBackupWrite   = "backup:write"
 	PermTasksRead     = "tasks:read"
 	PermTasksWrite    = "tasks:write"
 )
@@ -76,10 +72,6 @@ var coreModules = []Module{
 		{Code: PermUsersRead, Label: "只读"},
 		{Code: PermUsersWrite, Label: "管理（含只读）"},
 	}},
-	{Key: "roles", Label: "角色与权限", Permissions: []Permission{
-		{Code: PermRolesRead, Label: "只读"},
-		{Code: PermRolesWrite, Label: "管理（含只读）"},
-	}},
 	// 审计日志只有只读：记录型数据不允许普通用户修改、伪造或删除。
 	{Key: "audit", Label: "审计日志", Permissions: []Permission{
 		{Code: PermAuditRead, Label: "只读"},
@@ -87,10 +79,6 @@ var coreModules = []Module{
 	{Key: "settings", Label: "系统设置", Permissions: []Permission{
 		{Code: PermSettingsRead, Label: "只读"},
 		{Code: PermSettingsWrite, Label: "管理（含只读）"},
-	}},
-	{Key: "backup", Label: "备份", Permissions: []Permission{
-		{Code: PermBackupRead, Label: "只读"},
-		{Code: PermBackupWrite, Label: "管理（含只读）"},
 	}},
 	{Key: "tasks", Label: "任务中心", Permissions: []Permission{
 		{Code: PermTasksRead, Label: "只读"},

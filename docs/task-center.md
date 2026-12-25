@@ -30,14 +30,16 @@ snap, created, err := mgr.Submit(ctx, taskcenter.StartRequest{
 })
 
 snap, _ = mgr.Get(ctx, id, ownerID)
-items, total, _ := mgr.List(ctx, taskcenter.ListFilter{OwnerID: ownerID, Status: taskcenter.StatusFailed, Query: "导入", Limit: 20, Offset: 0})
+items, total, _ := mgr.List(ctx, taskcenter.ListFilter{OwnerID: ownerID, OwnerName: "alice", Type: "backup", Status: taskcenter.StatusFailed, Query: "导入", Limit: 20, Offset: 0})
 events, _ := mgr.Events(ctx, id, ownerID)
+// 超级管理员全局只读视图：GetAny / EventsAny 不校验 owner，仅用于读取
+snapAny, _ := mgr.GetAny(ctx, id)
+eventsAny, _ := mgr.EventsAny(ctx, id)
 _, _ = mgr.RequestCancel(ctx, id, ownerID, "用户取消任务")
-_ = mgr.Delete(ctx, id, ownerID)
 deleted, _ := mgr.PurgeExpired(ctx)
 ```
 
-- 归属：`Get` / `Events` / `RequestCancel` / `Delete` 都按 `OwnerID` 校验，非本人或不存在统一返回 `ErrNotFound`。
+- 归属：`Get` / `Events` / `RequestCancel` / `Delete` 都按 `OwnerID` 校验，非本人或不存在统一返回 `ErrNotFound`。`GetAny` / `EventsAny` 仅供超级管理员只读查看，不参与取消/删除等写操作。
 - 来源 IP：`StartRequest.ClientIP` 随任务落库（为空时页面显示 `—`），由调用方从请求上下文 `ctxutil.ClientIP` 传入；Base 的用户导入与系统备份任务已接入。
 - 幂等：`Module + OwnerID + IdempotencyKey` 在保留期内只对应一个任务；空 key 每次新建。
 - 并发上限：默认同时非终态任务 `MaxRunning=8`，超出返回 `ErrTooManyRunning`。
@@ -78,13 +80,13 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 - 用户导入 `internal/users`：`Submit` 幂等键 `import:<token>`，保留逐行错误、统计、邮件未知结果与回滚语义；取消按钮指向导入进度页。
 - 系统备份 `internal/backupview`：`Submit` 幂等键 `backup:<token>`，保留单任务锁与审计语义；取消按钮指向备份页。
 - 任务中心页面 `internal/tasksview`：
-  - `GET /admin/tasks`：只显示当前登录用户自己的任务，支持搜索、状态筛选、分页、显示列，展示操作者与来源 IP；
-  - `GET /admin/tasks/{id}`：任务详情与阶段事件（含来源 IP）；
+  - `GET /admin/tasks`：普通用户只显示自己的任务；超级管理员默认显示全部任务，可切换「全部任务 / 我的任务」并按操作者、任务状态、任务类型筛选；展示操作者与来源 IP；
+  - `GET /admin/tasks/{id}`：任务详情与阶段事件（含来源 IP）；普通用户仅本人，超级管理员可只读查看他人任务；
   - `GET /admin/tasks/{id}/state`：`TaskSnapshot` JSON（`Cache-Control: no-store`）；
   - `GET /admin/tasks/{id}/events`：事件 JSON；
-  - `POST /admin/tasks/{id}/cancel`：请求取消（CSRF、归属校验、`next` 仅允许 `/admin/` 站内路径）；
-  - `POST /admin/tasks/{id}/delete`：删除终态任务并级联清理事件。
-- 路由守卫在 `internal/app/routes.go` 统一声明：查看使用 `tasks:read`，取消/删除使用 `tasks:write`；归属仍由服务层按当前登录用户校验。备份页/导入页只有具备 `tasks:write` 时才显示请求取消按钮。
+  - `POST /admin/tasks/{id}/cancel`：请求取消（CSRF、归属校验，只能取消自己的任务；`next` 仅允许 `/admin/` 站内路径）。
+- 任务记录不提供人工物理删除入口，由终态保留期自动清理；`platform/taskcenter` 的 `Delete` 仅作为底层 API 保留。
+- 路由守卫在 `internal/app/routes.go` 统一声明：查看使用 `tasks:read`，取消使用 `tasks:write`；取消的归属仍由服务层按当前登录用户校验。备份页/导入页只有具备 `tasks:write` 时才显示请求取消按钮。
 
 ## 测试记录（2026-12-25 实际执行）
 

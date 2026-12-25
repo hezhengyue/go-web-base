@@ -139,8 +139,8 @@ func defaultDash(v string) string {
 templ List(v ListView) {
 	@components.FilterBar(components.FilterBarProps{
 		Action: "/admin/tasks",
-		Left:   taskListLeft(),
-		Fields: taskListFilters(v.Q, v.Status, v.PageSize),
+		Left:   taskListLeft(v),
+		Fields: taskListFilters(v),
 	})
 	@components.Card(components.CardProps{
 		Class: "ui-list-card",
@@ -148,25 +148,33 @@ templ List(v ListView) {
 	})
 }
 
-templ taskListLeft() {
-	<div class="ui-toolbar-left"></div>
+templ taskListLeft(v ListView) {
+	<div class="ui-toolbar-left">
+		if v.IsAdmin {
+			<a class={ "ui-btn " + map[bool]string{true: "ui-btn--primary", false: "ui-btn--secondary"}[v.Scope == "all"] } href={ templpkg.URL(v.ScopeAllURL) }>全部任务</a>
+			<a class={ "ui-btn " + map[bool]string{true: "ui-btn--primary", false: "ui-btn--secondary"}[v.Scope == "mine"] } href={ templpkg.URL(v.ScopeMineURL) }>我的任务</a>
+		}
+	</div>
 }
 
-templ taskListFilters(q, status string, pageSize int) {
+templ taskListFilters(v ListView) {
 	<input
 		type="search"
 		name="q"
-		value={ q }
+		value={ v.Q }
 		placeholder="搜索"
-		aria-label="搜索任务标题、模块或任务 ID"
+		aria-label="搜索任务标题、模块、任务类型或任务 ID"
 		autocomplete="off"
 	/>
-	<input type="hidden" name="page_size" value={ strconv.Itoa(pageSize) }/>
+	<input type="hidden" name="page_size" value={ strconv.Itoa(v.PageSize) }/>
+	if v.IsAdmin {
+		<input type="hidden" name="scope" value={ v.Scope }/>
+	}
 	@components.Popover(components.PopoverProps{
 		ID:    "tasks-filter-panel",
 		Label: "筛选",
 		Title: "筛选任务",
-		Body:  taskStatusFilter(status),
+		Body:  taskStatusFilter(v),
 	})
 	@components.Popover(components.PopoverProps{
 		ID:    "tasks-columns-panel",
@@ -176,23 +184,33 @@ templ taskListFilters(q, status string, pageSize int) {
 	})
 }
 
-templ taskStatusFilter(status string) {
+templ taskStatusFilter(v ListView) {
 	<div class="ui-popover-title">筛选条件</div>
+	if v.IsAdmin {
+		<div class="ui-popover-field">
+			<label for="tasks-owner-filter">操作者</label>
+			<input id="tasks-owner-filter" type="text" name="owner" value={ v.Owner } placeholder="按操作者筛选" autocomplete="off"/>
+		</div>
+	}
+	<div class="ui-popover-field">
+		<label for="tasks-type-filter">任务类型</label>
+		<input id="tasks-type-filter" type="text" name="type" value={ v.Type } placeholder="例如 backup、import" autocomplete="off"/>
+	</div>
 	<div class="ui-popover-field">
 		<label for="tasks-status-filter">任务状态</label>
 		<select id="tasks-status-filter" name="status">
-			<option value="" selected?={ status == "" }>全部状态</option>
-			<option value="queued" selected?={ status == "queued" }>排队中</option>
-			<option value="running" selected?={ status == "running" }>进行中</option>
-			<option value="cancel_requested" selected?={ status == "cancel_requested" }>正在取消</option>
-			<option value="succeeded" selected?={ status == "succeeded" }>已完成</option>
-			<option value="failed" selected?={ status == "failed" }>失败</option>
-			<option value="cancelled" selected?={ status == "cancelled" }>已取消</option>
-			<option value="interrupted" selected?={ status == "interrupted" }>已中断</option>
+			<option value="" selected?={ v.Status == "" }>全部状态</option>
+			<option value="queued" selected?={ v.Status == "queued" }>排队中</option>
+			<option value="running" selected?={ v.Status == "running" }>进行中</option>
+			<option value="cancel_requested" selected?={ v.Status == "cancel_requested" }>正在取消</option>
+			<option value="succeeded" selected?={ v.Status == "succeeded" }>已完成</option>
+			<option value="failed" selected?={ v.Status == "failed" }>失败</option>
+			<option value="cancelled" selected?={ v.Status == "cancelled" }>已取消</option>
+			<option value="interrupted" selected?={ v.Status == "interrupted" }>已中断</option>
 		</select>
 	</div>
 	<div class="ui-popover-actions">
-		<a class="ui-btn ui-btn--secondary" href="/admin/tasks">重置</a>
+		<a class="ui-btn ui-btn--secondary" href={ templpkg.URL(v.ResetHref) }>重置</a>
 		<button type="submit" class="ui-btn ui-btn--primary">确定</button>
 	</div>
 }
@@ -260,17 +278,11 @@ templ taskTableRows(v ListView) {
 			<td data-col="actions">
 				<div class="ui-row-actions">
 					<a class="ui-link-btn" href={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID)) }>查看</a>
-					if v.CanWrite && t.Status.CanCancel() {
+					if v.CanWrite && t.OwnerID == v.CurrentUserID && t.Status.CanCancel() {
 						<form method="post" action={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID) + "/cancel") } data-confirm="确认取消这个任务？已处理的结果不会回滚。" data-confirm-tone="danger">
 							<input type="hidden" name="_csrf" value={ v.CSRF }/>
 							<input type="hidden" name="next" value={ v.Next }/>
 							<button type="submit" class="ui-link-btn">取消</button>
-						</form>
-					}
-					if v.CanWrite && t.Status.Terminal() {
-						<form method="post" action={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID) + "/delete") } data-confirm="确认删除这个任务记录？事件也会一并清理。" data-confirm-tone="danger">
-							<input type="hidden" name="_csrf" value={ v.CSRF }/>
-							<button type="submit" class="ui-link-btn ui-link-btn--danger">删除</button>
 						</form>
 					}
 				</div>
@@ -314,12 +326,6 @@ templ Detail(v DetailView) {
 
 templ detailActions(v DetailView) {
 	<a class="ui-btn ui-btn--secondary" href="/admin/tasks">返回列表</a>
-	if v.CanWrite && v.Task.Status.Terminal() {
-		<form method="post" action={ templpkg.URL(v.DeleteURL) } data-confirm="确认删除这个任务记录？事件也会一并清理。" data-confirm-tone="danger">
-			<input type="hidden" name="_csrf" value={ v.CSRF }/>
-			<button type="submit" class="ui-btn ui-btn--secondary">删除任务</button>
-		</form>
-	}
 }
 
 templ detailInfo(v DetailView) {
