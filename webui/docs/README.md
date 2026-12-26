@@ -503,7 +503,7 @@ go test ./...
 
 ### 7.3 Playwright 浏览器用例
 
-`webui/preview/e2e/preview.spec.js` 共 23 条用例（原有 16 条，其中含 4 条 FormFooter 用例；标准页面 7 条，其中本轮新增无障碍、圆角、短页/留白 3 条），与 `e2e/base-pages.spec.js` 3 条合计 26 条，覆盖：
+`webui/preview/e2e/preview.spec.js` 共 23 条用例（原有 16 条，其中含 4 条 FormFooter 用例；标准页面 7 条，其中新增无障碍、圆角、短页/留白 3 条），与 `e2e/base-pages.spec.js` 7 条合计 30 条，覆盖：
 
 1. 全选、半选、禁用行、已选计数、确认弹窗、提交后 Toast；
 2. 批量操作保留提交按钮的 name/value；
@@ -529,11 +529,15 @@ go test ./...
 22. 普通卡片与列表卡片在桌面（9px）和移动端（10px）使用相同圆角；
 23. 标准短页面不产生额外文档滚动，移动端列表页与详情页 `.wrap` 底部内边距一致（28px）。
 
-`e2e/base-pages.spec.js` 共 3 条用例，由 `tests/uitestserver` 启动隔离的真实 Base 实例（固定测试管理员、预置 25 个备份文件），覆盖：
+`e2e/base-pages.spec.js` 共 7 条用例，由 `tests/uitestserver` 启动隔离的真实 Base 实例（固定测试管理员、预置 25 个备份文件、一个测试角色/用户与三条测试任务），覆盖：
 
 24. 备份页：公共 `.ui-toolbar/.ui-toolbar-left` 顶部操作区、无额外包装卡片、`DataTable` 列表卡片、`ListFooter` 批量与分页、行内 `.ui-link-btn`/`.ui-link-btn--danger`、删除确认弹窗；
 25. 系统设置页冻结回归：`.settings-shell`、分组卡片圆角、`.settings-savebar` 底部 12px 吸底、保存按钮尺寸、桌面/移动端无横向溢出；
-26. 用户、任务、备份页：390/375/320px 下 `.wrap` 底部内边距为 28px（`ListFooter` 不再额外增加留白）且无横向溢出；桌面短列表页无额外滚动；普通卡片与列表卡片圆角一致。
+26. 角色管理页：列表工具栏、新建/编辑表单 `FormSection` + `FormField` + `.ui-form-grid`、权限矩阵 `ColumnCount`/列数/行属性、只读系统角色、新建提交（HTMX）、删除按钮禁用状态与移动端无横向溢出；
+27. 用户管理页：新建/编辑表单字段与 `FormFooter`、新用户真实提交与编辑保存、重置密码/修改角色弹窗的 `aria-labelledby`、`DialogProps.Actions` 位于 Body 外、通过 `form` 属性关联并完成提交；
+28. 任务中心：单一工具栏容器、列表即时搜索与 `data-ui-filter-text`、详情“基本信息/阶段事件”卡片、事件表、空事件 `EmptyState`、长任务标题/错误文本在 1440/390/375/320px 下不横向溢出；
+29. 个人中心与审计日志：个人中心字段 `FormField` + 卡片外 `FormFooter`、审计列表即时搜索与数据行属性、移动端无横向溢出；
+30. 用户、任务、备份页：390/375/320px 下 `.wrap` 底部内边距为 28px（`ListFooter` 不再额外增加留白）且无横向溢出；桌面短列表页无额外滚动；普通卡片与列表卡片圆角一致。
 
 运行方式（需要 Node，首次先在 `webui/preview` 执行 `npm ci`；`webServer` 会自动启动预览站和真实 Base 测试服务，默认使用 Playwright 自带 Chromium）：
 

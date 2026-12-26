@@ -485,10 +485,17 @@ func TestImportJobPageRendersSnapshotValues(t *testing.T) {
 		t.Fatalf("job page = %d", page.Code)
 	}
 	body := page.Body.String()
-	for _, want := range []string{"已完成", "1 / 1", "已开通", "<strong>1</strong>"} {
+	for _, want := range []string{
+		"已完成", "1 / 1", "已开通", "<strong>1</strong>",
+		`class="page-mid"`, `class="ui-form-footer"`, `href="/admin/users/import"`,
+		">再导入一个文件</a>", "返回用户列表",
+	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("job page missing %q in initial render", want)
 		}
+	}
+	if strings.Contains(body, `class="narrow-lg"`) {
+		t.Fatal("job page should use .page-mid rather than legacy .narrow-lg")
 	}
 }
 

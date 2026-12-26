@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	templpkg "github.com/a-h/templ"
 
-	"github.com/hezhengyue/go-web-base/platform/web/taskview"
 	"github.com/hezhengyue/go-web-base/platform/taskcenter"
+	"github.com/hezhengyue/go-web-base/platform/web/taskview"
 	"github.com/hezhengyue/go-web-base/webui/components"
 )
 
@@ -129,6 +130,12 @@ func eventTypeLabel(kind string) string {
 	}
 }
 
+func taskFilterText(t taskcenter.Snapshot) string {
+	return strings.Join([]string{
+		taskTitle(t), taskSub(t), statusText(t), progressSummary(t), ownerLabel(t), t.ClientIP, t.ID,
+	}, " ")
+}
+
 func defaultDash(v string) string {
 	if v == "" {
 		return "—"
@@ -149,12 +156,10 @@ templ List(v ListView) {
 }
 
 templ taskListLeft(v ListView) {
-	<div class="ui-toolbar-left">
-		if v.IsAdmin {
-			<a class={ "ui-btn " + map[bool]string{true: "ui-btn--primary", false: "ui-btn--secondary"}[v.Scope == "all"] } href={ templpkg.URL(v.ScopeAllURL) }>全部任务</a>
-			<a class={ "ui-btn " + map[bool]string{true: "ui-btn--primary", false: "ui-btn--secondary"}[v.Scope == "mine"] } href={ templpkg.URL(v.ScopeMineURL) }>我的任务</a>
-		}
-	</div>
+	if v.IsAdmin {
+		<a class={ "ui-btn " + map[bool]string{true: "ui-btn--primary", false: "ui-btn--secondary"}[v.Scope == "all"] } href={ templpkg.URL(v.ScopeAllURL) }>全部任务</a>
+		<a class={ "ui-btn " + map[bool]string{true: "ui-btn--primary", false: "ui-btn--secondary"}[v.Scope == "mine"] } href={ templpkg.URL(v.ScopeMineURL) }>我的任务</a>
+	}
 }
 
 templ taskListFilters(v ListView) {
@@ -163,6 +168,7 @@ templ taskListFilters(v ListView) {
 		name="q"
 		value={ v.Q }
 		placeholder="搜索"
+		data-ui-list-search="tasks"
 		aria-label="搜索任务标题、模块、任务类型或任务 ID"
 		autocomplete="off"
 	/>
@@ -262,7 +268,7 @@ templ taskTableHead() {
 
 templ taskTableRows(v ListView) {
 	for _, t := range v.Items {
-		<tr>
+		<tr data-ui-row data-ui-filter-text={ taskFilterText(t) }>
 			<td data-col="task">
 				<a href={ templpkg.URL("/admin/tasks/" + url.PathEscape(t.ID)) }>{ taskTitle(t) }</a>
 				<div class="muted task-sub">{ taskSub(t) }</div>
@@ -328,6 +334,11 @@ templ Detail(v DetailView) {
 }
 
 templ detailInfo(v DetailView) {
+	<div class="task-detail-head">
+		<div class="ui-list-toolbar-main">
+			<h2>基本信息</h2>
+		</div>
+	</div>
 	<table class="kv">
 		<tr><th>任务 ID</th><td><code class="detail">{ v.Task.ID }</code></td></tr>
 		<tr><th>模块 / 类型</th><td>{ v.Task.Module } / { v.Task.Type }</td></tr>
@@ -342,10 +353,10 @@ templ detailInfo(v DetailView) {
 			<tr><th>请求取消时间</th><td>{ formatOptTime(v.Task.CancelRequestedAt) }</td></tr>
 		}
 		if v.Task.CancelReason != "" {
-			<tr><th>取消原因</th><td>{ v.Task.CancelReason }</td></tr>
+			<tr><th>取消原因</th><td><span class="detail">{ v.Task.CancelReason }</span></td></tr>
 		}
 		if v.Task.Message != "" {
-			<tr><th>结果说明</th><td>{ v.Task.Message }</td></tr>
+			<tr><th>结果说明</th><td><span class="detail">{ v.Task.Message }</span></td></tr>
 		}
 	</table>
 }
@@ -358,7 +369,11 @@ templ detailEvents(v DetailView) {
 		</div>
 	</div>
 	if len(v.Events) == 0 {
-		<p class="muted task-detail-empty">暂无事件</p>
+		@components.EmptyState(components.EmptyStateProps{
+			Title:       "暂无事件",
+			Description: "任务执行过程中产生的阶段事件会显示在这里。",
+			Compact:     true,
+		})
 	} else {
 		<div class="ui-table-wrap">
 			<table class="ui-table">
@@ -367,11 +382,11 @@ templ detailEvents(v DetailView) {
 				</thead>
 				<tbody>
 					for _, ev := range v.Events {
-						<tr>
+						<tr data-ui-row>
 							<td>{ formatTime(ev.CreatedAt) }</td>
 							<td>{ eventTypeLabel(ev.Type) }</td>
 							<td>{ defaultDash(ev.Stage) }</td>
-							<td>{ defaultDash(ev.Message) }</td>
+							<td><span class="detail">{ defaultDash(ev.Message) }</span></td>
 						</tr>
 					}
 				</tbody>

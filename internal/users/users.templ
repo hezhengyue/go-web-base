@@ -7,9 +7,9 @@ import (
 	"time"
 
 	templpkg "github.com/a-h/templ"
+	"github.com/hezhengyue/go-web-base/internal/store"
 	"github.com/hezhengyue/go-web-base/platform/rbac"
 	"github.com/hezhengyue/go-web-base/platform/security"
-	"github.com/hezhengyue/go-web-base/internal/store"
 	"github.com/hezhengyue/go-web-base/webui/components"
 )
 
@@ -103,11 +103,11 @@ templ listCard(rows []store.ListUsersFilteredRow, csrf string, q string, status 
 templ listBatchActions(csrf, q, status string, pageSize, page int, canWrite bool) {
 	if canWrite {
 		@components.BatchSelect(components.BatchSelectProps{
-			ID:        "users-batch",
-			Action:    "/admin/users/batch",
-			CSRFName:  "_csrf",
-			CSRFValue: csrf,
-			Unit:      "条",
+			ID:               "users-batch",
+			Action:           "/admin/users/batch",
+			CSRFName:         "_csrf",
+			CSRFValue:        csrf,
+			Unit:             "条",
 			ForbiddenMessage: "所选账号包含超级管理员，不能批量操作",
 			Hidden: []components.HiddenInput{
 				{Name: "q", Value: q},
@@ -153,6 +153,7 @@ templ listFilters(q, status string, pageSize int) {
 		name="q"
 		value={ q }
 		placeholder="搜索"
+		data-ui-list-search="users"
 		aria-label="搜索用户名、显示名、邮箱"
 		autocomplete="off"
 	/>
@@ -227,7 +228,7 @@ templ userTableHead(canWrite bool) {
 
 templ userTableRows(rows []store.ListUsersFilteredRow, csrf string, q string, status string, pageSize int, page int, canWrite bool, selfID int64) {
 	for _, row := range rows {
-		<tr data-ui-row data-ui-batch-forbidden?={ holdsAdminRole(row.RoleCodes) }>
+		<tr data-ui-row data-ui-batch-forbidden?={ holdsAdminRole(row.RoleCodes) } data-ui-filter-text={ row.Username + " " + row.DisplayName + " " + row.Email + " " + row.RoleNames + " " + statusLabel(row.Status) }>
 			if canWrite {
 				<td class="ui-check-col">
 					@components.RowSelect(components.RowSelectProps{
@@ -258,11 +259,11 @@ templ userTableRows(rows []store.ListUsersFilteredRow, csrf string, q string, st
 				<span class="ui-status-inline">
 					if row.Status == "active" {
 						<span class="ui-status-icon ui-status-icon--active" aria-hidden="true">
-							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 8"/></svg>
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 8"></path></svg>
 						</span>
 					} else {
 						<span class="ui-status-icon ui-status-icon--disabled" aria-hidden="true">
-							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"></path></svg>
 						</span>
 					}
 					<span>{ statusLabel(row.Status) }</span>
@@ -316,22 +317,22 @@ templ userTableRows(rows []store.ListUsersFilteredRow, csrf string, q string, st
 // NewUser 建号时可以一次性选一个角色。超级管理员角色只对超级管理员出现在
 // 下拉里，服务端还会再校验一次权限范围。
 templ NewUser(csrf string, roles []store.Role, message string) {
-	<div class="narrow">
+	<div class="page-mid">
 		@components.PageHeader(components.PageHeaderProps{Title: "新建用户"})
 		@components.Card(components.CardProps{
 			Body: components.FormLayout(components.FormLayoutProps{
-				ID:         "user-form",
-				Action:     "/admin/users",
-				HXPost:     "/admin/users",
-				HXTarget:   "#form-errors",
-				CSRFName:   "_csrf",
-				CSRFValue:  csrf,
-				Errors:     message,
-				Body:       newUserFields(roles),
+				ID:        "user-form",
+				Action:    "/admin/users",
+				HXPost:    "/admin/users",
+				HXTarget:  "#form-errors",
+				CSRFName:  "_csrf",
+				CSRFValue: csrf,
+				Errors:    message,
+				Body:      newUserFields(roles),
 			}),
 		})
 		@components.FormFooter(components.FormFooterProps{
-			Form: "user-form",
+			Form:  "user-form",
 			Title: "账号创建", Hint: "创建后可在用户列表中调整角色、状态和密码。",
 			SubmitLabel: "创建", CancelHref: "/admin/users",
 		})
@@ -339,59 +340,84 @@ templ NewUser(csrf string, roles []store.Role, message string) {
 }
 
 templ newUserFields(roles []store.Role) {
-	<div class="field ui-field">
-		<label for="username">用户名</label>
-		<input id="username" name="username" type="text" autocomplete="off" required/>
-		<p class="hint ui-field-hint">2-64 个字符，可用汉字、字母、数字、点、下划线和连字符；不支持空格和全角字符。区分大小写。</p>
+	@components.FormSection(components.FormSectionProps{
+		Title: "账号信息",
+		Body:  newUserFormBody(roles),
+	})
+}
+
+templ newUserFormBody(roles []store.Role) {
+	<div class="ui-form-grid">
+		@components.FormField(components.FormFieldProps{
+			Label: "用户名", For: "username", Required: true,
+			Hint:    "2-64 个字符，可用汉字、字母、数字、点、下划线和连字符；不支持空格和全角字符。区分大小写。",
+			Control: newUsernameInput(),
+		})
+		@components.FormField(components.FormFieldProps{
+			Label: "显示名", For: "display_name", Required: true,
+			Control: displayNameInput(""),
+		})
+		@components.FormField(components.FormFieldProps{
+			Label: "邮箱", For: "email", Optional: true,
+			Hint:    "用于接收账号通知。批量导入时必填，初始密码只通过邮箱发送。",
+			Control: emailInput(""),
+		})
+		@components.FormField(components.FormFieldProps{
+			Label: "初始密码", For: "password", Required: true,
+			Hint:    security.PasswordPolicyHint(),
+			Control: newPasswordInput(),
+		})
+		@mustChangeCheckbox(true, "首次登录必须修改密码", "默认勾选：初始密码作为临时密码，登录后必须先改密；取消勾选则直接作为长期密码。")
+		@components.FormField(components.FormFieldProps{
+			Label: "角色", For: "role",
+			Hint:    "一个账号只对应一个角色，建好后也可以在列表里调整。",
+			Control: newRoleSelect(roles),
+		})
 	</div>
-	<div class="field ui-field">
-		<label for="display_name">显示名</label>
-		<input id="display_name" name="display_name" type="text" autocomplete="off" required/>
-	</div>
-	<div class="field ui-field">
-		<label for="email">邮箱（可选）</label>
-		<input id="email" name="email" type="email" autocomplete="off" placeholder="name@example.com"/>
-		<p class="hint ui-field-hint">用于接收账号通知。批量导入时必填，初始密码只通过邮箱发送。</p>
-	</div>
-	<div class="field ui-field">
-		<label for="password">初始密码</label>
-		<input id="password" name="password" type="password" autocomplete="new-password" maxlength="32" required/>
-		<p class="hint ui-field-hint">{ security.PasswordPolicyHint() }</p>
-	</div>
+}
+
+templ newUsernameInput() {
+	<input id="username" name="username" type="text" autocomplete="off" required/>
+}
+
+templ newPasswordInput() {
+	<input id="password" name="password" type="password" autocomplete="new-password" maxlength="32" required/>
+}
+
+templ newRoleSelect(roles []store.Role) {
+	<select id="role" name="role_id">
+		<option value="">暂不分配</option>
+		for _, role := range roles {
+			<option value={ strconv.FormatInt(role.ID, 10) }>{ role.Name }</option>
+		}
+	</select>
+}
+
+templ mustChangeCheckbox(checked bool, label string, hint string) {
 	<div class="field ui-field ui-field--full">
-		<label class="check"><input type="checkbox" name="must_change" value="1" checked/> 首次登录必须修改密码</label>
-		<p class="hint ui-field-hint">默认勾选：初始密码作为临时密码，登录后必须先改密；取消勾选则直接作为长期密码。</p>
-	</div>
-	<div class="field ui-field">
-		<label for="role">角色</label>
-		<select id="role" name="role_id">
-			<option value="">暂不分配</option>
-			for _, role := range roles {
-				<option value={ strconv.FormatInt(role.ID, 10) }>{ role.Name }</option>
-			}
-		</select>
-		<p class="hint ui-field-hint">一个账号只对应一个角色，建好后也可以在列表里调整。</p>
+		<label class="check"><input type="checkbox" name="must_change" value="1" checked?={ checked }/> { label }</label>
+		<p class="hint ui-field-hint">{ hint }</p>
 	</div>
 }
 
 // EditProfile 修改用户资料：显示名与邮箱。
 templ EditProfile(csrf string, userID int64, username string, displayName string, email string, message string) {
-	<div class="narrow">
+	<div class="page-mid">
 		@components.PageHeader(components.PageHeaderProps{Title: "编辑 " + username + " 的资料"})
 		@components.Card(components.CardProps{
 			Body: components.FormLayout(components.FormLayoutProps{
-				ID:         "user-edit-form",
-				Action:     userPath(userID, "edit"),
-				HXPost:     userPath(userID, "edit"),
-				HXTarget:   "#form-errors",
-				CSRFName:   "_csrf",
-				CSRFValue:  csrf,
-				Errors:     message,
-				Body:       editProfileFields(username, displayName, email),
+				ID:        "user-edit-form",
+				Action:    userPath(userID, "edit"),
+				HXPost:    userPath(userID, "edit"),
+				HXTarget:  "#form-errors",
+				CSRFName:  "_csrf",
+				CSRFValue: csrf,
+				Errors:    message,
+				Body:      editProfileFields(username, displayName, email),
 			}),
 		})
 		@components.FormFooter(components.FormFooterProps{
-			Form: "user-edit-form",
+			Form:  "user-edit-form",
 			Title: "用户资料", Hint: "保存后立即更新该账号的显示名和邮箱。",
 			SubmitLabel: "保存", CancelHref: "/admin/users",
 		})
@@ -399,9 +425,22 @@ templ EditProfile(csrf string, userID int64, username string, displayName string
 }
 
 templ editProfileFields(username, displayName, email string) {
-	@components.FormField(components.FormFieldProps{Label: "用户名", For: "username", Control: disabledUsernameInput(username)})
-	@components.FormField(components.FormFieldProps{Label: "显示名", For: "display_name", Required: true, Control: displayNameInput(displayName)})
-	@components.FormField(components.FormFieldProps{Label: "邮箱", For: "email", Control: emailInput(email), Hint: "用于接收账号通知。"})
+	@components.FormSection(components.FormSectionProps{
+		Title: "基本信息",
+		Body:  editProfileFormBody(username, displayName, email),
+	})
+}
+
+templ editProfileFormBody(username, displayName, email string) {
+	<div class="ui-form-grid">
+		@components.FormField(components.FormFieldProps{
+			Label: "用户名", For: "username",
+			Hint:    "用户名创建后不可修改。",
+			Control: disabledUsernameInput(username),
+		})
+		@components.FormField(components.FormFieldProps{Label: "显示名", For: "display_name", Required: true, Control: displayNameInput(displayName)})
+		@components.FormField(components.FormFieldProps{Label: "邮箱", For: "email", Control: emailInput(email), Hint: "用于接收账号通知。"})
+	</div>
 }
 
 templ disabledUsernameInput(v string) {
@@ -419,25 +458,25 @@ templ emailInput(v string) {
 // EditRole 为账号选择唯一角色。选「不分配」即清空该账号的角色。
 // 可选角色由服务端按操作者权限过滤后传入，前端隐藏只是展示层。
 templ EditRole(csrf string, userID int64, username string, roles []store.Role, current int64, message string) {
-	<div class="narrow">
+	<div class="page-mid">
 		@components.PageHeader(components.PageHeaderProps{
 			Title:       "为 " + username + " 设置角色",
 			Description: "一个账号只对应一个角色，权限来自该角色。只能分配自己权限范围内的现有角色。",
 		})
 		@components.Card(components.CardProps{
 			Body: components.FormLayout(components.FormLayoutProps{
-				ID:         "user-role-form",
-				Action:     userPath(userID, "roles"),
-				HXPost:     userPath(userID, "roles"),
-				HXTarget:   "#form-errors",
-				CSRFName:   "_csrf",
-				CSRFValue:  csrf,
-				Errors:     message,
-				Body:       editRoleFields(roles, current),
+				ID:        "user-role-form",
+				Action:    userPath(userID, "roles"),
+				HXPost:    userPath(userID, "roles"),
+				HXTarget:  "#form-errors",
+				CSRFName:  "_csrf",
+				CSRFValue: csrf,
+				Errors:    message,
+				Body:      editRoleFields(roles, current),
 			}),
 		})
 		@components.FormFooter(components.FormFooterProps{
-			Form: "user-role-form",
+			Form:  "user-role-form",
 			Title: "分配角色", Hint: "保存后，该账号将按所选角色获得权限。",
 			SubmitLabel: "保存", CancelHref: "/admin/users",
 		})
@@ -445,37 +484,50 @@ templ EditRole(csrf string, userID int64, username string, roles []store.Role, c
 }
 
 templ editRoleFields(roles []store.Role, current int64) {
-	<div class="field ui-field">
-		<label for="role">角色</label>
-		<select id="role" name="role_id">
-			<option value="" selected?={ current == 0 }>不分配</option>
-			for _, role := range roles {
-				<option value={ strconv.FormatInt(role.ID, 10) } selected?={ current == role.ID }>{ role.Name }</option>
-			}
-		</select>
+	@components.FormSection(components.FormSectionProps{
+		Title: "角色设置",
+		Body:  editRoleFormBody(roles, current),
+	})
+}
+
+templ editRoleFormBody(roles []store.Role, current int64) {
+	<div class="ui-form-grid">
+		@components.FormField(components.FormFieldProps{
+			Label: "角色", For: "role",
+			Control: editRoleSelect(roles, current),
+		})
 	</div>
 }
 
+templ editRoleSelect(roles []store.Role, current int64) {
+	<select id="role" name="role_id">
+		<option value="" selected?={ current == 0 }>不分配</option>
+		for _, role := range roles {
+			<option value={ strconv.FormatInt(role.ID, 10) } selected?={ current == role.ID }>{ role.Name }</option>
+		}
+	</select>
+}
+
 templ ResetPassword(csrf string, userID int64, username string, message string) {
-	<div class="narrow">
+	<div class="page-mid">
 		@components.PageHeader(components.PageHeaderProps{
 			Title:       "重置 " + username + " 的密码",
 			Description: "重置后该账号的所有登录会话立即失效，需要用新密码重新登录。",
 		})
 		@components.Card(components.CardProps{
 			Body: components.FormLayout(components.FormLayoutProps{
-				ID:         "user-password-form",
-				Action:     userPath(userID, "password"),
-				HXPost:     userPath(userID, "password"),
-				HXTarget:   "#form-errors",
-				CSRFName:   "_csrf",
-				CSRFValue:  csrf,
-				Errors:     message,
-				Body:       resetPasswordFields(),
+				ID:        "user-password-form",
+				Action:    userPath(userID, "password"),
+				HXPost:    userPath(userID, "password"),
+				HXTarget:  "#form-errors",
+				CSRFName:  "_csrf",
+				CSRFValue: csrf,
+				Errors:    message,
+				Body:      resetPasswordFields(),
 			}),
 		})
 		@components.FormFooter(components.FormFooterProps{
-			Form: "user-password-form",
+			Form:  "user-password-form",
 			Title: "重置密码", Hint: "提交后该账号的现有登录会话将失效。",
 			SubmitLabel: "确认重置", CancelHref: "/admin/users",
 		})
@@ -483,14 +535,20 @@ templ ResetPassword(csrf string, userID int64, username string, message string) 
 }
 
 templ resetPasswordFields() {
-	<div class="field ui-field">
-		<label for="password">新密码</label>
-		<input id="password" name="password" type="password" autocomplete="new-password" maxlength="32" required/>
-		<p class="hint ui-field-hint">{ security.PasswordPolicyHint() }</p>
-	</div>
-	<div class="field ui-field">
-		<label class="check"><input type="checkbox" name="must_change" value="1"/> 下次登录要求修改密码</label>
-		<p class="hint ui-field-hint">勾选则把新密码当临时密码，登录后必须先改密；不勾选则直接作为长期密码。</p>
+	@components.FormSection(components.FormSectionProps{
+		Title: "安全设置",
+		Body:  resetPasswordFormBody(),
+	})
+}
+
+templ resetPasswordFormBody() {
+	<div class="ui-form-grid">
+		@components.FormField(components.FormFieldProps{
+			Label: "新密码", For: "password", Required: true,
+			Hint:    security.PasswordPolicyHint(),
+			Control: newPasswordInput(),
+		})
+		@mustChangeCheckbox(false, "下次登录要求修改密码", "勾选则把新密码当临时密码，登录后必须先改密；不勾选则直接作为长期密码。")
 	</div>
 }
 
@@ -503,24 +561,38 @@ templ ResetPasswordDialog(csrf string, userID int64, username string) {
 		AutoOpen:    true,
 		Dismissible: true,
 		Body:        resetPasswordDialogBody(csrf, userID, username),
+		Actions:     resetPasswordDialogActions(),
 	})
 }
 
 templ resetPasswordDialogBody(csrf string, userID int64, username string) {
 	<p class="muted">账号：{ username }。重置后该账号的所有登录会话立即失效。</p>
-	<div id="dialog-errors"></div>
-	<form method="post" action={ templpkg.URL(userPath(userID, "password")) } hx-post={ templpkg.URL(userPath(userID, "password")) } hx-target="#dialog-errors" hx-swap="innerHTML">
-		<input type="hidden" name="_csrf" value={ csrf }/>
-		<label for="dialog-password">新密码</label>
-		<input id="dialog-password" name="password" type="password" autocomplete="new-password" maxlength="32" required/>
-		<p class="muted">{ security.PasswordPolicyHint() }</p>
-		<label class="check"><input type="checkbox" name="must_change" value="1"/> 下次登录要求修改密码</label>
-		<p class="muted">勾选则把新密码当临时密码，登录后必须先改密。</p>
-		<div class="modal-acts">
-			<button type="button" class="ui-btn ui-btn--secondary" data-dialog-close>取消</button>
-			<button type="submit" class="ui-btn ui-btn--primary">确认重置</button>
-		</div>
-	</form>
+	@components.FormLayout(components.FormLayoutProps{
+		ID:        "reset-password-dialog-form",
+		Action:    userPath(userID, "password"),
+		HXPost:    userPath(userID, "password"),
+		CSRFName:  "_csrf",
+		CSRFValue: csrf,
+		Body:      resetPasswordDialogFields(),
+	})
+}
+
+templ resetPasswordDialogFields() {
+	@components.FormField(components.FormFieldProps{
+		Label: "新密码", For: "dialog-password", Required: true,
+		Hint:    security.PasswordPolicyHint(),
+		Control: dialogPasswordInput(),
+	})
+	@mustChangeCheckbox(false, "下次登录要求修改密码", "勾选则把新密码当临时密码，登录后必须先改密。")
+}
+
+templ dialogPasswordInput() {
+	<input id="dialog-password" name="password" type="password" autocomplete="new-password" maxlength="32" required/>
+}
+
+templ resetPasswordDialogActions() {
+	<button type="button" class="ui-btn ui-btn--secondary" data-dialog-close>取消</button>
+	<button type="submit" form="reset-password-dialog-form" class="ui-btn ui-btn--primary">确认重置</button>
 }
 
 // RoleDialog 是列表里的修改角色弹框。
@@ -531,26 +603,41 @@ templ RoleDialog(csrf string, userID int64, username string, roles []store.Role,
 		AutoOpen:    true,
 		Dismissible: true,
 		Body:        roleDialogBody(csrf, userID, username, roles, current),
+		Actions:     roleDialogActions(),
 	})
 }
 
 templ roleDialogBody(csrf string, userID int64, username string, roles []store.Role, current int64) {
 	<p class="muted">账号：{ username }。一个账号只对应一个角色，权限来自该角色。</p>
-	<div id="dialog-errors"></div>
-	<form method="post" action={ templpkg.URL(userPath(userID, "roles")) } hx-post={ templpkg.URL(userPath(userID, "roles")) } hx-target="#dialog-errors" hx-swap="innerHTML">
-		<input type="hidden" name="_csrf" value={ csrf }/>
-		<label for="dialog-role">角色</label>
-		<select id="dialog-role" name="role_id">
-			<option value="" selected?={ current == 0 }>不分配</option>
-			for _, role := range roles {
-				<option value={ strconv.FormatInt(role.ID, 10) } selected?={ current == role.ID }>{ role.Name }</option>
-			}
-		</select>
-		<div class="modal-acts">
-			<button type="button" class="ui-btn ui-btn--secondary" data-dialog-close>取消</button>
-			<button type="submit" class="ui-btn ui-btn--primary">保存</button>
-		</div>
-	</form>
+	@components.FormLayout(components.FormLayoutProps{
+		ID:        "role-dialog-form",
+		Action:    userPath(userID, "roles"),
+		HXPost:    userPath(userID, "roles"),
+		CSRFName:  "_csrf",
+		CSRFValue: csrf,
+		Body:      roleDialogFields(roles, current),
+	})
+}
+
+templ roleDialogFields(roles []store.Role, current int64) {
+	@components.FormField(components.FormFieldProps{
+		Label: "角色", For: "dialog-role",
+		Control: dialogRoleSelect(roles, current),
+	})
+}
+
+templ dialogRoleSelect(roles []store.Role, current int64) {
+	<select id="dialog-role" name="role_id">
+		<option value="" selected?={ current == 0 }>不分配</option>
+		for _, role := range roles {
+			<option value={ strconv.FormatInt(role.ID, 10) } selected?={ current == role.ID }>{ role.Name }</option>
+		}
+	</select>
+}
+
+templ roleDialogActions() {
+	<button type="button" class="ui-btn ui-btn--secondary" data-dialog-close>取消</button>
+	<button type="submit" form="role-dialog-form" class="ui-btn ui-btn--primary">保存</button>
 }
 
 // Account 是个人中心：当前账号信息 + 修改密码。
@@ -603,31 +690,43 @@ templ accountInfoCard(username, displayName string, roleNames []string) {
 templ accountPasswordFormCard(csrf, message string) {
 	<h2>修改密码</h2>
 	@components.FormLayout(components.FormLayoutProps{
-		ID:       "account-password-form",
-		Action:   "/account/password",
-		HXPost:   "/account/password",
-		HXTarget: "#form-errors",
-		CSRFName: "_csrf",
+		ID:        "account-password-form",
+		Action:    "/account/password",
+		HXPost:    "/account/password",
+		HXTarget:  "#form-errors",
+		CSRFName:  "_csrf",
 		CSRFValue: csrf,
-		Errors:   message,
-		Body:     accountPasswordFields(),
+		Errors:    message,
+		Body:      accountPasswordFields(),
 	})
 }
 
 templ accountPasswordFields() {
-	<div class="field ui-field">
-		<label for="current_password">当前密码</label>
-		<input id="current_password" name="current_password" type="password" autocomplete="current-password" required/>
-	</div>
-	<div class="field ui-field">
-		<label for="new_password">新密码</label>
-		<input id="new_password" name="new_password" type="password" autocomplete="new-password" maxlength="32" required/>
-		<p class="hint ui-field-hint">{ security.PasswordPolicyHint() }</p>
-	</div>
-	<div class="field ui-field">
-		<label for="new_password_confirm">确认新密码</label>
-		<input id="new_password_confirm" name="new_password_confirm" type="password" autocomplete="new-password" maxlength="32" required/>
-	</div>
+	@components.FormField(components.FormFieldProps{
+		Label: "当前密码", For: "current_password", Required: true,
+		Control: currentPasswordInput(),
+	})
+	@components.FormField(components.FormFieldProps{
+		Label: "新密码", For: "new_password", Required: true,
+		Hint:    security.PasswordPolicyHint(),
+		Control: newPasswordChangeInput(),
+	})
+	@components.FormField(components.FormFieldProps{
+		Label: "确认新密码", For: "new_password_confirm", Required: true,
+		Control: newPasswordConfirmInput(),
+	})
+}
+
+templ currentPasswordInput() {
+	<input id="current_password" name="current_password" type="password" autocomplete="current-password" required/>
+}
+
+templ newPasswordChangeInput() {
+	<input id="new_password" name="new_password" type="password" autocomplete="new-password" maxlength="32" required/>
+}
+
+templ newPasswordConfirmInput() {
+	<input id="new_password_confirm" name="new_password_confirm" type="password" autocomplete="new-password" maxlength="32" required/>
 }
 
 templ recentLoginsCard(logins []store.ListRecentLoginsByActorRow) {
@@ -681,20 +780,18 @@ templ RoleList(roles []store.Role, perms map[int64][]string) {
 
 templ roleListBody(roles []store.Role, perms map[int64][]string) {
 	@components.DataTable(components.DataTableProps{
-		ID:          "roles",
-		ColumnCount: 4,
-		Head:        roleTableHead(),
-		Rows:        roleTableRows(roles, perms),
-		Empty:       len(roles) == 0,
+		ID:           "roles",
+		ColumnCount:  4,
+		Head:         roleTableHead(),
+		Rows:         roleTableRows(roles, perms),
+		Empty:        len(roles) == 0,
 		EmptyContent: components.EmptyState(components.EmptyStateProps{Title: "还没有角色", Compact: true}),
 	})
 }
 
 templ roleListActions() {
-	<div class="actions">
-		<a class="ui-btn ui-btn--primary" href="/admin/roles/new">新建角色</a>
-		<a class="ui-btn ui-btn--secondary" href="/admin/users">去用户管理分配角色</a>
-	</div>
+	<a class="ui-btn ui-btn--primary" href="/admin/roles/new">新建角色</a>
+	<a class="ui-btn ui-btn--secondary" href="/admin/users">去用户管理分配角色</a>
 }
 
 templ roleTableHead() {
@@ -742,7 +839,7 @@ templ permissionTableHead() {
 
 templ permissionTableRows(modules []rbac.Module, assigned []string, disabled bool) {
 	for _, m := range modules {
-		<tr>
+		<tr data-ui-row>
 			<td>{ m.Label }</td>
 			for _, l := range rbac.Levels {
 				if l.Value == "write" && !rbac.HasManage(m) {
@@ -765,18 +862,18 @@ templ RoleNew(csrf string, modules []rbac.Module, message string) {
 		@components.PageHeader(components.PageHeaderProps{Title: "新建角色"})
 		@components.Card(components.CardProps{
 			Body: components.FormLayout(components.FormLayoutProps{
-				ID:         "role-form",
-				Action:     "/admin/roles",
-				HXPost:     "/admin/roles",
-				HXTarget:   "#form-errors",
-				CSRFName:   "_csrf",
-				CSRFValue:  csrf,
-				Errors:     message,
-				Body:       roleNewFields(modules),
+				ID:        "role-form",
+				Action:    "/admin/roles",
+				HXPost:    "/admin/roles",
+				HXTarget:  "#form-errors",
+				CSRFName:  "_csrf",
+				CSRFValue: csrf,
+				Errors:    message,
+				Body:      roleNewFields(modules),
 			}),
 		})
 		@components.FormFooter(components.FormFooterProps{
-			Form: "role-form",
+			Form:  "role-form",
 			Title: "角色信息", Hint: "创建后可按需调整权限；角色名称创建后不可修改。",
 			SubmitLabel: "创建角色", CancelHref: "/admin/roles",
 		})
@@ -784,18 +881,37 @@ templ RoleNew(csrf string, modules []rbac.Module, message string) {
 }
 
 templ roleNewFields(modules []rbac.Module) {
-	<div class="field ui-field">
-		<label for="name">角色名称</label>
-		<input id="name" name="name" type="text" autocomplete="off" placeholder="例如 资产管理员" required/>
-		<p class="hint ui-field-hint">角色名称创建后不可修改，也不能与现有角色重名；需要换名请删除后重建。</p>
+	@components.FormSection(components.FormSectionProps{
+		Title: "基本信息",
+		Body:  roleNewBasicFields(),
+	})
+	@components.FormSection(components.FormSectionProps{
+		Title:       "模块权限",
+		Description: "角色与权限的配置只有超级管理员可以修改。",
+		Body:        permissionGrid(modules, nil, false),
+	})
+}
+
+templ roleNewBasicFields() {
+	<div class="ui-form-grid">
+		@components.FormField(components.FormFieldProps{
+			Label: "角色名称", For: "name", Required: true,
+			Hint:    "角色名称创建后不可修改，也不能与现有角色重名；需要换名请删除后重建。",
+			Control: roleNameInput(),
+		})
+		@components.FormField(components.FormFieldProps{
+			Label: "说明", For: "description",
+			Control: roleDescriptionInput("", false),
+		})
 	</div>
-	<div class="field ui-field">
-		<label for="description">说明</label>
-		<input id="description" name="description" type="text" autocomplete="off"/>
-	</div>
-	<h2>模块权限</h2>
-	<p class="hint ui-field-hint">角色与权限的配置只有超级管理员可以修改。</p>
-	@permissionGrid(modules, nil, false)
+}
+
+templ roleNameInput() {
+	<input id="name" name="name" type="text" autocomplete="off" placeholder="例如 资产管理员" required/>
+}
+
+templ roleDescriptionInput(value string, disabled bool) {
+	<input id="description" name="description" type="text" value={ value } autocomplete="off" disabled?={ disabled }/>
 }
 
 // RoleEdit 同时承担「查看」和「编辑」。内置 admin 角色只读展示全部权限。
@@ -807,35 +923,50 @@ templ RoleEdit(csrf string, role store.Role, assigned []string, modules []rbac.M
 		}
 		@components.Card(components.CardProps{
 			Body: components.FormLayout(components.FormLayoutProps{
-				ID:         "role-form",
-				Action:     rolePath(role.ID),
-				HXPost:     rolePath(role.ID),
-				HXTarget:   "#form-errors",
-				CSRFName:   "_csrf",
-				CSRFValue:  csrf,
-				Errors:     message,
-				Body:       roleEditFields(role, assigned, modules, rbac.IsSystemRole(role.Code)),
+				ID:        "role-form",
+				Action:    rolePath(role.ID),
+				HXPost:    rolePath(role.ID),
+				HXTarget:  "#form-errors",
+				CSRFName:  "_csrf",
+				CSRFValue: csrf,
+				Errors:    message,
+				Body:      roleEditFields(role, assigned, modules, rbac.IsSystemRole(role.Code)),
 			}),
 		})
-		@roleEditFooter(role, inUse)
 		if !rbac.IsSystemRole(role.Code) {
 			@roleDeleteForm(csrf, role.ID)
 		}
+		@roleEditFooter(role, inUse)
 	</div>
 }
 
 templ roleEditFields(role store.Role, assigned []string, modules []rbac.Module, disabled bool) {
-	<div class="field ui-field">
-		<label>角色名称</label>
-		<p><strong id="name">{ role.Name }</strong></p>
-		<p class="hint ui-field-hint">名称创建后不可修改；如需换名，请删除该角色后重建。</p>
+	@components.FormSection(components.FormSectionProps{
+		Title: "基本信息",
+		Body:  roleEditBasicFields(role, disabled),
+	})
+	@components.FormSection(components.FormSectionProps{
+		Title: "模块权限",
+		Body:  permissionGrid(modules, assigned, disabled),
+	})
+}
+
+templ roleEditBasicFields(role store.Role, disabled bool) {
+	<div class="ui-form-grid">
+		@components.FormField(components.FormFieldProps{
+			Label: "角色名称", For: "name",
+			Hint:    "名称创建后不可修改；如需换名，请删除该角色后重建。",
+			Control: roleReadonlyNameInput(role.Name),
+		})
+		@components.FormField(components.FormFieldProps{
+			Label: "说明", For: "description",
+			Control: roleDescriptionInput(role.Description, disabled),
+		})
 	</div>
-	<div class="field ui-field">
-		<label for="description">说明</label>
-		<input id="description" name="description" type="text" value={ role.Description } disabled?={ disabled }/>
-	</div>
-	<h2>模块权限</h2>
-	@permissionGrid(modules, assigned, disabled)
+}
+
+templ roleReadonlyNameInput(value string) {
+	<input id="name" type="text" value={ value } disabled/>
 }
 
 templ roleEditFooter(role store.Role, inUse int64) {

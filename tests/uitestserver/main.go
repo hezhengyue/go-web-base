@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -18,9 +19,11 @@ import (
 	"time"
 
 	"github.com/hezhengyue/go-web-base/internal/app"
+	"github.com/hezhengyue/go-web-base/internal/store"
 	"github.com/hezhengyue/go-web-base/platform/backup"
 	"github.com/hezhengyue/go-web-base/platform/config"
 	"github.com/hezhengyue/go-web-base/platform/database"
+	"github.com/hezhengyue/go-web-base/platform/rbac"
 )
 
 const (
@@ -90,6 +93,9 @@ func run() error {
 	if err := seedBackups(cfg.DataDir); err != nil {
 		return err
 	}
+	if err := seedUIWorkbench(db); err != nil {
+		return err
+	}
 
 	handler, err := app.NewHandlerWithOptions(cfg, db, log, app.Options{})
 	if err != nil {
@@ -112,6 +118,82 @@ func run() error {
 	fmt.Fprintf(os.Stderr, "uitestserver listening on http://%s (app dir %s)\n", addr, appDir)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	return nil
+}
+
+func seedUIWorkbench(db *sql.DB) error {
+	ctx := context.Background()
+	q := store.New(db)
+	now := time.Now().Unix()
+
+	const roleName = "UI 测试角色"
+	roleID, err := q.CreateRole(ctx, store.CreateRoleParams{
+		Code: "ui_operator", Name: roleName, NameKey: rbac.RoleNameKey(roleName),
+		Description: "浏览器回归测试使用的只读角色",
+	})
+	if err != nil {
+		return fmt.Errorf("seed ui role: %w", err)
+	}
+	for _, permission := range []string{rbac.PermUsersRead, rbac.PermAuditRead} {
+		if err := q.InsertRolePermission(ctx, store.InsertRolePermissionParams{
+			RoleID: roleID, Permission: permission,
+		}); err != nil {
+			return fmt.Errorf("seed ui role permission: %w", err)
+		}
+	}
+
+	user, err := q.CreateUser(ctx, store.CreateUserParams{
+		Username: "uitester", DisplayName: "UI 测试员", PasswordHash: "unused",
+		Status: "active", MustChangePassword: 0, CreatedAt: now, UpdatedAt: now,
+		PasswordChangedAt: now, Email: "uitester@example.com",
+	})
+	if err != nil {
+		return fmt.Errorf("seed ui user: %w", err)
+	}
+	if err := q.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: user.ID, RoleID: roleID}); err != nil {
+		return fmt.Errorf("seed ui user role: %w", err)
+	}
+
+	admin, err := q.GetUserByUsername(ctx, adminUser)
+	if err != nil {
+		return fmt.Errorf("lookup ui admin: %w", err)
+	}
+	tasks := []struct {
+		id, title, status, module, taskType, message string
+		total, done                                  int64
+		created                                      int64
+	}{
+		{"ui-task-empty", "等待执行的任务", "succeeded", "users-import", "users-import", "任务已完成", 1, 1, now - 5},
+		{"ui-task-long", "导入用户批次（用于验证很长任务名称在列表和详情中换行且不会撑破页面）", "failed", "users-import", "users-import",
+			"第 2 行邮箱格式不正确：a_very_long_unbroken_error_token_that_should_wrap_inside_the_detail_card_without_causing_horizontal_overflow_1234567890", 10, 3, now - 10},
+		{"ui-task-backup", "创建备份（UI 回归）", "succeeded", "backup", "backup", "备份完成", 2, 2, now - 20},
+	}
+	for _, task := range tasks {
+		if _, err := db.ExecContext(ctx, `INSERT INTO task_center_tasks
+			(id, module, task_type, title, owner_id, owner_name, status, total, done, message, client_ip, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '127.0.0.1', ?, ?)`,
+			task.id, task.module, task.taskType, task.title, admin.ID, admin.Username, task.status,
+			task.total, task.done, task.message, task.created, task.created); err != nil {
+			return fmt.Errorf("seed ui task %s: %w", task.id, err)
+		}
+	}
+	events := []struct {
+		taskID, eventType, message string
+		offset                     int64
+	}{
+		{"ui-task-backup", "created", "任务已创建", 20},
+		{"ui-task-backup", "started", "任务开始执行", 19},
+		{"ui-task-backup", "succeeded", "任务完成", 18},
+		{"ui-task-long", "created", "任务已创建", 10},
+		{"ui-task-long", "failed", "导入失败：第 2 行邮箱格式不正确", 9},
+	}
+	for _, event := range events {
+		if _, err := db.ExecContext(ctx, `INSERT INTO task_center_events
+			(task_id, event_type, stage, message, created_at) VALUES (?, ?, '', ?, ?)`,
+			event.taskID, event.eventType, event.message, now-event.offset); err != nil {
+			return fmt.Errorf("seed ui event %s: %w", event.taskID, err)
+		}
 	}
 	return nil
 }

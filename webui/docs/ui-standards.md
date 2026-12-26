@@ -29,7 +29,7 @@ layouts.Shell（Base 通过 platform/web/applayout.Page 适配）
 
 - 所有页面必须通过 `Shell` / `applayout.Page` 输出，不手写第二套 HTML 外壳，不单独引入公共 CSS/JS。
 - 已登录页面的主标题由顶栏 `.appbar-title` 承担；`PageHeader` 的 `h1` 在存在 `.appbar-title` 时由 CSS 自动隐藏，`PageHeader` 主要提供 `Eyebrow`、`Description` 与 `Actions`。列表页默认不重复写 `PageHeader` 标题。
-- 列表页与详情/表单页统一使用 `.page-mid` 作为页面主容器；Base 旧模板中的 `.narrow` / `.narrow-lg` 类目前与 `.page-mid` 一样为 `width:100%`，不再代表独立窄版布局。不要通过新增自定义宽度把表单页缩成两侧留白。
+- 列表页与详情/表单页统一使用 `.page-mid` 作为页面主容器；Base 生产模板已全部迁移到 `.page-mid`，旧 `.narrow` / `.narrow-lg` 类仅为外部兼容保留，不再代表独立窄版布局。不要通过新增自定义宽度把表单页缩成两侧留白。
 - 卡片统一使用 `components.Card`（`ID`、`Class`、`Compact`、`Body`），列表卡片必须传 `Class:"ui-list-card"`，不手写 `div.ui-card`。
 - 普通卡片与列表卡片统一使用卡片专用语义变量 `--card-radius`（桌面 `9px`，`<=760px` 为 `10px`）；不要直接修改全局 `--radius`，也不要为单张卡片写独立圆角值。
 - 页面级错误使用 `Shell` + `PageHeader` + `EmptyState`；操作结果使用 `Toast`；异步加载使用 `LoadingState`。
@@ -143,7 +143,7 @@ Dialog（components.Dialog）
 - 可访问性：`Title` 非空时，`Dialog` 自动在 `<dialog>` 上输出 `aria-labelledby="<ID>-title"` 并给标题 `<strong>` 设置对应 `id`；弹窗打开后焦点进入弹窗内，Tab 在弹窗控件间循环（浏览器可能在循环边界短暂把焦点落到 `document.body`，但不会进入背景页面控件），Escape 可关闭。`confirm.js` 生成的确认弹窗同样关联 `aria-labelledby="confirm-dialog-title"`。
 - 确认类操作使用 `data-confirm` / `data-confirm-tone="danger"`，由 `confirm.js` 渲染共用 `<dialog>` 样式（见 20 节）。
 - 确实无法使用 `Actions` 的特殊弹窗必须在“已批准的例外”中登记原因，不得默认提供多种并存布局。
-- 兼容说明：Base 现有用户页的重置密码/修改角色弹窗仍在 Body 内使用旧 `.modal-acts` 写法，属于待迁移的既有实现；新代码不得复制，标准示例见 `/standards/dialog`。
+- 既有实现说明：Base 用户页的重置密码/修改角色弹窗已迁移为标准 `DialogProps.Actions` + `FormLayout` + `FormField`，表单内使用统一 `#form-errors` 错误区，通过 `form` 属性关联 Actions 中的提交按钮；不要在 Body 内再写 `.modal-acts` 或旧 `#dialog-errors` 错误容器。标准示例见 `/standards/dialog`。
 
 ## 9. 导入和导出页面
 
@@ -369,7 +369,7 @@ ImportPage
 | 导入页 | `ImportPage` + `ImportForm`，操作区在卡片内 `.ui-form-actions` | 不套页面级 `FormFooter`、不吸底；字段说明与模板下载沿用公共组件 |
 | 系统设置页/特殊设置页 | 专用 `settings-shell` 分组卡片 + 最后一张 `settings-savebar` 保存卡片 | 冻结 UI 视觉与交互；不改为 `FormFooter`，不动保存栏位置；允许回归测试与明确 bug 修复 |
 | 详情内嵌事件表 | 任务详情等详情页的关联事件表可直接使用 `.ui-table-wrap > table.ui-table` | 仅限详情内嵌只读记录；普通列表页必须用 `DataTable`；保持表头与行样式统一 |
-| 既有用户弹窗 | 用户页重置密码/修改角色弹窗目前保留 Body 内 `.modal-acts` 旧实现 | 兼容保留，不代表新标准；新弹窗必须使用 `DialogProps.Actions` + `form` 属性关联；后续阶段迁移 |
+| 表单内嵌权限矩阵 | 角色新建/编辑页在 `FormSection` 中直接使用 `DataTable` 展示权限单选矩阵 | 它是表单控件表格而非业务列表，不另套列表卡片、批量栏或 `ListFooter`；必须保持 `ColumnCount`、统一表头、行 `data-ui-row` 与原有单选字段 `name`/`value`，不要改成普通列表页结构 |
 | 旧组件 API 调用方 | `FormLayout.Footer`、`ListToolbar`、`PageSize`、`BatchSelect.Fixed`、`FilterBar` 无 `Left` 模式 | 保留导出 API 兼容，不得删除；新页面不得采用这些旧写法 |
 
 例外不是“任意页面可以不遵守规范”的入口。新增例外必须在 `ui-standards.md` 中登记原因与范围，不能只写在业务代码注释里。
@@ -394,7 +394,7 @@ ImportPage
 - [ ] 更新本文件（`webui/docs/ui-standards.md`）与 `AGENTS.md`（如流程/硬性规则变化）。
 - [ ] 更新 `webui/docs/README.md` 的 Props/示例/兼容说明，消除文档冲突。
 - [ ] 更新 `webui/preview/` 对应可运行标准页面（列表/表单/详情/弹窗）。
-- [ ] 更新 Go 测试与 `webui/preview/e2e/preview.spec.js` Playwright 用例。
+- [ ] 更新 Go 测试与 `webui/preview/e2e/` 对应 Playwright 用例（公共组件示例用 `preview.spec.js`，真实 Base 页面用 `base-pages.spec.js`）。
 - [ ] 更新 `CHANGELOG.md`；涉及外部接入/公开 API 时更新兼容文档。
 - [ ] 运行 `go vet ./...`、`go test ./... -count=1`、`make check-generated`、`make test-external`、Playwright 全量测试。
 - [ ] 检查 `git diff`，确保未混入未授权的业务页面、系统设置、Handler、数据库或权限修改。

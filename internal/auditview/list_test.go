@@ -32,6 +32,7 @@ func TestListToolbarOrder(t *testing.T) {
 	for _, want := range []string{
 		`data-ui-popover-trigger`, `id="audit-filter-panel"`, `id="audit-columns-panel"`,
 		`data-ui-columns="audit-logs"`, `data-ui-column-toggle="event"`,
+		`data-ui-list-search="audit-logs"`,
 		`<th data-col="event">事件</th>`, `data-col="detail"`,
 	} {
 		if !strings.Contains(body, want) {

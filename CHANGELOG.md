@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 阶段 4 真实业务页面 UI 标准化整改：
+  - 角色管理：列表移除旧 `.actions` 包装；新建/编辑页改为 `PageHeader` + 卡片外 `FormFooter`、`FormSection`（基本信息/模块权限）+ `FormField` + `.ui-form-grid`，不可修改的角色名称改为 disabled 输入并在 `Hint` 说明原因；权限矩阵继续使用 `DataTable`（`ColumnCount:4`）并补齐 `data-ui-row`；删除表单保留在保存栏前且系统角色保持只读无删除入口。
+  - 用户管理：新建/编辑资料/分配角色/重置密码页面迁移到 `.page-mid` + `FormSection` + `FormField` + `.ui-form-grid`，保留字段 `name`/`id`、校验、CSRF、HTMX 与权限显示；重置密码与修改角色弹窗迁移到 `DialogProps.Actions` + `FormLayout` + `FormField`，删除 Body 内 `.modal-acts` 与旧 `#dialog-errors`，统一使用 `#form-errors`；用户列表补 `data-ui-list-search="users"` 与 `data-ui-filter-text`。
+  - 任务中心：修复 `FilterBar.Left` 内重复嵌套 `.ui-toolbar-left`；列表行补 `data-ui-row` 与筛选文本并接入即时搜索；详情信息卡补“基本信息”标题，事件卡空状态改用 `EmptyState{Compact:true}`，长结果/取消原因/事件说明加 `.detail` 换行约束，保持信息表贴齐卡片的设计。
+  - 个人中心、审计日志与导入进度：个人中心修改密码字段迁移到 `FormField`；审计列表补 `data-ui-list-search="audit-logs"` 与 `data-ui-filter-text`；导入进度页改用 `.page-mid` + 卡片外 `FormFooter`（“再导入一个文件”为 Extra，“返回用户列表”为取消操作），移除旧 `.narrow-lg` 与底部文本链接。
+  - 新增真实业务页面 Go 结构测试与 4 条真实 Base Playwright 用例（角色、用户表单与弹窗、任务中心、个人中心/审计），`tests/uitestserver` 补测试角色/用户/任务种子；`ui-standards.md` 更新 `.narrow`/弹窗兼容说明并登记“表单内嵌权限矩阵”例外；`README.md` 同步浏览器用例清单（共 30 条）。
 - 卡片圆角统一：普通 `.ui-card` 与 `.ui-card.ui-list-card` 共用卡片专用变量 `--card-radius`（桌面 `9px`、`<=760px` 为 `10px`），不改全局 `--radius`，边框、阴影、背景与间距保持不变。
 - Shell 短页面多余滚动修复：`body` 增加 `display:flow-root` 阻止 `.wrap` 顶部外边距与 `min-height:100vh` 发生 margin collapse，短页面不再额外产生 56px 文档高度；固定顶栏与 FormFooter sticky 行为不变。
 - 标准弹窗示例改用公共 `FormField`，并为 `Dialog`（`Title` 非空时）与 `confirm.js` 确认弹窗补充 `aria-labelledby` 标题关联；新增键盘焦点与 Escape 关闭浏览器用例。

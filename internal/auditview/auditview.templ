@@ -3,6 +3,7 @@ package auditview
 import (
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hezhengyue/go-web-base/internal/store"
@@ -58,6 +59,7 @@ templ auditFilters(q, eventType, outcome, from, to string, pageSize int) {
 		name="q"
 		value={ q }
 		placeholder="搜索"
+		data-ui-list-search="audit-logs"
 		aria-label="搜索操作者、目标或用户名"
 		autocomplete="off"
 	/>
@@ -140,9 +142,23 @@ templ auditTableHead() {
 	</tr>
 }
 
+func auditFilterText(row store.AuditLog, names map[string]string) string {
+	target := labels.TargetType(row.TargetType)
+	if row.TargetID != "" {
+		if name := names[row.TargetType+":"+row.TargetID]; name != "" {
+			target += " " + name
+		}
+	}
+	return strings.Join([]string{
+		labels.EventType(row.EventType), labels.ModuleFor(row.EventType, row.Module),
+		labels.Action(row.Action), labels.Outcome(row.Outcome), row.ActorName, row.Ip,
+		target, labels.Detail(row.Detail),
+	}, " ")
+}
+
 templ auditTableRows(rows []store.AuditLog, names map[string]string) {
 	for _, row := range rows {
-		<tr data-ui-row>
+		<tr data-ui-row data-ui-filter-text={ auditFilterText(row, names) }>
 			<td data-col="time" class="nowrap">{ time.Unix(row.CreatedAt, 0).Format("2006-01-02 15:04:05") }</td>
 			<td data-col="event">{ labels.EventType(row.EventType) }<span class="muted">{ labels.ModuleFor(row.EventType, row.Module) }</span></td>
 			<td data-col="action">{ labels.Action(row.Action) }</td>
