@@ -268,7 +268,7 @@ templ listCard(rows []UserRow, q string, pageSize, page, totalPages int, total i
 }
 ```
 
-表头、每一行和空行 `colspan` 必须共用同一份 `canWrite` / 列定义；无写权限时操作列仍输出空单元格，保持列数稳定。`listFilters` 中搜索框可使用 `data-ui-list-search="users"`，筛选/显示列使用 `Popover`；只有操作按钮、没有搜索需求时不要使用 `FilterBar`，改用公共 `.ui-toolbar` 布局（详见 `ui-standards.md` 第 3 节）。
+表头、每一行和空行 `colspan` 必须共用同一份 `canWrite` / 列定义；无写权限时操作列仍输出空单元格，保持列数稳定。`listFilters` 中搜索框可使用 `data-ui-list-search="users"`，筛选/显示列使用 `Popover`；只有操作按钮、没有搜索需求时不要使用 `FilterBar`，改用公共 `.ui-toolbar` 布局（详见 `ui-standards.md` 第 3 节）。即时搜索只过滤当前页已加载行；有匹配时隐藏不匹配行，零匹配时由公共 `list-filter.js` 在表格内显示“没有找到匹配的数据 / 请检查搜索内容，或清空搜索条件。”，清空输入后恢复全部行并同步批量选择状态。按 Enter 或提交筛选表单才会执行服务端查询，页面无需单独编写无结果提示。
 
 ### 6.2 业务项目：BatchSelect + Pagination（成员列表）
 
@@ -503,11 +503,11 @@ go test ./...
 
 ### 7.3 Playwright 浏览器用例
 
-`webui/preview/e2e/preview.spec.js` 共 23 条用例（原有 16 条，其中含 4 条 FormFooter 用例；标准页面 7 条，其中新增无障碍、圆角、短页/留白 3 条），与 `e2e/base-pages.spec.js` 7 条合计 30 条，覆盖：
+`webui/preview/e2e/preview.spec.js` 共 23 条用例（原有 16 条，其中含 4 条 FormFooter 用例；标准页面 7 条，其中新增无障碍、圆角、短页/留白 3 条），与 `e2e/base-pages.spec.js` 9 条合计 32 条，覆盖：
 
 1. 全选、半选、禁用行、已选计数、确认弹窗、提交后 Toast；
 2. 批量操作保留提交按钮的 name/value；
-3. 即时搜索过滤与批量状态联动；
+3. 即时搜索过滤与批量状态联动；零匹配显示公共紧凑空状态（标题、说明与 `colspan`）、批量控件禁用；清空后恢复行、批量计数与提交按钮；
 4. 分页每页条数切换保留 Query 并更新总量；
 5. 分页保留 Query；
 6. 弹窗打开/关闭；
@@ -521,7 +521,7 @@ go test ./...
 14. FormFooter 长表单滚动吸底到视口底部 12px、滚动到底部不遮挡最后一个字段；
 15. 1440/1024/390/375/320px 下长短表单无水平溢出、移动端按钮换行且末尾不遮挡；
 16. FormFooter 外部提交按钮通过 `form` 属性提交 `#standards-form`，携带 CSRF 与 variant；
-17. 标准列表页：搜索、筛选/显示列 Popover、批量选择联动、行内操作、分页，以及只有操作按钮、没有搜索框的工具栏列表；
+17. 标准列表页：不额外包 `.page-mid`、搜索、零匹配空状态与恢复、筛选/显示列 Popover、批量选择联动、行内操作、分页，以及只有操作按钮、没有搜索框的工具栏列表；
 18. 标准详情页：信息卡片、状态标签、关联记录 DataTable、仅含返回链接的底部操作栏；
 19. 标准弹窗：`DialogProps.Actions` 操作区、Body 内 `FormField`/表单、通过 `form` 属性提交并显示 Toast；
 20. 标准列表/详情/弹窗在 1440/1024/390/375/320px 下无页面横向溢出，弹窗与操作按钮保持在视口内；
@@ -529,15 +529,17 @@ go test ./...
 22. 普通卡片与列表卡片在桌面（9px）和移动端（10px）使用相同圆角；
 23. 标准短页面不产生额外文档滚动，移动端列表页与详情页 `.wrap` 底部内边距一致（28px）。
 
-`e2e/base-pages.spec.js` 共 7 条用例，由 `tests/uitestserver` 启动隔离的真实 Base 实例（固定测试管理员、预置 25 个备份文件、一个测试角色/用户与三条测试任务），覆盖：
+`e2e/base-pages.spec.js` 共 9 条用例，由 `tests/uitestserver` 启动隔离的真实 Base 实例（固定测试管理员与无 `tasks:write` 的测试账号、预置 25 个备份文件、两个测试角色/用户、三条终态任务和两条运行中导入任务），覆盖：
 
 24. 备份页：公共 `.ui-toolbar/.ui-toolbar-left` 顶部操作区、无额外包装卡片、`DataTable` 列表卡片、`ListFooter` 批量与分页、行内 `.ui-link-btn`/`.ui-link-btn--danger`、删除确认弹窗；
 25. 系统设置页冻结回归：`.settings-shell`、分组卡片圆角、`.settings-savebar` 底部 12px 吸底、保存按钮尺寸、桌面/移动端无横向溢出；
 26. 角色管理页：列表工具栏、新建/编辑表单 `FormSection` + `FormField` + `.ui-form-grid`、权限矩阵 `ColumnCount`/列数/行属性、只读系统角色、新建提交（HTMX）、删除按钮禁用状态与移动端无横向溢出；
-27. 用户管理页：新建/编辑表单字段与 `FormFooter`、新用户真实提交与编辑保存、重置密码/修改角色弹窗的 `aria-labelledby`、`DialogProps.Actions` 位于 Body 外、通过 `form` 属性关联并完成提交；
+27. 用户管理页：新建/编辑表单字段与 `FormFooter`、新用户真实提交与编辑保存、重置密码/修改角色弹窗的 `aria-labelledby`、`DialogProps.Actions` 位于 Body 外、通过 `form` 属性关联并完成提交；新增两类弹窗失败路径（422 仅替换 `#form-errors`、弹窗保持打开、输入/选择和值保留、取消可关闭）且不影响随后成功提交；
 28. 任务中心：单一工具栏容器、列表即时搜索与 `data-ui-filter-text`、详情“基本信息/阶段事件”卡片、事件表、空事件 `EmptyState`、长任务标题/错误文本在 1440/390/375/320px 下不横向溢出；
 29. 个人中心与审计日志：个人中心字段 `FormField` + 卡片外 `FormFooter`、审计列表即时搜索与数据行属性、移动端无横向溢出；
-30. 用户、任务、备份页：390/375/320px 下 `.wrap` 底部内边距为 28px（`ListFooter` 不再额外增加留白）且无横向溢出；桌面短列表页无额外滚动；普通卡片与列表卡片圆角一致。
+30. 用户、任务、备份页：390/375/320px 下 `.wrap` 底部内边距为 28px（`ListFooter` 不再额外增加留白）且无横向溢出；桌面短列表页无额外滚动；普通卡片与列表卡片圆角一致；
+31. 真实列表即时搜索无结果：用户、任务、审计列表零匹配显示公共空状态与“请检查搜索内容，或清空搜索条件。”、清空恢复全部已加载行；用户批量选择在零匹配时清空计数并禁用全选/提交，清空后可重新勾选并启用；
+32. 用户导入进度页：`TaskProgress` 运行中/已完成状态与进度、`FormFooter` 的“再导入一个文件”和“返回用户列表”链接行为、管理员可见取消任务、无 `tasks:write` 账号不渲染取消表单；390/375/320px 长页面吸底不与任务进度重叠、底部操作不挤压且无横向溢出。
 
 运行方式（需要 Node，首次先在 `webui/preview` 执行 `npm ci`；`webServer` 会自动启动预览站和真实 Base 测试服务，默认使用 Playwright 自带 Chromium）：
 

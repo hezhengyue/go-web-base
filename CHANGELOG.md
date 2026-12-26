@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 阶段 4 UI 收尾与回归补强：
+  - 即时搜索零匹配统一状态：`list-filter.js` 在 `data-ui-list-search` 表格零匹配时插入公共紧凑 `EmptyState` 行（“没有找到匹配的数据 / 请检查搜索内容，或清空搜索条件。”，`colspan` 取自表头列数），清空输入恢复行并同步批量全选/已选数量/提交按钮；文档明确即时过滤仅作用于当前页已加载行，Enter/提交筛选表单才执行服务端查询；列表卡片空行悬停背景保持透明。
+  - `.page-mid` 规范与实现对齐：`ui-standards.md` 说明 `Shell.main.wrap` 负责全站宽度，`.page-mid` 仅 `width:100%; margin:0 auto`，表单/详情/导入进度页使用，列表页可直接挂载工具栏与列表卡片；标准列表示例移除多余 `.page-mid` 包装，Base 列表页不强制补 DOM 包装。
+  - 导入进度页浏览器与组件覆盖：新增 `ImportJob` 组件测试（运行中/完成态、取消入口与 `tasks:write` 权限、`FormFooter` 与链接）；`tests/uitestserver` 增加仅 `users:read/users:write` 的测试账号与运行中导入任务，新增真实浏览器用例覆盖 390/375/320px 吸底、按钮排列、长页面不遮挡、再导入/返回链接及无权限时隐藏取消表单。
+  - 弹窗失败路径与注释修正：新增重置密码（弱密码 422）与修改角色（不存在的角色 422）失败用例，验证只替换 `#form-errors`、弹窗保持打开、输入/选择保留且取消可关闭，随后成功提交不受影响；修正 `ResetPasswordDialog` 过时 `#dialog-errors` 注释。
+  - Playwright 用例总数 32 条（Preview 23 + 真实 Base 9）。
 - 阶段 4 真实业务页面 UI 标准化整改：
   - 角色管理：列表移除旧 `.actions` 包装；新建/编辑页改为 `PageHeader` + 卡片外 `FormFooter`、`FormSection`（基本信息/模块权限）+ `FormField` + `.ui-form-grid`，不可修改的角色名称改为 disabled 输入并在 `Hint` 说明原因；权限矩阵继续使用 `DataTable`（`ColumnCount:4`）并补齐 `data-ui-row`；删除表单保留在保存栏前且系统角色保持只读无删除入口。
   - 用户管理：新建/编辑资料/分配角色/重置密码页面迁移到 `.page-mid` + `FormSection` + `FormField` + `.ui-form-grid`，保留字段 `name`/`id`、校验、CSRF、HTMX 与权限显示；重置密码与修改角色弹窗迁移到 `DialogProps.Actions` + `FormLayout` + `FormField`，删除 Body 内 `.modal-acts` 与旧 `#dialog-errors`，统一使用 `#form-errors`；用户列表补 `data-ui-list-search="users"` 与 `data-ui-filter-text`。

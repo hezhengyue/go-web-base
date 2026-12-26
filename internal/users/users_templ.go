@@ -1993,7 +1993,7 @@ func resetPasswordFormBody() templ.Component {
 }
 
 // ResetPasswordDialog 是列表里的重置密码弹框。成功由服务端 HX-Redirect
-// 回列表并带 Toast；失败落在 #dialog-errors 上，输入内容不清空。
+// 回列表并带 Toast；失败时 HTMX 只替换统一错误区 #form-errors，弹窗保持打开且输入内容不清空。
 func ResetPasswordDialog(csrf string, userID int64, username string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context

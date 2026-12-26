@@ -137,10 +137,31 @@ test.describe("webui preview", () => {
     await expect(page.locator("[data-ui-batch-count]")).toHaveText("已选 0 条");
     await expect(page.locator('[data-ui-batch-submit][value="delete"]')).toBeDisabled();
 
+    // Zero match: shared empty state appears with correct colspan and batch controls are disabled.
+    await search.fill("不存在的设备名称");
+    await expect(rows.nth(0)).toBeHidden();
+    await expect(rows.nth(1)).toBeHidden();
+    await expect(rows.nth(2)).toBeHidden();
+    const emptyRow = page.locator('#preview-table tbody tr[data-ui-filter-empty]');
+    await expect(emptyRow).toBeVisible();
+    await expect(emptyRow).toContainText("没有找到匹配的数据");
+    await expect(emptyRow).toContainText("请检查搜索内容，或清空搜索条件。");
+    await expect(emptyRow.locator("td")).toHaveAttribute("colspan", "8");
+    await expect(emptyRow.locator(".ui-empty-state.ui-empty-state--compact")).toBeVisible();
+    await expect(page.locator("[data-ui-batch-count]")).toHaveText("已选 0 条");
+    await expect(page.locator('#preview-table thead [data-ui-batch-all="preview-batch"]')).toBeDisabled();
+    await expect(page.locator('[data-ui-batch-submit][value="delete"]')).toBeDisabled();
+
+    // Clearing restores rows, hides the empty state and re-enables batch selection.
     await search.fill("");
     await expect(rows.nth(0)).toBeVisible();
     await expect(rows.nth(1)).toBeVisible();
     await expect(rows.nth(2)).toBeVisible();
+    await expect(emptyRow).toBeHidden();
+    await expect(page.locator('#preview-table thead [data-ui-batch-all="preview-batch"]')).toBeEnabled();
+    await rows.nth(1).locator('[data-ui-batch-row="preview-batch"]').check();
+    await expect(page.locator("[data-ui-batch-count]")).toHaveText("已选 1 条");
+    await expect(page.locator('[data-ui-batch-submit][value="delete"]')).toBeEnabled();
   });
 
   test("page size change preserves query and updates pagination", async ({ page }) => {
@@ -278,6 +299,8 @@ test.describe("standard pages", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/standards/list");
     await expect(page.locator("[data-ui-standard-list-page]")).toBeVisible();
+    // 真实 Base 列表页直接挂在 Shell 主内容区；标准列表示例同样不额外包 .page-mid。
+    await expect(page.locator("[data-ui-standard-list-page]")).not.toHaveClass(/page-mid/);
     await expect(page.locator('[data-ui-standard-list="search"] [data-ui-list-toolbar]')).toBeVisible();
     await expect(page.locator("#standards-list-table thead th")).toHaveCount(8);
     await expect(page.locator("#standards-list-table tbody tr[data-ui-row]")).toHaveCount(3);
@@ -295,7 +318,22 @@ test.describe("standard pages", () => {
     await expect(rows.nth(1)).toBeHidden();
     await expect(rows.nth(2)).toBeVisible();
     await expect(page.locator('[data-ui-batch-count]')).toHaveText("已选 0 条");
-    await page.locator('[data-ui-list-search="standards-list-table"]').fill("");
+    const listSearch = page.locator('[data-ui-list-search="standards-list-table"]');
+    await listSearch.fill("完全没有匹配");
+    await expect(rows.nth(0)).toBeHidden();
+    await expect(rows.nth(1)).toBeHidden();
+    await expect(rows.nth(2)).toBeHidden();
+    const listEmpty = page.locator('#standards-list-table tbody tr[data-ui-filter-empty]');
+    await expect(listEmpty).toBeVisible();
+    await expect(listEmpty).toContainText("没有找到匹配的数据");
+    await expect(listEmpty.locator("td")).toHaveAttribute("colspan", "8");
+    await expect(page.locator('#standards-list-table thead [data-ui-batch-all="standards-list-batch"]')).toBeDisabled();
+    await listSearch.fill("");
+    await expect(rows.nth(0)).toBeVisible();
+    await expect(rows.nth(1)).toBeVisible();
+    await expect(rows.nth(2)).toBeVisible();
+    await expect(listEmpty).toBeHidden();
+    await expect(page.locator('#standards-list-table thead [data-ui-batch-all="standards-list-batch"]')).toBeEnabled();
 
     const actionToolbar = page.locator("[data-ui-standard-action-toolbar]");
     await expect(actionToolbar).toBeVisible();

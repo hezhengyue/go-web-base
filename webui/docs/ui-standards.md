@@ -29,7 +29,7 @@ layouts.Shell（Base 通过 platform/web/applayout.Page 适配）
 
 - 所有页面必须通过 `Shell` / `applayout.Page` 输出，不手写第二套 HTML 外壳，不单独引入公共 CSS/JS。
 - 已登录页面的主标题由顶栏 `.appbar-title` 承担；`PageHeader` 的 `h1` 在存在 `.appbar-title` 时由 CSS 自动隐藏，`PageHeader` 主要提供 `Eyebrow`、`Description` 与 `Actions`。列表页默认不重复写 `PageHeader` 标题。
-- 列表页与详情/表单页统一使用 `.page-mid` 作为页面主容器；Base 生产模板已全部迁移到 `.page-mid`，旧 `.narrow` / `.narrow-lg` 类仅为外部兼容保留，不再代表独立窄版布局。不要通过新增自定义宽度把表单页缩成两侧留白。
+- Shell 的 `main.wrap` 负责全站内容宽度与页面边距。`.page-mid` 的实际 CSS 仅为 `width:100%; margin:0 auto`，用于需要显式页面主容器的表单、详情和导入进度页（标准表单/详情/弹窗示例也使用它）；列表页可以不额外包 `.page-mid`，直接把 `FilterBar`/工具栏与 `Card.ui-list-card` 挂在 `Shell` 主内容区，Base 的用户、任务、审计列表和任务详情即采用这种组合。旧 `.narrow` / `.narrow-lg` 类仅为外部兼容保留，不再代表独立窄版布局；不要通过新增自定义宽度把表单页缩成两侧留白或强行给所有列表补 DOM 包装。
 - 卡片统一使用 `components.Card`（`ID`、`Class`、`Compact`、`Body`），列表卡片必须传 `Class:"ui-list-card"`，不手写 `div.ui-card`。
 - 普通卡片与列表卡片统一使用卡片专用语义变量 `--card-radius`（桌面 `9px`，`<=760px` 为 `10px`）；不要直接修改全局 `--radius`，也不要为单张卡片写独立圆角值。
 - 页面级错误使用 `Shell` + `PageHeader` + `EmptyState`；操作结果使用 `Toast`；异步加载使用 `LoadingState`。
@@ -62,6 +62,7 @@ Shell
 - 分页统一使用 `Pagination` 放入 `ListFooter.Right`；至少提供总量、每页条数下拉、页码与跳页输入。
 - 空数据时使用 `EmptyState{Compact:true}` 作为 `DataTable.EmptyContent`。
 - 行样式使用 `<tr data-ui-row>`；即时搜索需要 `data-ui-filter-text` 提供筛选文本。
+- 即时搜索由公共 `list-filter.js` 统一处理当前页已加载行：有匹配时正常显示；零匹配时在表格内显示公共紧凑空状态“没有找到匹配的数据 / 请检查搜索内容，或清空搜索条件。”；清空输入后恢复当前页数据与批量状态。页面不得另写一套无结果提示。即时过滤不等于全库查询，按 Enter 或提交筛选表单才执行服务端查询；服务端返回空结果时仍由 `DataTable.Empty` 输出空状态。
 - 列表页默认不需要 `PageHeader` 主标题（由 Shell 顶栏承担）；需要页面说明时可在列表上方保留简短说明。
 - 参考运行示例：`/standards/list`（`webui/preview/standard_list.templ`）。
 
@@ -211,7 +212,7 @@ ImportPage
 使用规则：
 
 - 有搜索/筛选/显示列需求才使用 `FilterBar`；只有操作按钮的列表使用公共 `.ui-toolbar/.ui-toolbar-left` 布局，不传入空 `Fields`。
-- 搜索框可使用 `data-ui-list-search="<table-id>"` 驱动 `list-filter.js` 即时过滤行；`ListSearch` 组件的占位文字固定为“搜索”。`FilterBar.Fields` 中手写搜索框时也应保持占位文字“搜索”与明确 `aria-label`。
+- 搜索框可使用 `data-ui-list-search="<table-id>"` 驱动 `list-filter.js` 即时过滤当前页行；`ListSearch` 组件的占位文字固定为“搜索”。`FilterBar.Fields` 中手写搜索框时也应保持占位文字“搜索”与明确 `aria-label`。即时过滤在浏览器内隐藏当前页不匹配行，不会请求服务端；零匹配提示、清空恢复与批量状态联动统一由公共 JS 处理，提交筛选表单才会执行服务端查询。
 - 筛选/显示列面板使用 `Popover`：`popover.js` 负责展开/收起、外部点击、Escape 与显示列 checkbox 同步表格列（`data-ui-columns="<table-id>"`、`data-ui-column-toggle="<col>"`）。
 
 ## 12. DataTable
@@ -305,7 +306,7 @@ ImportPage
 
 - 表单状态与错误：`FormLayout` 输出 CSRF 与 `#form-errors`；HTMX 请求通过 `HXPost`/`HXTarget` 配置，422 响应会交换到错误区。
 - 提交反馈：`submit.js` 在 `submit` 事件把提交按钮文案改为“保存中…”并禁用；若按钮带 `name/value`（如批量动作按钮），会先写入隐藏代理字段，避免禁用后丢失动作值。`htmx:afterRequest` 与 `pageshow` 会恢复按钮状态。
-- 客户端过滤：`list-filter.js` 监听 `[data-ui-list-search]` 输入，按 `data-ui-filter-text` 或行文本隐藏行，并触发 `ui:list-filter` 事件让批量选择重算；过滤掉的行会取消勾选。
+- 客户端过滤：`list-filter.js` 监听 `[data-ui-list-search]` 输入，按 `data-ui-filter-text` 或行文本过滤**当前页已加载行**并触发 `ui:list-filter` 事件让批量选择重算；过滤掉的行会取消勾选。零匹配时在 `tbody` 内统一显示公共 `EmptyState{Compact:true}` 风格提示（`tr[data-ui-filter-empty]`），清空输入或恢复匹配后隐藏；`colspan` 取自表头列数。该即时过滤不代表全量搜索，Enter 提交筛选表单/分页请求才由服务端查询。
 - 每页条数：`pagesize.js` 监听 `[data-ui-page-size]` 的 `change` 并自动提交所在 `form`。
 - 显示列/筛选面板：`popover.js` 接管 `[data-ui-popover-trigger]`，点击外部与 Escape 关闭，并与 `data-ui-columns` / `data-ui-column-toggle` 联动。
 - 禁止内联事件处理器（CSP `script-src 'self'`）；动作通过 `data-*` 属性、外部公共 JS 或表单语义实现。
@@ -333,7 +334,7 @@ ImportPage
 
 - 用于表格空数据、页面级空状态与普通页面错误内容；表格内传 `Compact:true`。
 - 支持 `Actions` 插槽放引导操作（如“新建”“同步设备”），但不得在每条列表行内滥用。
-- 空状态样式由 `.ui-empty-state` 提供；不手写空状态 HTML。
+- 空状态样式由 `.ui-empty-state` 提供；不手写空状态 HTML。即时搜索零匹配时由 `list-filter.js` 统一生成同样的 `EmptyState{Compact:true}` 风格行，页面只需提供 `data-ui-list-search` 与行筛选文本，不单独编写无结果提示逻辑。
 
 ## 23. LoadingState
 

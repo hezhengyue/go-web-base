@@ -351,6 +351,7 @@ td .ui-link-btn--danger:hover,
 .ui-list-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ui-table-wrap { max-width: 100%; overflow-x: auto; }
 .ui-empty-row td { padding: 14px 12px; border-bottom: 0; }
+.ui-list-card table.ui-table tbody tr.ui-empty-row:hover { background: transparent; }
 .ui-check-col { width: 42px; text-align: center; }
 
 /* 空状态与加载状态 */

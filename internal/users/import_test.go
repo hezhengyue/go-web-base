@@ -24,7 +24,53 @@ import (
 	"github.com/hezhengyue/go-web-base/platform/rbac"
 	"github.com/hezhengyue/go-web-base/platform/taskcenter"
 	"github.com/hezhengyue/go-web-base/platform/worker"
+	"github.com/hezhengyue/go-web-base/webui/components"
 )
+
+func renderImportJobForTest(t *testing.T, id string, snap components.TaskSnapshot, canCancel bool) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := ImportJob("csrf-token", id, "", snap, canCancel).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render ImportJob: %v", err)
+	}
+	return buf.String()
+}
+
+func TestImportJobRendersSharedProgressFooterAndCancelPermission(t *testing.T) {
+	running := components.TaskSnapshot{
+		Status: "running", Total: 5, Done: 2, Message: "正在创建账号 2 / 5",
+	}
+	body := renderImportJobForTest(t, "job-1", running, true)
+	for _, want := range []string{
+		`class="page-mid"`, `class="ui-task-progress"`, `data-task-progress="1"`,
+		`data-task-status`, `进行中`, `2 / 5`, `40%`, `正在创建账号 2 / 5`,
+		`data-task-cancel`, `/admin/tasks/job-1/cancel?next=`,
+		`class="ui-form-footer"`, `href="/admin/users/import"`, `>再导入一个文件</a>`,
+		`href="/admin/users"`, `返回用户列表`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("running ImportJob missing %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `class="narrow-lg"`) {
+		t.Error("ImportJob should use .page-mid, not legacy .narrow-lg")
+	}
+
+	noCancel := renderImportJobForTest(t, "job-1", running, false)
+	if strings.Contains(noCancel, "data-task-cancel") || strings.Contains(noCancel, "/admin/tasks/job-1/cancel") {
+		t.Error("ImportJob without tasks:write permission must not render cancel form")
+	}
+
+	done := components.TaskSnapshot{
+		Status: "succeeded", Total: 1, Done: 1, Stats: []components.TaskStat{{Key: "created", Label: "已开通", Value: 1}},
+	}
+	completed := renderImportJobForTest(t, "job-done", done, true)
+	for _, want := range []string{"已完成", "1 / 1", "100%", `data-confirm-tone="danger" hidden>`} {
+		if !strings.Contains(completed, want) {
+			t.Errorf("completed ImportJob missing %q: %s", want, completed)
+		}
+	}
+}
 
 func TestParseImportCSVUsernameCaseSensitive(t *testing.T) {
 	parsed, err := parseImportCSV(strings.NewReader(

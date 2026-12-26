@@ -19,7 +19,7 @@ type StandardListData struct {
 // 1. 有搜索、筛选、显示列、批量操作与分页的完整列表；
 // 2. 只有操作按钮、没有搜索需求的列表（不渲染 FilterBar）。
 templ StandardListPage(data StandardListData) {
-	<div class="page-mid" data-ui-standard-list-page>
+	<div data-ui-standard-list-page>
 		@components.PageHeader(components.PageHeaderProps{
 			Eyebrow:     "webui preview · 标准列表页",
 			Title:       "标准列表页",

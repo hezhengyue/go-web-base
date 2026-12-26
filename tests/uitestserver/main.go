@@ -24,6 +24,7 @@ import (
 	"github.com/hezhengyue/go-web-base/platform/config"
 	"github.com/hezhengyue/go-web-base/platform/database"
 	"github.com/hezhengyue/go-web-base/platform/rbac"
+	"github.com/hezhengyue/go-web-base/platform/security"
 )
 
 const (
@@ -101,6 +102,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("build handler: %w", err)
 	}
+	// 任务中心启动时会把遗留的 queued/running 任务标记为 interrupted；
+	// 为了浏览器测试能看到可取消的运行中导入任务，必须在 handler 构建后写入。
+	if err := seedRunningImportTasks(db); err != nil {
+		return err
+	}
 
 	server := &http.Server{
 		Addr:              addr,
@@ -155,6 +161,38 @@ func seedUIWorkbench(db *sql.DB) error {
 		return fmt.Errorf("seed ui user role: %w", err)
 	}
 
+	// 只有用户管理权限、没有任务取消权限的账号，用于验证导入进度页的取消入口权限。
+	const writerRoleName = "UI 用户管理员"
+	writerRoleID, err := q.CreateRole(ctx, store.CreateRoleParams{
+		Code: "ui_user_writer", Name: writerRoleName, NameKey: rbac.RoleNameKey(writerRoleName),
+		Description: "浏览器回归测试使用的用户管理角色（无任务取消权限）",
+	})
+	if err != nil {
+		return fmt.Errorf("seed ui writer role: %w", err)
+	}
+	for _, permission := range []string{rbac.PermUsersRead, rbac.PermUsersWrite} {
+		if err := q.InsertRolePermission(ctx, store.InsertRolePermissionParams{
+			RoleID: writerRoleID, Permission: permission,
+		}); err != nil {
+			return fmt.Errorf("seed ui writer role permission: %w", err)
+		}
+	}
+	writerHash, err := security.HashPassword("UITest-Writer-Password-123")
+	if err != nil {
+		return fmt.Errorf("hash ui writer password: %w", err)
+	}
+	writer, err := q.CreateUser(ctx, store.CreateUserParams{
+		Username: "uiwriter", DisplayName: "UI 用户管理员", PasswordHash: writerHash,
+		Status: "active", MustChangePassword: 0, CreatedAt: now, UpdatedAt: now,
+		PasswordChangedAt: now, Email: "uiwriter@example.com",
+	})
+	if err != nil {
+		return fmt.Errorf("seed ui writer: %w", err)
+	}
+	if err := q.AssignUserRole(ctx, store.AssignUserRoleParams{UserID: writer.ID, RoleID: writerRoleID}); err != nil {
+		return fmt.Errorf("seed ui writer role: %w", err)
+	}
+
 	admin, err := q.GetUserByUsername(ctx, adminUser)
 	if err != nil {
 		return fmt.Errorf("lookup ui admin: %w", err)
@@ -196,6 +234,48 @@ func seedUIWorkbench(db *sql.DB) error {
 		}
 	}
 	return nil
+}
+
+func seedRunningImportTasks(db *sql.DB) error {
+	ctx := context.Background()
+	now := time.Now().Unix()
+	adminID, err := userIDByUsername(ctx, db, adminUser)
+	if err != nil {
+		return err
+	}
+	writerID, err := userIDByUsername(ctx, db, "uiwriter")
+	if err != nil {
+		return err
+	}
+	tasks := []struct {
+		id, title, ownerName, message string
+		ownerID, total, done          int64
+	}{
+		{"ui-task-running", "导入用户（运行中）", adminUser, "正在创建账号 2 / 5", adminID, 5, 2},
+		{"ui-task-writer", "导入用户（无任务写权限）", "uiwriter", "正在校验用户数据 1 / 3", writerID, 3, 1},
+	}
+	for _, task := range tasks {
+		if _, err := db.ExecContext(ctx, `INSERT INTO task_center_tasks
+			(id, module, task_type, title, owner_id, owner_name, status, total, done, message, client_ip, created_at, updated_at)
+			VALUES (?, 'users-import', 'users-import', ?, ?, ?, 'running', ?, ?, ?, '127.0.0.1', ?, ?)`,
+			task.id, task.title, task.ownerID, task.ownerName, task.total, task.done, task.message, now, now); err != nil {
+			return fmt.Errorf("seed running import task %s: %w", task.id, err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO task_center_events
+			(task_id, event_type, stage, message, created_at) VALUES (?, 'created', '', '任务已创建', ?)`,
+			task.id, now); err != nil {
+			return fmt.Errorf("seed running import event %s: %w", task.id, err)
+		}
+	}
+	return nil
+}
+
+func userIDByUsername(ctx context.Context, db *sql.DB, username string) (int64, error) {
+	var id int64
+	if err := db.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, username).Scan(&id); err != nil {
+		return 0, fmt.Errorf("lookup user %s: %w", username, err)
+	}
+	return id, nil
 }
 
 func seedBackups(dataDir string) error {
