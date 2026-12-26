@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 即时搜索无匹配提示无障碍收尾：动态生成的紧凑 `EmptyState` 提示区域增加 `role="status"` 与 `aria-live="polite"`（图标保持 `aria-hidden="true"`），Playwright 增加对应无障碍属性断言；文档明确动态空状态类名/结构/文案与公共 `EmptyState` 的同步约束。视觉样式未改动。
 - 阶段 4 UI 收尾与回归补强：
   - 即时搜索零匹配统一状态：`list-filter.js` 在 `data-ui-list-search` 表格零匹配时插入公共紧凑 `EmptyState` 行（“没有找到匹配的数据 / 请检查搜索内容，或清空搜索条件。”，`colspan` 取自表头列数），清空输入恢复行并同步批量全选/已选数量/提交按钮；文档明确即时过滤仅作用于当前页已加载行，Enter/提交筛选表单才执行服务端查询；列表卡片空行悬停背景保持透明。
   - `.page-mid` 规范与实现对齐：`ui-standards.md` 说明 `Shell.main.wrap` 负责全站宽度，`.page-mid` 仅 `width:100%; margin:0 auto`，表单/详情/导入进度页使用，列表页可直接挂载工具栏与列表卡片；标准列表示例移除多余 `.page-mid` 包装，Base 列表页不强制补 DOM 包装。

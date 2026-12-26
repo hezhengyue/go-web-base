@@ -268,7 +268,7 @@ templ listCard(rows []UserRow, q string, pageSize, page, totalPages int, total i
 }
 ```
 
-表头、每一行和空行 `colspan` 必须共用同一份 `canWrite` / 列定义；无写权限时操作列仍输出空单元格，保持列数稳定。`listFilters` 中搜索框可使用 `data-ui-list-search="users"`，筛选/显示列使用 `Popover`；只有操作按钮、没有搜索需求时不要使用 `FilterBar`，改用公共 `.ui-toolbar` 布局（详见 `ui-standards.md` 第 3 节）。即时搜索只过滤当前页已加载行；有匹配时隐藏不匹配行，零匹配时由公共 `list-filter.js` 在表格内显示“没有找到匹配的数据 / 请检查搜索内容，或清空搜索条件。”，清空输入后恢复全部行并同步批量选择状态。按 Enter 或提交筛选表单才会执行服务端查询，页面无需单独编写无结果提示。
+表头、每一行和空行 `colspan` 必须共用同一份 `canWrite` / 列定义；无写权限时操作列仍输出空单元格，保持列数稳定。`listFilters` 中搜索框可使用 `data-ui-list-search="users"`，筛选/显示列使用 `Popover`；只有操作按钮、没有搜索需求时不要使用 `FilterBar`，改用公共 `.ui-toolbar` 布局（详见 `ui-standards.md` 第 3 节）。即时搜索只过滤当前页已加载行；有匹配时隐藏不匹配行，零匹配时由公共 `list-filter.js` 在表格内显示“没有找到匹配的数据 / 请检查搜索内容，或清空搜索条件。”，提示区域复用 `.ui-empty-state.ui-empty-state--compact` 并带 `role="status"`、`aria-live="polite"` 供读屏器播报，清空输入后恢复全部行并同步批量选择状态。按 Enter 或提交筛选表单才会执行服务端查询，页面无需单独编写无结果提示。修改公共 `EmptyState` 的类名、结构或文案时，需同步检查 `list-filter.js` 并保留对应的 Playwright 结构/无障碍断言。
 
 ### 6.2 业务项目：BatchSelect + Pagination（成员列表）
 
@@ -507,7 +507,7 @@ go test ./...
 
 1. 全选、半选、禁用行、已选计数、确认弹窗、提交后 Toast；
 2. 批量操作保留提交按钮的 name/value；
-3. 即时搜索过滤与批量状态联动；零匹配显示公共紧凑空状态（标题、说明与 `colspan`）、批量控件禁用；清空后恢复行、批量计数与提交按钮；
+3. 即时搜索过滤与批量状态联动；零匹配显示公共紧凑空状态（标题、说明、`role="status"` / `aria-live="polite"` 与 `colspan`）、批量控件禁用；清空后恢复行、批量计数与提交按钮；
 4. 分页每页条数切换保留 Query 并更新总量；
 5. 分页保留 Query；
 6. 弹窗打开/关闭；

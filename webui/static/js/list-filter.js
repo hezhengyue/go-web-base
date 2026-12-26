@@ -24,6 +24,9 @@
     cell.colSpan = Math.max(1, table.querySelectorAll("thead th").length);
     const box = document.createElement("div");
     box.className = "ui-empty-state ui-empty-state--compact";
+    // 动态显示时让读屏器播报零匹配状态；结构与类名保持与公共 EmptyState 紧凑态一致。
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-live", "polite");
     const icon = document.createElement("div");
     icon.className = "ui-empty-icon";
     icon.setAttribute("aria-hidden", "true");

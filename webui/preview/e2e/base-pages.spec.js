@@ -346,6 +346,10 @@ test.describe("Base pages", () => {
     await expect(userEmpty).toContainText("没有找到匹配的数据");
     await expect(userEmpty).toContainText("请检查搜索内容，或清空搜索条件。");
     await expect(userEmpty.locator("td")).toHaveAttribute("colspan", "7");
+    const userEmptyState = userEmpty.locator(".ui-empty-state.ui-empty-state--compact");
+    await expect(userEmptyState).toBeVisible();
+    await expect(userEmptyState).toHaveAttribute("role", "status");
+    await expect(userEmptyState).toHaveAttribute("aria-live", "polite");
     await expect(userCount).toHaveText("已选 0 条");
     await expect(userDelete).toBeDisabled();
     await expect(userAll).toBeDisabled();

@@ -147,7 +147,10 @@ test.describe("webui preview", () => {
     await expect(emptyRow).toContainText("没有找到匹配的数据");
     await expect(emptyRow).toContainText("请检查搜索内容，或清空搜索条件。");
     await expect(emptyRow.locator("td")).toHaveAttribute("colspan", "8");
-    await expect(emptyRow.locator(".ui-empty-state.ui-empty-state--compact")).toBeVisible();
+    const emptyState = emptyRow.locator(".ui-empty-state.ui-empty-state--compact");
+    await expect(emptyState).toBeVisible();
+    await expect(emptyState).toHaveAttribute("role", "status");
+    await expect(emptyState).toHaveAttribute("aria-live", "polite");
     await expect(page.locator("[data-ui-batch-count]")).toHaveText("已选 0 条");
     await expect(page.locator('#preview-table thead [data-ui-batch-all="preview-batch"]')).toBeDisabled();
     await expect(page.locator('[data-ui-batch-submit][value="delete"]')).toBeDisabled();

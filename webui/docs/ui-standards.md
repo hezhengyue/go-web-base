@@ -306,7 +306,7 @@ ImportPage
 
 - 表单状态与错误：`FormLayout` 输出 CSRF 与 `#form-errors`；HTMX 请求通过 `HXPost`/`HXTarget` 配置，422 响应会交换到错误区。
 - 提交反馈：`submit.js` 在 `submit` 事件把提交按钮文案改为“保存中…”并禁用；若按钮带 `name/value`（如批量动作按钮），会先写入隐藏代理字段，避免禁用后丢失动作值。`htmx:afterRequest` 与 `pageshow` 会恢复按钮状态。
-- 客户端过滤：`list-filter.js` 监听 `[data-ui-list-search]` 输入，按 `data-ui-filter-text` 或行文本过滤**当前页已加载行**并触发 `ui:list-filter` 事件让批量选择重算；过滤掉的行会取消勾选。零匹配时在 `tbody` 内统一显示公共 `EmptyState{Compact:true}` 风格提示（`tr[data-ui-filter-empty]`），清空输入或恢复匹配后隐藏；`colspan` 取自表头列数。该即时过滤不代表全量搜索，Enter 提交筛选表单/分页请求才由服务端查询。
+- 客户端过滤：`list-filter.js` 监听 `[data-ui-list-search]` 输入，按 `data-ui-filter-text` 或行文本过滤**当前页已加载行**并触发 `ui:list-filter` 事件让批量选择重算；过滤掉的行会取消勾选。零匹配时在 `tbody` 内统一显示公共 `EmptyState{Compact:true}` 风格提示（`tr[data-ui-filter-empty]`，内部 `.ui-empty-state.ui-empty-state--compact` 带 `role="status"` 与 `aria-live="polite"`，图标 `aria-hidden="true"`），清空输入或恢复匹配后隐藏；`colspan` 取自表头列数。该即时过滤不代表全量搜索，Enter 提交筛选表单/分页请求才由服务端查询。
 - 每页条数：`pagesize.js` 监听 `[data-ui-page-size]` 的 `change` 并自动提交所在 `form`。
 - 显示列/筛选面板：`popover.js` 接管 `[data-ui-popover-trigger]`，点击外部与 Escape 关闭，并与 `data-ui-columns` / `data-ui-column-toggle` 联动。
 - 禁止内联事件处理器（CSP `script-src 'self'`）；动作通过 `data-*` 属性、外部公共 JS 或表单语义实现。
@@ -334,7 +334,7 @@ ImportPage
 
 - 用于表格空数据、页面级空状态与普通页面错误内容；表格内传 `Compact:true`。
 - 支持 `Actions` 插槽放引导操作（如“新建”“同步设备”），但不得在每条列表行内滥用。
-- 空状态样式由 `.ui-empty-state` 提供；不手写空状态 HTML。即时搜索零匹配时由 `list-filter.js` 统一生成同样的 `EmptyState{Compact:true}` 风格行，页面只需提供 `data-ui-list-search` 与行筛选文本，不单独编写无结果提示逻辑。
+- 空状态样式由 `.ui-empty-state` 提供；不手写空状态 HTML。即时搜索零匹配时由 `list-filter.js` 统一生成同样的 `EmptyState{Compact:true}` 风格行（类名、图标、标题/说明结构和 `role="status" aria-live="polite"` 与公共组件保持一致），页面只需提供 `data-ui-list-search` 与行筛选文本，不单独编写无结果提示逻辑。修改 `EmptyState` 的类名、文案或结构时，必须同步检查 `list-filter.js`，并保留 Playwright 对 `.ui-empty-state.ui-empty-state--compact` 结构、无障碍属性与显示/隐藏状态的断言。
 
 ## 23. LoadingState
 
