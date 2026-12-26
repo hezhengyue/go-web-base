@@ -1,21 +1,31 @@
 package components
 
 templ Dialog(p DialogProps) {
-	<dialog id={ p.ID } class={ "ui-dialog", string(p.Tone) } data-auto-open?={ p.AutoOpen } data-dismissible?={ p.Dismissible }>
-		<div class="modal-card">
-			if p.Title != "" {
-				<div class="modal-head">
-					<strong>{ p.Title }</strong>
-				</div>
-			}
-			<div class="ui-dialog-body">
-				@p.Body
+	if p.Title != "" {
+		<dialog id={ p.ID } class={ "ui-dialog", string(p.Tone) } aria-labelledby={ p.ID + "-title" } data-auto-open?={ p.AutoOpen } data-dismissible?={ p.Dismissible }>
+			@dialogModalCard(p)
+		</dialog>
+	} else {
+		<dialog id={ p.ID } class={ "ui-dialog", string(p.Tone) } data-auto-open?={ p.AutoOpen } data-dismissible?={ p.Dismissible }>
+			@dialogModalCard(p)
+		</dialog>
+	}
+}
+
+templ dialogModalCard(p DialogProps) {
+	<div class="modal-card">
+		if p.Title != "" {
+			<div class="modal-head">
+				<strong id={ p.ID + "-title" }>{ p.Title }</strong>
 			</div>
-			if p.Actions != nil {
-				<div class="modal-acts">
-					@p.Actions
-				</div>
-			}
+		}
+		<div class="ui-dialog-body">
+			@p.Body
 		</div>
-	</dialog>
+		if p.Actions != nil {
+			<div class="modal-acts">
+				@p.Actions
+			</div>
+		}
+	</div>
 }

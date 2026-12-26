@@ -31,6 +31,7 @@ layouts.Shell（Base 通过 platform/web/applayout.Page 适配）
 - 已登录页面的主标题由顶栏 `.appbar-title` 承担；`PageHeader` 的 `h1` 在存在 `.appbar-title` 时由 CSS 自动隐藏，`PageHeader` 主要提供 `Eyebrow`、`Description` 与 `Actions`。列表页默认不重复写 `PageHeader` 标题。
 - 列表页与详情/表单页统一使用 `.page-mid` 作为页面主容器；Base 旧模板中的 `.narrow` / `.narrow-lg` 类目前与 `.page-mid` 一样为 `width:100%`，不再代表独立窄版布局。不要通过新增自定义宽度把表单页缩成两侧留白。
 - 卡片统一使用 `components.Card`（`ID`、`Class`、`Compact`、`Body`），列表卡片必须传 `Class:"ui-list-card"`，不手写 `div.ui-card`。
+- 普通卡片与列表卡片统一使用卡片专用语义变量 `--card-radius`（桌面 `9px`，`<=760px` 为 `10px`）；不要直接修改全局 `--radius`，也不要为单张卡片写独立圆角值。
 - 页面级错误使用 `Shell` + `PageHeader` + `EmptyState`；操作结果使用 `Toast`；异步加载使用 `LoadingState`。
 - 表单保存栏放在卡片外（见 10 节）；系统设置页使用自己的专用布局（见 7 节）。
 
@@ -139,6 +140,7 @@ Dialog（components.Dialog）
 - Body 内存在表单时，使用 `FormLayout` 并在 Actions 的提交按钮上通过 HTML `form="<表单 ID>"` 关联；CSRF 由表单内隐藏字段提交。
 - 弹窗操作区不参与页面级吸底，不吸附浏览器底部；`.modal-acts` 右对齐。
 - `DialogProps`：`ID`、`Title`、`Tone`、`AutoOpen`、`Dismissible`、`Body`、`Actions`。`AutoOpen:true` 由服务端渲染后由 `dialog.js` 自动打开；`Dismissible:true` 允许关闭。
+- 可访问性：`Title` 非空时，`Dialog` 自动在 `<dialog>` 上输出 `aria-labelledby="<ID>-title"` 并给标题 `<strong>` 设置对应 `id`；弹窗打开后焦点进入弹窗内，Tab 在弹窗控件间循环（浏览器可能在循环边界短暂把焦点落到 `document.body`，但不会进入背景页面控件），Escape 可关闭。`confirm.js` 生成的确认弹窗同样关联 `aria-labelledby="confirm-dialog-title"`。
 - 确认类操作使用 `data-confirm` / `data-confirm-tone="danger"`，由 `confirm.js` 渲染共用 `<dialog>` 样式（见 20 节）。
 - 确实无法使用 `Actions` 的特殊弹窗必须在“已批准的例外”中登记原因，不得默认提供多种并存布局。
 - 兼容说明：Base 现有用户页的重置密码/修改角色弹窗仍在 Body 内使用旧 `.modal-acts` 写法，属于待迁移的既有实现；新代码不得复制，标准示例见 `/standards/dialog`。
@@ -216,7 +218,7 @@ ImportPage
 
 `DataTableProps`：`ID`、`ColumnCount`、`Head`、`Rows`、`Footer`、`Empty`、`EmptyContent`。
 
-- 必须使用 `Card(Class:"ui-list-card")` 包裹以得到标准列表卡片、浅灰表头与勾选行样式。
+- 必须使用 `Card(Class:"ui-list-card")` 包裹以得到标准列表卡片、浅蓝表头与勾选行样式。
 - `ColumnCount` 是**显式列数契约**，由调用方传入并与表头/数据行同源；`DataTable` 不再解析 `Head` 自动统计列数。`ColumnCount < 1` 仅做兜底为 1。
 - `Empty:true` 时渲染 `colspan=ColumnCount` 的空行，优先传 `EmptyState{Compact:true}`；无内容时显示“暂无数据”。
 - 表格内部包在 `.ui-table-wrap`（横向滚动容器），禁止让表格撑破页面宽度。
@@ -227,9 +229,9 @@ ImportPage
 
 `ListFooterProps`：`Left`、`Right`。
 
-- 实际实现为列表卡片内的静态底栏（非 `position:fixed`）：左侧放批量操作（`BatchSelect`），右侧放 `Pagination`；位于 `DataTable` 下方。
+- 实际实现为列表卡片内的静态文档流底栏（非 `position:fixed`）：左侧放批量操作（`BatchSelect`），右侧放 `Pagination`；位于 `DataTable` 下方。
 - `.ui-list-footer` 由 `components.css` 提供分隔线、内边距与弹性布局；`<=980px` 时自动换行。
-- 页面存在 `.ui-list-footer` 时，公共 CSS 会为 `.wrap` 预留底部内边距，避免内容被底栏遮挡。
+- 静态底栏不会遮挡页面内容，公共 CSS 不再因为存在 `.ui-list-footer` 而额外增加 `.wrap` 底部内边距；移动端列表页的底部留白与普通页面一致（`<=760px` 为 `28px`）。
 - 不要使用 `BatchSelect.Fixed` 制造第二套固定底栏；不需要批量操作时 `Left` 可为空。
 - 参考运行示例：`/standards/list`、`/`（组件预览）。
 
@@ -288,6 +290,16 @@ ImportPage
 - 按操作语义选择视觉级别，不为了类名统一改变合理层级：危险操作就是危险级别；行内简单动作继续用 `ui-link-btn`，不要强制改成文字链接或实心按钮。
 - 工具栏、保存栏、弹窗的按钮尺寸由公共 CSS 统一控制；不要在模板写内联宽度/颜色/字号。
 - 禁止新增独立颜色值、阴影或圆角覆盖公共按钮样式。
+
+按钮尺寸等级（以当前公共 CSS 实现为准，不要把所有按钮强行调成同一高度）：
+
+| 等级 | 使用场景 | 实际尺寸 |
+| --- | --- | --- |
+| 普通按钮 | 页面内容、卡片内、弹窗操作区 | `.ui-btn`：`min-height:36px`，`padding:8px 14px`，`border-radius:7px`，字号 `13px`、字重 `650` |
+| 工具栏按钮 | `.ui-toolbar`（`FilterBar.Left`、仅操作工具栏、`FilterBar` 右侧动作） | 高度 `32px`，`padding:0 14px`，`border-radius:4px`，字号 `13px`、字重 `400`；旧 `.actions .ui-btn` 同为 `32px` 高，仅兼容旧写法 |
+| 紧凑批量按钮 | `BatchSelect` 生成的批量操作按钮 | `.ui-batch-actions .ui-btn`：高度 `30px`，`padding:0 12px` |
+| 表单底部主操作 | `FormFooter` 主按钮/取消/返回、`ImportForm` 卡片内操作区；系统设置页 `.settings-acts button` 同为该尺寸（冻结范围） | `min-height:38px`，`padding-inline:16px`，沿用 `.ui-btn` 的圆角与字号；`<=520px` 按 `FormFooter` 规则换行并等宽 |
+| 行内操作 | 表格行内快捷操作（`.ui-link-btn`） | 无固定按钮高度，`padding:0`，字号 `13px`、字重 `400`，`line-height:1.4`；依赖文本行高，不改成实心按钮尺寸 |
 
 ## 19. 表单交互
 

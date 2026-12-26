@@ -15,22 +15,22 @@ templ Page(data PageData) {
 	})
 	@components.Errors(data.Message)
 
-	<div class="ui-page-actions">
-		@createBackupBody(data.CSRF, data.Token)
+	<div class="ui-toolbar" data-ui-backup-toolbar>
+		<div class="ui-toolbar-left">
+			<div class="actions">
+				@createBackupBody(data.CSRF, data.Token)
+			</div>
+		</div>
 	</div>
 
 	if data.Job != nil {
 		@components.TaskProgress(*data.Job)
 	}
 
-	if data.Total == 0 {
-		<p class="muted">还没有备份文件。</p>
-	} else {
-		@components.Card(components.CardProps{
-			Class: "ui-list-card",
-			Body:  backupListBody(data),
-		})
-	}
+	@components.Card(components.CardProps{
+		Class: "ui-list-card",
+		Body:  backupListBody(data),
+	})
 
 	@components.Card(components.CardProps{Body: restoreCard()})
 }
@@ -41,11 +41,19 @@ templ backupListBody(data PageData) {
 		ColumnCount: 5,
 		Head:        backupTableHead(),
 		Rows:        backupTableRows(data.Files, data.CSRF),
+		Empty:       len(data.Files) == 0,
+		EmptyContent: components.EmptyState(components.EmptyStateProps{
+			Title:       "还没有备份文件",
+			Description: "点击上方“立即备份”生成第一个备份文件。",
+			Compact:     true,
+		}),
 	})
-	@components.ListFooter(components.ListFooterProps{
-		Left:  backupBatchActions(data),
-		Right: backupPagination(data),
-	})
+	if data.Total > 0 {
+		@components.ListFooter(components.ListFooterProps{
+			Left:  backupBatchActions(data),
+			Right: backupPagination(data),
+		})
+	}
 }
 
 templ backupBatchActions(data PageData) {
@@ -112,11 +120,11 @@ templ backupTableRows(files []FileView, csrf string) {
 			<td>{ f.Created }</td>
 			<td>{ f.Size }</td>
 			<td>
-				<div class="actions">
-					<a class="ui-btn ui-btn--secondary" href={ "/admin/backups/" + f.Name + "/download" }>下载</a>
+				<div class="ui-row-actions">
+					<a class="ui-link-btn" href={ "/admin/backups/" + f.Name + "/download" }>下载</a>
 					<form method="post" action={ "/admin/backups/" + f.Name + "/delete" } data-confirm={ "确认删除备份“" + f.Name + "”？删除后无法恢复。" } data-confirm-tone="danger">
 						<input type="hidden" name="_csrf" value={ csrf }/>
-						<button type="submit" class="ui-btn ui-btn--danger">删除</button>
+						<button type="submit" class="ui-link-btn ui-link-btn--danger">删除</button>
 					</form>
 				</div>
 			</td>

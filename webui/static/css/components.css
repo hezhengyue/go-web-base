@@ -52,12 +52,12 @@ body:has(.appbar-title) .ui-page-header .ui-page-desc { margin-top: 0; }
 .ui-page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 .ui-card--compact { padding: 14px; }
 
-/* 列表卡片：与普通卡片保持一致的圆角、边框和轻阴影，表格裁切在卡片内 */
+/* 列表卡片：与普通卡片共用 --card-radius 圆角，边框和阴影保持既有样式，表格裁切在卡片内 */
 .ui-card.ui-list-card {
   padding: 0;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--card-radius);
   box-shadow: var(--shadow);
   overflow: hidden;
 }
@@ -429,8 +429,7 @@ td .ui-link-btn--danger:hover,
 .ui-batch-hint { color: var(--muted); font-size: 12px; }
 .ui-check-all { display: inline-flex; align-items: center; justify-content: center; gap: 5px; margin: 0; color: var(--text); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
 
-/* 固定底部列表栏 */
-body:has(.ui-list-footer) .wrap.wrap { padding-bottom: 48px; }
+/* 列表底部栏：位于列表卡片内的静态文档流布局，不是固定底栏；页面已由 .wrap 保留底部内边距。 */
 .ui-list-footer {
   position: static;
   display: flex;

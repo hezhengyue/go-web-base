@@ -320,11 +320,18 @@ test.describe("standard pages", () => {
     await expect(footer.locator(".ui-form-footer-copy")).toContainText("设备详情");
   });
 
-  test("standard dialog uses Actions slot and submits Body form via form attribute", async ({ page }) => {
+  test("standard dialog uses FormField, Actions slot and submits Body form via form attribute", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/standards/dialog");
     const dialog = page.locator("#standard-dialog");
     await expect(dialog).not.toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-labelledby", "standard-dialog-title");
+    await expect(dialog.locator("#standard-dialog-title")).toHaveText("编辑设备信息");
+    const field = dialog.locator(".field.ui-field");
+    await expect(field).toHaveCount(1);
+    await expect(field.locator('label[for="standard-dialog-name"]')).toContainText("设备名称");
+    await expect(field.locator(".ui-field-hint")).toContainText("通过 form 属性提交");
+    await expect(dialog.locator("#standard-dialog-name")).toHaveAttribute("required", "");
     const actions = dialog.locator(".modal-acts");
     await expect(actions.locator('[data-dialog-close]')).toHaveText("取消");
     const save = actions.locator('button[type="submit"][form="standard-dialog-form"]');
@@ -333,6 +340,9 @@ test.describe("standard pages", () => {
 
     await page.locator('[data-dialog-open="standard-dialog"]').click();
     await expect(dialog).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "编辑设备信息" })).toBeVisible();
+    const focused = await page.evaluate(() => !!document.activeElement.closest("dialog"));
+    expect(focused).toBe(true);
     await page.locator("#standard-dialog-name").fill("弹窗核心交换机");
     const [request] = await Promise.all([
       page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/standards/dialog")),
@@ -343,6 +353,38 @@ test.describe("standard pages", () => {
     expect(body).toContain("_csrf=preview-csrf");
     await page.waitForURL(/\/standards\/dialog\?submitted=1/);
     await expect(page.locator(".toast-stack .ui-toast")).toContainText("标准弹窗已提交");
+  });
+
+  test("standard dialog traps keyboard focus and closes with Escape", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/standards/dialog");
+    const dialog = page.locator("#standard-dialog");
+    await page.locator('[data-dialog-open="standard-dialog"]').click();
+    await expect(dialog).toBeVisible();
+    const activeState = () => page.evaluate(() => {
+      const el = document.activeElement;
+      return {
+        tag: el ? el.tagName : "",
+        id: el ? el.id : "",
+        inDialog: !!(el && el.closest("dialog")),
+        isOpener: !!(el && el.matches('[data-dialog-open="standard-dialog"]')),
+      };
+    });
+    expect((await activeState()).inDialog).toBe(true);
+    let inDialogSteps = 0;
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press("Tab");
+      const state = await activeState();
+      expect(state.isOpener, `Tab ${i + 1} should not move focus to background opener`).toBe(false);
+      expect(state.inDialog || state.tag === "BODY", `Tab ${i + 1} should stay within modal dialog controls`).toBe(true);
+      if (state.inDialog) inDialogSteps++;
+    }
+    expect(inDialogSteps).toBeGreaterThanOrEqual(3);
+    await expect(dialog.locator(".modal-acts button")).toHaveCount(2);
+    await expect(dialog.locator(".modal-acts button").first()).toBeVisible();
+    await expect(dialog.locator(".modal-acts button").last()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
   });
 
   test("standard list, detail and dialog stay within narrow viewports", async ({ page }) => {
@@ -362,6 +404,54 @@ test.describe("standard pages", () => {
         expect(box.x).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
       }
+      const actionButtons = page.locator("#standard-dialog .modal-acts button");
+      await expect(actionButtons).toHaveCount(2);
+      for (let i = 0; i < 2; i++) {
+        const btn = await actionButtons.nth(i).boundingBox();
+        expect(btn, `${width}px dialog action ${i} box`).not.toBeNull();
+        if (btn) {
+          expect(btn.x).toBeGreaterThanOrEqual(0);
+          expect(btn.x + btn.width).toBeLessThanOrEqual(width + 1);
+          expect(btn.y + btn.height).toBeLessThanOrEqual(844 + 1);
+        }
+      }
+    }
+  });
+
+  test("cards and list cards share the same radius token on desktop and mobile", async ({ page }) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const expected = width > 760 ? "9px" : "10px";
+      await page.goto("/standards/list");
+      const listRadius = await page.locator(".ui-card.ui-list-card").first().evaluate((el) => getComputedStyle(el).borderRadius);
+      expect(listRadius, `${width}px list card radius`).toBe(expected);
+      await page.goto("/standards/detail");
+      const plainRadius = await page.locator(".ui-card").first().evaluate((el) => getComputedStyle(el).borderRadius);
+      expect(plainRadius, `${width}px plain card radius`).toBe(expected);
+      expect(listRadius, `${width}px list card matches plain card`).toBe(plainRadius);
+      await page.goto("/standards/form?variant=short");
+      expect(await page.locator(".ui-card").first().evaluate((el) => getComputedStyle(el).borderRadius)).toBe(expected);
+    }
+  });
+
+  test("short pages do not add extra document scroll and list footer adds no extra mobile padding", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const path of ["/standards/detail", "/standards/form?variant=short"]) {
+      await page.goto(path);
+      const m = await page.evaluate(() => ({
+        innerHeight: window.innerHeight,
+        docScroll: document.documentElement.scrollHeight,
+        bodyTop: document.body.getBoundingClientRect().top,
+        wrapTop: document.querySelector(".wrap").getBoundingClientRect().top,
+      }));
+      expect(m.bodyTop, `${path} body top`).toBe(0);
+      expect(m.wrapTop, `${path} wrap top`).toBe(56);
+      expect(m.docScroll, `${path} short page should not add extra scroll`).toBeLessThanOrEqual(m.innerHeight + 1);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/standards/list", "/standards/detail"]) {
+      await page.goto(path);
+      expect(await page.locator(".wrap").evaluate((el) => getComputedStyle(el).paddingBottom), `${path} mobile wrap padding-bottom`).toBe("28px");
     }
   });
 });

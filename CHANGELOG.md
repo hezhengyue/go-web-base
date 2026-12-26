@@ -2,6 +2,13 @@
 
 ## 未发布
 
+- 卡片圆角统一：普通 `.ui-card` 与 `.ui-card.ui-list-card` 共用卡片专用变量 `--card-radius`（桌面 `9px`、`<=760px` 为 `10px`），不改全局 `--radius`，边框、阴影、背景与间距保持不变。
+- Shell 短页面多余滚动修复：`body` 增加 `display:flow-root` 阻止 `.wrap` 顶部外边距与 `min-height:100vh` 发生 margin collapse，短页面不再额外产生 56px 文档高度；固定顶栏与 FormFooter sticky 行为不变。
+- 标准弹窗示例改用公共 `FormField`，并为 `Dialog`（`Title` 非空时）与 `confirm.js` 确认弹窗补充 `aria-labelledby` 标题关联；新增键盘焦点与 Escape 关闭浏览器用例。
+- 备份页统一公共 UI：顶部「立即备份」继续直接放在页面上，改用 `.ui-toolbar/.ui-toolbar-left` 布局；空列表在 `DataTable` 内使用 `EmptyState{Compact:true}`；行内下载/删除改为 `.ui-link-btn`/`.ui-link-btn--danger`，保留 `DataTable`、`ListFooter` 批量操作/分页与删除确认，不改业务逻辑、路由权限与数据结构。
+- 删除 `body:has(.ui-list-footer) .wrap.wrap` 额外 48px 底部内边距覆盖并修正注释：`ListFooter` 是卡片内静态布局，移动端列表页 `.wrap` 底部留白与普通页面一致（28px）。
+- `ui-standards.md` 补充按钮尺寸等级（普通 36px、工具栏 32px、批量 30px、表单底部 38px、行内链接按钮随文本行高）与弹窗无障碍说明；修正表头颜色描述为浅蓝表头。
+- GitHub Actions `ui-test` 补充 Playwright 失败截图/报告 artifact 上传；Playwright 配置改为自动启动 Preview 与真实 Base 测试服务（`tests/uitestserver`），默认使用自带 Chromium，新增备份页、系统设置冻结回归、ListFooter/Shell 滚动与无障碍/圆角浏览器用例（共 26 条）。
 - 权限收敛：角色与权限模块、系统备份模块仅超级管理员可访问，不进入可分配权限目录；普通账号仍通过 `users:write` 分配已有且不高于自身的角色。
 - 备份页「立即备份」按钮直接放在页面上（去掉外层卡片背景）；备份仍仅超级管理员可查看、下载、创建和删除。
 - 任务中心新增「任务中心」模块权限（`tasks:read` 查看、`tasks:write` 取消自己的任务）；普通用户只能查看自己的任务，超级管理员默认查看全部任务，并支持「全部任务 / 我的任务 / 按操作者 / 按任务状态 / 按任务类型」筛选。

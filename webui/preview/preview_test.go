@@ -173,6 +173,9 @@ func TestStandardPagesPreview(t *testing.T) {
 		`data-ui-standard-dialog-page`, `id="standard-dialog"`, `id="standard-dialog-form"`,
 		`name="_csrf" value="preview-csrf"`, `class="modal-acts"`, `data-dialog-close`,
 		`type="submit" form="standard-dialog-form"`,
+		`aria-labelledby="standard-dialog-title"`, `id="standard-dialog-title"`,
+		`class="field ui-field"`, `for="standard-dialog-name"`, `id="standard-dialog-name"`,
+		`class="hint ui-field-hint"`,
 	} {
 		if !strings.Contains(dialogHTML, want) {
 			t.Errorf("standard dialog missing %q", want)

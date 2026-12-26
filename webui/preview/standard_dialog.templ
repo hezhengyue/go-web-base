@@ -43,11 +43,17 @@ templ standardDialogBody() {
 }
 
 templ standardDialogFields() {
-	<div class="field ui-field">
-		<label for="standard-dialog-name">设备名称 <span class="req" aria-hidden="true">*</span></label>
-		<input id="standard-dialog-name" name="name" type="text" value="核心交换机" required/>
-		<p class="hint ui-field-hint">点击 Actions 中的保存按钮通过 form 属性提交此表单。</p>
-	</div>
+	@components.FormField(components.FormFieldProps{
+		Label:    "设备名称",
+		For:      "standard-dialog-name",
+		Required: true,
+		Hint:     "点击 Actions 中的保存按钮通过 form 属性提交此表单。",
+		Control:  standardDialogNameInput(),
+	})
+}
+
+templ standardDialogNameInput() {
+	<input id="standard-dialog-name" name="name" type="text" value="核心交换机" required/>
 }
 
 templ standardDialogActions() {

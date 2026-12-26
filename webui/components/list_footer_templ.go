@@ -9,9 +9,9 @@ package components
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
-// ListFooter is the fixed bottom bar for list pages. It keeps batch actions on
-// the left and pagination on the right in one row and reserves page bottom
-// space through CSS so content is never covered.
+// ListFooter is the static in-card footer for list pages. It keeps batch actions
+// on the left and pagination on the right in one row. It stays in normal flow,
+// so it does not need extra page bottom padding; .wrap already owns that spacing.
 func ListFooter(p ListFooterProps) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context

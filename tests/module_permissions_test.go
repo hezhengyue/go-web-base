@@ -75,14 +75,14 @@ func TestRolesAndBackupAreAdminOnly(t *testing.T) {
 		t.Fatalf("ordinary POST /admin/backups = %d, want 403", rec.Code)
 	}
 
-	// 超级管理员可以访问角色与备份；“立即备份”直接放在页面操作区，不再包卡片。
+	// 超级管理员可以访问角色与备份；“立即备份”直接放在页面顶部公共工具栏，不再包卡片。
 	roles := request(h, http.MethodGet, "/admin/roles", nil, adminCookie, "", false)
 	if roles.Code != http.StatusOK || !strings.Contains(roles.Body.String(), "新建角色") {
 		t.Fatalf("admin roles page = %d body=%s", roles.Code, roles.Body.String())
 	}
 	page := request(h, http.MethodGet, "/admin/backups", nil, adminCookie, "", false)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "ui-page-actions") ||
-		!strings.Contains(page.Body.String(), "立即备份") {
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "data-ui-backup-toolbar") ||
+		!strings.Contains(page.Body.String(), "ui-toolbar-left") || !strings.Contains(page.Body.String(), "立即备份") {
 		t.Fatalf("admin backup page = %d body=%s", page.Code, page.Body.String())
 	}
 	create := request(h, http.MethodPost, "/admin/backups", strings.NewReader(url.Values{

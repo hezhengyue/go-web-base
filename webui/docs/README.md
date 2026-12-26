@@ -161,10 +161,10 @@ go test ./...
 | `Card` | 页面内容容器 | 业务页面统一用 `Card`，不手写 `div.ui-card`；列表卡片传 `Class:"ui-list-card"` |
 | `FilterBar` | 列表工具栏/筛选区 | 传 `Left` 时渲染 `.ui-toolbar`（左侧操作、右侧 GET 筛选表单，`Fields` 放搜索/Popover）；有搜索需求才使用。无 `Left` 的旧 `.row.ui-filter-bar` 模式仅兼容保留；只有操作按钮时用 `.ui-toolbar` 公共布局，不渲染空搜索栏 |
 | `ListToolbar` | 旧列表工具栏 | 兼容保留的导出组件（`Title`、`CountText`、`Search`、`Actions`）；当前 Base 生产列表未使用，新标准列表不要使用 |
-| `DataTable` | 表格 | `ColumnCount` 是必填的显式列数契约，用于空行 `colspan`；不再从 `Head` 自动推导。配合 `Card Class:"ui-list-card"` 使用扁平列表卡片、浅灰表头竖线、勾选行浅蓝 |
+| `DataTable` | 表格 | `ColumnCount` 是必填的显式列数契约，用于空行 `colspan`；不再从 `Head` 自动推导。配合 `Card Class:"ui-list-card"` 使用扁平列表卡片、浅蓝表头竖线、勾选行浅蓝 |
 | `BatchSelectAll` / `RowSelect` / `BatchSelect` | 全选、半选、批量提交 | 通过 `data-ui-batch-*` 作用域绑定，支持禁用行、过滤后重算；`Actions` 支持多个批量动作（启用/停用/删除）与 `IconPath` 图标，危险动作渲染为红色描边按钮。`Fixed` 字段仅为兼容保留，当前无对应固定定位 CSS，标准用法是放入 `ListFooter.Left` |
 | `Pagination` | 默认常驻分页 | 单行显示总量、每页条数下拉框（默认 10/20/50/100 条/页）、页码窗口与“前往 N 页”；`pagesize.js` 在每页条数变化时自动提交所在表单并保留筛选 Query。`PageSizeURL` 是供调用方构造 URL 的辅助函数，不是分页组件内部行为；当前组件不渲染“当前范围”文本 |
-| `ListFooter` | 列表底部栏 | 实际为列表卡片内、表格下方的静态底栏（不是 fixed）；左侧放 `BatchSelect` 批量操作，右侧放 `Pagination`；页面存在该底栏时公共 CSS 会预留底部空间 |
+| `ListFooter` | 列表底部栏 | 实际为列表卡片内、表格下方的静态底栏（不是 fixed）；左侧放 `BatchSelect` 批量操作，右侧放 `Pagination`；它是静态文档流布局，不遮挡页面内容，也不会为 `.wrap` 额外预留底部内边距 |
 | `PageSize` | 独立每页条数下拉 | 兼容组件，供非分页场景使用；标准列表分页已内置每页条数切换，新页面直接使用 `Pagination` |
 | `ExportAction` | 导出入口 | 保留当前筛选 Query 时复制调用方 map 并去掉 page/page_size，不修改调用方入参 |
 | `ImportPage` / `ImportForm` / `ImportSchema` | CSV 导入页 | 文件字段、模板下载、字段说明统一；操作区在卡片内，不套页面级 `FormFooter` |
@@ -503,7 +503,7 @@ go test ./...
 
 ### 7.3 Playwright 浏览器用例
 
-`webui/preview/e2e/preview.spec.js` 共 20 条用例：原有 16 条（含阶段 1 的 4 条 FormFooter 用例）加上 4 条标准页面用例，覆盖：
+`webui/preview/e2e/preview.spec.js` 共 23 条用例（原有 16 条，其中含 4 条 FormFooter 用例；标准页面 7 条，其中本轮新增无障碍、圆角、短页/留白 3 条），与 `e2e/base-pages.spec.js` 3 条合计 26 条，覆盖：
 
 1. 全选、半选、禁用行、已选计数、确认弹窗、提交后 Toast；
 2. 批量操作保留提交按钮的 name/value；
@@ -523,19 +523,29 @@ go test ./...
 16. FormFooter 外部提交按钮通过 `form` 属性提交 `#standards-form`，携带 CSRF 与 variant；
 17. 标准列表页：搜索、筛选/显示列 Popover、批量选择联动、行内操作、分页，以及只有操作按钮、没有搜索框的工具栏列表；
 18. 标准详情页：信息卡片、状态标签、关联记录 DataTable、仅含返回链接的底部操作栏；
-19. 标准弹窗：`DialogProps.Actions` 操作区、Body 内表单、通过 `form` 属性提交并显示 Toast；
-20. 标准列表/详情/弹窗在 1440/1024/390/375/320px 下无页面横向溢出，弹窗保持在视口内。
+19. 标准弹窗：`DialogProps.Actions` 操作区、Body 内 `FormField`/表单、通过 `form` 属性提交并显示 Toast；
+20. 标准列表/详情/弹窗在 1440/1024/390/375/320px 下无页面横向溢出，弹窗与操作按钮保持在视口内；
+21. 标准弹窗无障碍：`aria-labelledby` 标题关联、可访问名称、打开后焦点进入弹窗、Tab 不进入背景控件、Escape 关闭、操作按钮可见；
+22. 普通卡片与列表卡片在桌面（9px）和移动端（10px）使用相同圆角；
+23. 标准短页面不产生额外文档滚动，移动端列表页与详情页 `.wrap` 底部内边距一致（28px）。
 
-运行方式（需要 Node，首次先在 `webui/preview` 执行 `npm ci`；默认使用本机 Edge，`webServer` 会自动启动预览站）：
+`e2e/base-pages.spec.js` 共 3 条用例，由 `tests/uitestserver` 启动隔离的真实 Base 实例（固定测试管理员、预置 25 个备份文件），覆盖：
+
+24. 备份页：公共 `.ui-toolbar/.ui-toolbar-left` 顶部操作区、无额外包装卡片、`DataTable` 列表卡片、`ListFooter` 批量与分页、行内 `.ui-link-btn`/`.ui-link-btn--danger`、删除确认弹窗；
+25. 系统设置页冻结回归：`.settings-shell`、分组卡片圆角、`.settings-savebar` 底部 12px 吸底、保存按钮尺寸、桌面/移动端无横向溢出；
+26. 用户、任务、备份页：390/375/320px 下 `.wrap` 底部内边距为 28px（`ListFooter` 不再额外增加留白）且无横向溢出；桌面短列表页无额外滚动；普通卡片与列表卡片圆角一致。
+
+运行方式（需要 Node，首次先在 `webui/preview` 执行 `npm ci`；`webServer` 会自动启动预览站和真实 Base 测试服务，默认使用 Playwright 自带 Chromium）：
 
 ```bash
 cd webui/preview
 npm ci
+npx playwright install chromium
 npx playwright test
 # 或回到仓库根目录执行 make test-ui
 ```
 
-若本机没有 Edge，可设置 `PLAYWRIGHT_CHANNEL=chrome` 或使用 Playwright 自带浏览器。
+本机已安装 Edge 时可设置 `PLAYWRIGHT_CHANNEL=msedge` 复用系统浏览器。GitHub Actions 的 `ui-test` 会执行同样的全量测试，失败时上传 `test-results` 截图与 `playwright-report` 报告。
 
 ## 8. 外部 Go Module 引用验证
 

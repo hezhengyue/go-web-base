@@ -160,6 +160,37 @@ func TestBackupCreateDownloadDelete(t *testing.T) {
 }
 
 // 备份列表支持多选与批量删除：底部出现批量删除栏，删除完成后保留未选中的备份。
+func TestBackupEmptyStateUsesPublicComponents(t *testing.T) {
+	db, cfg := newDB(t)
+	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
+	h, err := buildHandler(cfg, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, _ := makeSession(t, db, cfg, "admin")
+
+	res := request(h, http.MethodGet, "/admin/backups", nil, cookie, "", false)
+	if res.Code != http.StatusOK {
+		t.Fatalf("empty backup page status=%d body=%s", res.Code, res.Body.String())
+	}
+	body := res.Body.String()
+	for _, want := range []string{
+		`data-ui-backup-toolbar`, `ui-toolbar-left`, `立即备份`,
+		`id="backups"`, `class="ui-empty-state`, `还没有备份文件`,
+		`必须停服务后手工恢复`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("empty backup page missing %q", want)
+		}
+	}
+	if strings.Contains(body, `ui-page-actions`) {
+		t.Fatal("backup toolbar should use the shared .ui-toolbar layout")
+	}
+	if strings.Contains(body, `ui-pagination`) || strings.Contains(body, `id="backups-batch"`) {
+		t.Fatal("empty backup page should not render batch actions or pagination")
+	}
+}
+
 func TestBackupBatchDelete(t *testing.T) {
 	db, cfg := newDB(t)
 	mustExec(t, db, `UPDATE users SET must_change_password = 0 WHERE username = 'admin'`)
@@ -281,6 +312,21 @@ func TestBackupListPagination(t *testing.T) {
 	}
 	if !strings.Contains(body1, "ui-pagination") || !strings.Contains(body1, "共 <strong>25</strong> 条") {
 		t.Fatal("backup page is missing pagination with total count")
+	}
+	for _, want := range []string{
+		`data-ui-backup-toolbar`, `ui-list-card`, `ui-batch-actions`,
+		`class="ui-link-btn"`, `href="/admin/backups/backup-20260101-000024.zip/download"`,
+		`class="ui-link-btn ui-link-btn--danger"`, `data-confirm=`, `data-confirm-tone="danger"`,
+	} {
+		if !strings.Contains(body1, want) {
+			t.Fatalf("backup list missing %q", want)
+		}
+	}
+	if strings.Contains(body1, `ui-page-actions`) {
+		t.Fatal("backup toolbar should use the shared .ui-toolbar layout")
+	}
+	if strings.Contains(body1, `ui-btn--secondary" href="/admin/backups/`) || strings.Contains(body1, `ui-btn--danger">删除`) {
+		t.Fatal("backup row actions should use ui-link-btn variants")
 	}
 	if !strings.Contains(body1, "page=2") || !strings.Contains(body1, "page_size=10") {
 		t.Fatal("backup pagination is missing page/page_size links")

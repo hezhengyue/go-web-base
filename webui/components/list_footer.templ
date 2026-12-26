@@ -1,8 +1,8 @@
 package components
 
-// ListFooter is the fixed bottom bar for list pages. It keeps batch actions on
-// the left and pagination on the right in one row and reserves page bottom
-// space through CSS so content is never covered.
+// ListFooter is the static in-card footer for list pages. It keeps batch actions
+// on the left and pagination on the right in one row. It stays in normal flow,
+// so it does not need extra page bottom padding; .wrap already owns that spacing.
 templ ListFooter(p ListFooterProps) {
 	<div class="ui-list-footer" data-ui-list-footer>
 		if p.Left != nil {

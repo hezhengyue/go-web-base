@@ -23,6 +23,8 @@
   --table-head-bg: #f2f6fd;
   --table-head-text: #52627a;
   --table-border: #e7edf6;
+  /* 卡片专用圆角：普通卡片与列表卡片共用；不要改全局 --radius，其他组件仍在用。 */
+  --card-radius: 9px;
   --table-row-hover: #f4f8ff;
   --sidebar: #f7f9fd;
   --sidebar-hover: #edf3ff;
@@ -37,6 +39,9 @@
 * { box-sizing: border-box; }
 html { min-width: 320px; scroll-behavior: smooth; }
 body {
+  /* 建立 BFC，避免桌面端固定顶栏的 56px 上边距与 body 的 100vh min-height 发生外边距折叠，
+     导致短内容页面也平白多出 56px 垂直滚动。 */
+  display: flow-root;
   margin: 0;
   min-height: 100vh;
   color: var(--text);
@@ -365,7 +370,7 @@ p.muted { font-size: 13px; line-height: 1.65; }
   overflow-x: auto;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--card-radius);
   box-shadow: 0 1px 3px rgba(15, 23, 42, .04);
 }
 .card > h2:first-child, .ui-card > h2:first-child { margin-top: 0; }
@@ -802,9 +807,10 @@ ul { padding-left: 20px; }
 }
 
 @media (max-width: 760px) {
+  :root { --card-radius: 10px; }
   .wrap { width: calc(100% - 28px); margin: 18px auto 34px; }
   body:has(header.top nav) .wrap { padding: 20px 14px 34px; }
-  .card, .ui-card { padding: 17px; border-radius: 10px; }
+  .card, .ui-card { padding: 17px; border-radius: var(--card-radius); }
   h1 { margin-bottom: 16px; font-size: 22px; }
   .split { grid-template-columns: 1fr; gap: 0; }
   .split > .card, .split > .ui-card { margin-bottom: 14px; }

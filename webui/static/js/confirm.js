@@ -10,9 +10,10 @@
 		return new Promise(function (resolve) {
 			var dialog = document.createElement("dialog");
 			dialog.className = "ui-dialog " + (danger ? "danger" : "warn");
+			dialog.setAttribute("aria-labelledby", "confirm-dialog-title");
 			dialog.innerHTML =
 				'<div class="modal-card">' +
-				'<div class="modal-head"><span class="modal-icon" aria-hidden="true">!</span><strong>请确认</strong></div>' +
+				'<div class="modal-head"><span class="modal-icon" aria-hidden="true">!</span><strong id="confirm-dialog-title">请确认</strong></div>' +
 				'<p class="modal-body"></p>' +
 				'<div class="modal-acts">' +
 				'<button type="button" class="ui-btn ui-btn--secondary" data-act="cancel">取消</button>' +
