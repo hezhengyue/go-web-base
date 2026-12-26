@@ -33,15 +33,15 @@ func (h *Handler) WithWorkers(w worker.Runner) *Handler {
 新业务模块的后台任务**必须**使用 `platform/taskcenter`，不要再接入 `platform/jobs`：
 
 - `platform/taskcenter` 是公共包，只依赖 Go 标准库，不得引用 Base 的 `internal/...`、`store`、templ 页面、业务模块或 HTTP Handler。
-- 任务主记录与阶段事件使用 `task_center_tasks` / `task_center_events`，由应用自己的 Goose migration 管理（Base 参考 `db/migrations/00007_task_center.sql` 与 `00008_task_center_client_ip.sql`）；不要覆盖或删除业务模块自己的记录表。
+- 任务主记录与阶段事件使用 `task_center_tasks` / `task_center_events`。在 Base 中它们是 Base 核心表，由 Base 核心迁移 `db/migrations/00007_task_center.sql` 与 `00008_task_center_client_ip.sql` 创建和维护，业务模块不得修改；独立使用 `platform/taskcenter` 包的应用需自行用 Goose migration 创建这两张表。迁移所有权与旧库接管边界见 [database-migrations.md](database-migrations.md)。
 - 可选状态：`queued`、`running`、`succeeded`、`failed`、`cancel_requested`、`cancelled`、`interrupted`；终态不可被进度/统计覆盖。
-- 创建只有 `Manager.Submit` 一个入口：带 `IdempotencyKey` 时按 `Module + OwnerID + Key` 幂等；并发上限 `MaxRunning`；worker 已停止时返回 `ErrStopped` 并把任务落为 `interrupted`。
-- 取消：`Manager.RequestCancel` 改状态为 `cancel_requested`，并以 `ErrCancelledByUser` 取消真实 worker Context；worker 退出后落 `cancelled`。服务停止由父 Context 取消并落 `interrupted`。进程重启后遗留活动任务由 `RecoverInterrupted` 标 `interrupted`，不自动续跑。
-- 任务执行体通过 `*taskcenter.Handle` 更新进度/统计/错误/阶段事件；终态后调用返回 `ErrFinished`。错误明细最多 100 条、事件最多 200 条，消息与阶段名有字符上限。
-- 任务查询/取消/删除必须带 `OwnerID`（非本人统一 `ErrNotFound`）；活动任务不可删除，删除终态任务会级联清理事件。Base 页面不提供人工删除入口，仅使用 30 天保留期自动清理；超级管理员全局查看使用只读的 `GetAny` / `EventsAny`，取消仍只允许本人。
+- 创建只有 `Manager.Submit` 一个入口：带 `IdempotencyKey` 时按 `Module + OwnerID + Key` 幂等；并发上限 `MaxRunning`。`runner` 为 nil 时 `Submit` 直接返回 `ErrStopped` 且不创建任务；已登记任务但 `Runner.Go` 返回 false 时任务落为 `interrupted` 并返回 `ErrStopped`。
+- 取消：`Manager.RequestCancel` 改状态为 `cancel_requested`，并以公开错误变量 `ErrCancelledByUser` 取消真实 worker Context；worker 因取消退出/返回错误后落 `cancelled`（重复取消 `cancel_requested` 是幂等的；已终态返回 `ErrFinished`）。服务停止由父 Context 取消并落 `interrupted`。执行体返回 `nil` 时即使取消/关机同时发生也按 `succeeded` 落盘；进程重启后遗留活动任务由 `RecoverInterrupted` 标 `interrupted`，不自动续跑。
+- 任务执行体通过 `*taskcenter.Handle` 更新进度/统计/错误/阶段事件；终态后调用返回 `ErrFinished`。错误明细默认最多 100 条、事件最多 200 条（可由 `Options` 调整），消息与阶段名有字符上限。
+- 任务查询/取消/删除必须带 `OwnerID`（非本人统一 `ErrNotFound`）；活动任务不可删除，删除终态任务会级联清理事件。Base 页面不提供人工删除入口，仅使用保留期自动清理；超级管理员全局查看使用只读的 `GetAny` / `EventsAny`，取消/删除仍只允许本人。
 - 终态任务默认保留 30 天，由 `PurgeExpired` 清理；Base 通过系统设置「任务历史保留天数」（1–3650 天）调用 `PurgeBefore` 动态清理，启动先跑一次、之后每 24 小时一次。
-- 页面/API 复用 `webui` 的 `TaskProgress`；任务历史页面按 `tasks:read` 查看、`tasks:write` 取消自己的任务，普通用户只看自己的任务，超级管理员可只读查看全部任务。
-- 现有参考实现：用户 CSV 导入（`internal/users`）、系统备份（`internal/backupview`）、任务中心页面（`internal/tasksview`）。完整 API 与状态机见 [docs/task-center.md](task-center.md)。
+- 页面/API 复用 `webui` 的 `TaskProgress`；任务历史页面按 `tasks:read` 查看、`tasks:write` 取消自己的任务，普通用户只看自己的任务，超级管理员可只读查看全部任务但只能取消自己的任务。完整语义见 [task-center.md](task-center.md)。
+- 现有参考实现：用户 CSV 导入（`internal/users`）、系统备份（`internal/backupview`）、任务中心页面（`internal/tasksview`）。
 
 ### jobs.Manager 的能力边界（旧包，仅历史兼容）
 

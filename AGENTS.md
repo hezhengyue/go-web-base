@@ -99,7 +99,7 @@
 - 每新增或修改一项公共 UI 规范，必须同时更新：
   1. `webui/docs/ui-standards.md`（设计规则）；
   2. `webui/preview/` 对应可运行标准页面；
-  3. Go 测试与/或 `webui/preview/e2e/preview.spec.js` Playwright 用例。
+  3. Go 测试与/或 `webui/preview/e2e/preview.spec.js`（公共组件/标准页）或 `webui/preview/e2e/base-pages.spec.js`（真实 Base 页面）Playwright 用例。
 - 新增表单页面时，必须参考 `/standards/form` 实际运行页面，而不是仅复制文档文字。
 - 修改 `FormFooter` 或其相关 CSS 时，必须执行长短表单、滚动吸底、末尾遮挡、响应式与外部提交关联的浏览器测试。
 - 修改按钮、表单、表格公共 CSS 时，必须验证受影响的 preview 页面与 Base 代表性页面。

@@ -23,7 +23,7 @@ require github.com/hezhengyue/go-web-base vX.Y.Z
 5. 不在 Base 仓库中合并任何业务项目代码。
 6. 发布后使用独立临时模块实际拉取正式版本（不使用 `replace`）完成外部消费验收：`make verify-external-release VERSION=v0.2.0`（或运行 `bash scripts/verify-external-version.sh v0.2.0`，GitHub Actions 的 `external-consumer` 工作流也可手动填写版本触发）。
 
-> 当前状态：`v0.2.0` 为当前发布版本；`v0.1.1`（已通过独立临时模块正式版本消费验证）与 `v0.1.0` Tag 保持原样。发布后使用 `make verify-external-release VERSION=v0.2.0` 完成 `v0.2.0` 正式版本消费验收。后续修复使用新的提交和版本发布，不要移动已推送的 Tag。
+> 当前状态：`v0.2.0` 为当前发布版本，已通过独立临时模块正式版本消费验证（`make verify-external-release VERSION=v0.2.0`，不使用 `replace`）和 GitHub Actions `external-consumer` 手动触发运行（基于发布提交 `9ef5a2d`，结论 `success`）；`v0.1.1`（历史验证通过）与 `v0.1.0` Tag 保持原样。后续修复使用新的提交和版本发布，不要移动已推送的 Tag。若默认 Go 代理网络不可达，可按 `docs/integration.md` 第 1 节说明设置 `GOPROXY` / `GOSUMDB` 后执行同一命令。
 
 ## 3. 业务项目升级流程
 
@@ -73,7 +73,7 @@ CI 应使用 `go 1.26.x` 的最新补丁版本（例如通过 `actions/setup-go`
 - `v0.x`：公共 API 仍在稳定过程中；破坏兼容变更提升次版本并在 `CHANGELOG.md` / Release 写明迁移方法。
 - `v1.0.0` 起遵循 SemVer：兼容新增升 patch/minor，破坏性变更加主版本。
 - 公共 API 不得导出 Base `internal/*` 类型；内部实现可自由调整。
-- 业务数据库迁移与 Base 核心迁移分表跟踪（Base 使用 `goose_db_version`，业务使用 `goose_<module>_db_version`）。
+- 业务数据库迁移与 Base 核心迁移分表跟踪（Base 使用 `goose_db_version`，业务使用 `goose_<module>_db_version`）；业务不得修改或删除 Base 的 `goose_db_version` 记录，迁移归属与旧库接管边界以 [database-migrations.md](database-migrations.md) 为准。v0.2.0 不提供旧数据库接管 API。
 
 ## 5. 安全更新
 

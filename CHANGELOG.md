@@ -1,5 +1,14 @@
 # 变更记录
 
+## 未发布
+
+- v0.2.0 发布后文档审计与外部接入边界完善（不修改已发布的 API、数据库结构、任务/权限语义与 v0.2.0 Tag）：
+  - 新增 `docs/database-migrations.md`：以模块、表所有权和启动入口（`baseapp.Open` → `database.MigrateAll`）明确 Base 核心迁移与业务迁移边界；明确 `goose_db_version` 归 Base、业务使用 `goose_<name>_db_version`、不得删除迁移记录或直接写 `role_permissions`；记录 v0.2.0 不提供旧数据库 Legacy Migration / Database Adoption 公开 API（`LegacyDatabaseFiles` 只检测旧布局），并给出后续版本由 Base 管理的接管 API 设计建议与验收要求。
+  - 修正 `BASE_COMPATIBILITY.md`：核心迁移说明从过期的 `00001–00007` 改为当前实际 `00001`–`00008` 并按所有权判定；补充不修改 `goose_db_version`、无旧库接管 API 与接入检查表；`docs/api.md` 修正 `platform/backup` “不提供自动恢复”，补充 `database`/`taskcenter` 边界引用。
+  - 重写 `docs/task-center.md` 为当前实际语义：补齐 `Options`/公开错误变量（含真实存在的 `ErrCancelledByUser`）、状态机、`cancelled`/`interrupted`/`failed` 边界、执行体返回 `nil` 按 `succeeded` 落盘、取消幂等与归属、`tasks:read`/`tasks:write`/超级管理员只读边界、非调度器与非业务双向同步定位、迁移所有权；移除过时的测试包数与阶段记录。
+  - 同步 `docs/development.md`、`docs/integration.md`、`docs/upgrading.md`、`docs/backup-restore.md`、`CONFIG.md`、`README.md`、`AGENTS.md`、`webui/docs/README.md`：修正任务中心提交/取消细节、系统服务预检参数、固定参数与后台设置的说明矛盾、Playwright 用例总数（32 条）与文件清单、文档索引；记录 `v0.2.0` 正式外部消费验证结果与 Go 代理网络参数提示。
+  - 文档代码示例通过独立临时模块（本地 `replace`）编译验证；实际执行 `go vet ./...`、`go test ./... -count=1`（52 个包，无失败）、生成物哈希校验（44 个文件一致）、`make check-release`、`make test-external`、Playwright 32/32、`make verify-external-release VERSION=v0.2.0`（WSL Go，使用 `GOPROXY=https://goproxy.cn,direct GOSUMDB=sum.golang.google.cn` 时通过；默认代理本机 TLS 超时）以及 GitHub Actions `external-consumer` 工作流手动触发（基于 `9ef5a2d`，结论 `success`）。
+
 ## 2026-12-26 · v0.2.0
 
 - 即时搜索无匹配提示无障碍收尾：动态生成的紧凑 `EmptyState` 提示区域增加 `role="status"` 与 `aria-live="polite"`（图标保持 `aria-hidden="true"`），Playwright 增加对应无障碍属性断言；文档明确动态空状态类名/结构/文案与公共 `EmptyState` 的同步约束。视觉样式未改动。

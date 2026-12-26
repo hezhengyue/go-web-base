@@ -29,6 +29,7 @@ go-web-base/
 │   │   ├── card.templ
 │   │   ├── filter_bar.templ
 │   │   ├── list_toolbar.templ
+│   │   ├── popover.templ
 │   │   ├── data_table.templ
 │   │   ├── batch_select.templ
 │   │   ├── pagination.templ
@@ -50,7 +51,7 @@ go-web-base/
 │   │   ├── pages.templ
 │   │   ├── preview_test.go
 │   │   ├── playwright.config.js
-│   │   └── e2e/preview.spec.js
+│   │   └── e2e/{preview,base-pages}.spec.js
 │   └── docs/
 │       ├── README.md             # 组件 Props、示例与兼容说明（本文件）
 │       └── ui-standards.md       # 唯一权威页面设计规范

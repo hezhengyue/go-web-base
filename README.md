@@ -212,7 +212,7 @@ make check-generated  # 重新生成 SQL/templ 代码，若与提交版本不一
 make check-release     # 发布检查：模块路径、外部导入边界、禁止占位路径残留
 ```
 
-`sqlc` / `templ` 生成物（`internal/store/*.sql.go`、`*_templ.go`）随源码提交；`make test` 在工具可用时会重新生成一次并比较内容，防止源文件改了、生成物没跟上。`webui/preview` 的 12 条 Playwright 用例不在 `make test` 链里（需要 Node 与浏览器），先在 `webui/preview` 执行 `npm ci`，再用 `make test-ui` 单独运行；GitHub Actions 的 `ui-test` job 使用 Ubuntu Chromium 执行同一组用例。
+`sqlc` / `templ` 生成物（`internal/store/*.sql.go`、`*_templ.go`）随源码提交；`make test` 在工具可用时会重新生成一次并比较内容，防止源文件改了、生成物没跟上。`webui/preview` 的 Playwright 用例当前共 32 条（`preview.spec.js` 23 条 + `base-pages.spec.js` 9 条），不在 `make test` 链里（需要 Node 与浏览器），先在 `webui/preview` 执行 `npm ci`，再用 `make test-ui` 单独运行；GitHub Actions 的 `ui-test` job 使用 Ubuntu Chromium 执行同一组用例。
 
 Base 正式模块路径已统一为 `github.com/hezhengyue/go-web-base`，全仓导入路径同步完成。`make check-release` 会校验 `go.mod` 模块路径正确、全仓无旧占位路径残留，并检查外部示例没有导入 Base 的 `internal` 包。当前正式版本为 `v0.2.0`，包含 `v0.1.1` 之后的公共 UI 架构治理、真实业务页面 UI 标准化、即时搜索无匹配状态与无障碍提示、导入进度浏览器回归等 UI 基线改进；`v0.1.1`、`v0.1.0` 保持原 Tag 不变。业务项目使用 `require github.com/hezhengyue/go-web-base v0.2.0` 引用，后续版本按实际发布 Tag 升级。不要用 `master` 提交号替代正式版本依赖。
 
@@ -283,8 +283,9 @@ go build -o .\dist\goweb-linux-arm64 .\cmd\server
 - [docs/import-export.md](docs/import-export.md)：CSV 导入导出与后台任务的基础能力、接线清单。
 - [docs/integration.md](docs/integration.md)：外部业务项目接入方式、`baseapp` 模块注册与运行示例。
 - [docs/api.md](docs/api.md)：Base 公共包与稳定 API 清单。
+- [docs/database-migrations.md](docs/database-migrations.md)：数据库迁移所有权、独立业务版本表、旧布局检测与旧数据库接管 API 缺口（v0.2.0 不提供接管 API）。
 - [docs/upgrading.md](docs/upgrading.md)：版本发布、依赖升级、Dependabot/CI 与安全更新流程。
-- [docs/task-center.md](docs/task-center.md)：通用任务执行中心（`platform/taskcenter`）公共 API、状态机、Base 接入、测试记录与限制。
+- [docs/task-center.md](docs/task-center.md)：通用任务执行中心（`platform/taskcenter`）公共 API、状态机、取消与权限语义、迁移、Base 接入与限制。
 - [BASE_COMPATIBILITY.md](BASE_COMPATIBILITY.md)：独立 Git / 正式 Go Module 依赖下的下游兼容契约与发布检查表。
 - [docs/development.md](docs/development.md)：Base 开发规范（Worker 注入、任务中心边界、审计常量、导出两段式、上传策略）。
 - [docs/backup-restore.md](docs/backup-restore.md)：备份 ZIP 结构、停服务恢复步骤与 SQLite WAL 清理。

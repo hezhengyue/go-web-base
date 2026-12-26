@@ -2,124 +2,181 @@
 
 ## 定位
 
-任务中心是 `go-web-base` 内的通用任务底座，负责**状态、进度、阶段事件、取消和历史**，并持久化任务主记录与事件。
+`platform/taskcenter` 是 Base 的通用任务执行管理底座，负责**任务状态、进度、统计、阶段事件、取消、历史与持久化**。它管的是“已经提交的任务如何执行和记录”，**不是定时调度器**：
 
-它**不是**自动重试队列、断点续跑队列或定时调度器：
+- 后台执行由应用注入的 `Runner`（通常是 `platform/worker.Group`）控制生命周期；任务中心不创建自己的 goroutine 池，也不引用 Base 的 `internal` 包。
+- 不负责定时调度：业务项目自行决定何时提交任务（例如业务自己的定时计划调用 `Manager.Submit`）。
+- 不做自动重试、断点续跑、跨实例协调或任务优先级队列；进程重启后遗留的 `queued` / `running` / `cancel_requested` 统一标记为 `interrupted`，不自动重跑。
+- 不自动同步或映射业务记录表：任务中心不读写业务表，也不提供“业务记录 ↔ 任务”的双向同步或持久化映射；需要时由业务模块在自己的表中保存关联字段。
+- Base 中 `task_center_tasks` / `task_center_events` 是 Base 核心表，由 Base 核心迁移创建；业务模块不得修改。独立使用 `platform/taskcenter` 包的应用需自行创建这两张表。
 
-- 后台执行仍由应用现有的 `worker.Group` 控制生命周期（`Go` / `Stop` / `Wait`）；`platform/taskcenter` 只依赖结构接口 `Runner`，不引用应用 `internal` 包。
-- 服务重启后，遗留的 `queued` / `running` / `cancel_requested` 统一标记为 `interrupted`，不自动重跑。
-- 业务模块自己的记录表不受影响；迁移由应用自己的 Goose migration 管理。
+## 公共 API
 
-## 公共 API（`platform/taskcenter`）
+实际导出符号以 `platform/taskcenter` 为准（已核对 v0.2.0）：
+
+- 入口：`New(db, runner, Options)`、`Manager.Options()`。
+- 任务：`Submit`、`Get`、`GetAny`、`List`、`RequestCancel`、`Delete`、`RecoverInterrupted`、`PurgeExpired`、`PurgeBefore`。
+- 执行句柄：`Handle.ID()`、`Handle.Progress(done)`、`Handle.SetStats(stats)`、`Handle.AddError(line, message)`、`Handle.Stage(stage, message)`；这些更新方法在终态后返回 `ErrFinished`。
+- 类型：`Manager`、`Handle`、`Runner`、`RunFunc`、`StartRequest`、`Snapshot`、`Stat`、`Entry`、`Event`、`ListFilter`、`Status`、`Options`。
+- 公开错误变量：`ErrNotFound`、`ErrTooManyRunning`、`ErrFinished`、`ErrNotCancellable`、`ErrActive`、`ErrStopped`、`ErrInvalid`、`ErrCancelledByUser`。
+- 事件类型常量：`EventCreated`、`EventStarted`、`EventStage`、`EventCancelRequested`、`EventSucceeded`、`EventFailed`、`EventCancelled`、`EventInterrupted`。
+
+### 典型调用
 
 ```go
 mgr, err := taskcenter.New(db, workers, taskcenter.Options{})
-// 进程启动时执行一次：把上次遗留的活动任务标成 interrupted，不自动续跑
-recovered, err := mgr.RecoverInterrupted(ctx)
+if err != nil {
+    return err
+}
+// 进程启动时执行一次：清理上次进程遗留的活动任务，不重新执行
+if _, err := mgr.RecoverInterrupted(ctx); err != nil {
+    return err
+}
 
 snap, created, err := mgr.Submit(ctx, taskcenter.StartRequest{
-    Module: "persons", Type: "persons-import", Title: "导入人员",
+    Module: "demoapp", Type: "items-import", Title: "导入数据",
     OwnerID: actorID, OwnerName: actorName, ClientIP: clientIP, Total: total,
     IdempotencyKey: "import:" + token,
 }, func(ctx context.Context, h *taskcenter.Handle) error {
-    h.Stage("解析", "开始解析 CSV")
-    h.Progress(done)
-    h.SetStats([]taskcenter.Stat{{Key: "created", Label: "新增", Value: n}})
-    h.AddError(line, message)
-    return err
+    if errors.Is(context.Cause(ctx), taskcenter.ErrCancelledByUser) {
+        return context.Cause(ctx)
+    }
+    if err := h.Stage("parse", "开始解析 CSV"); err != nil {
+        return err
+    }
+    if err := h.Progress(done); err != nil {
+        return err
+    }
+    if err := h.SetStats([]taskcenter.Stat{{Key: "created", Label: "新增", Value: n}}); err != nil {
+        return err
+    }
+    if err := h.AddError(line, message); err != nil {
+        return err
+    }
+    return nil
 })
+if err != nil {
+    return err
+}
+_ = created // created=false 表示命中幂等已有任务，没有重复启动执行体
 
-snap, _ = mgr.Get(ctx, id, ownerID)
-items, total, _ := mgr.List(ctx, taskcenter.ListFilter{OwnerID: ownerID, OwnerName: "alice", Type: "backup", Status: taskcenter.StatusFailed, Query: "导入", Limit: 20, Offset: 0})
-events, _ := mgr.Events(ctx, id, ownerID)
-// 超级管理员全局只读视图：GetAny / EventsAny 不校验 owner，仅用于读取
-snapAny, _ := mgr.GetAny(ctx, id)
-eventsAny, _ := mgr.EventsAny(ctx, id)
-_, _ = mgr.RequestCancel(ctx, id, ownerID, "用户取消任务")
-deleted, _ := mgr.PurgeExpired(ctx)
-// 应用按系统设置中的保留天数动态清理：只删除 cutoff 之前进入终态的任务
-deleted, _ = mgr.PurgeBefore(ctx, time.Now().AddDate(0, 0, -days))
+snap, err = mgr.Get(ctx, snap.ID, actorID)
+if err != nil {
+    return err
+}
+items, total, err := mgr.List(ctx, taskcenter.ListFilter{
+    OwnerID: actorID, Type: "items-import", Status: taskcenter.StatusFailed,
+    Query: "导入", Limit: 20, Offset: 0,
+})
+if err != nil {
+    return err
+}
+_, _ = items, total
+
+events, err := mgr.Events(ctx, snap.ID, actorID)
+if err != nil {
+    return err
+}
+_ = events
+
+// 超级管理员全局只读视图使用 GetAny / EventsAny，不参与取消、删除等写操作
+snapAny, err := mgr.GetAny(ctx, snap.ID)
+if err != nil {
+    return err
+}
+eventsAny, err := mgr.EventsAny(ctx, snap.ID)
+if err != nil {
+    return err
+}
+_, _ = snapAny, eventsAny
+
+// 取消只能取消自己的任务；重复取消已处于 cancel_requested 的任务是幂等的
+cancelSnap, err := mgr.RequestCancel(ctx, snap.ID, actorID, "用户取消任务")
+if err != nil && !errors.Is(err, taskcenter.ErrFinished) {
+    return err
+}
+_ = cancelSnap
+
+// 应用可按系统设置动态调用 PurgeBefore；只删除 cutoff 之前已进入终态的任务
+deleted, err := mgr.PurgeBefore(ctx, time.Now().AddDate(0, 0, -days))
+if err != nil {
+    return err
+}
+_ = deleted
 ```
 
-- 归属：`Get` / `Events` / `RequestCancel` / `Delete` 都按 `OwnerID` 校验，非本人或不存在统一返回 `ErrNotFound`。`GetAny` / `EventsAny` 仅供超级管理员只读查看，不参与取消/删除等写操作。
-- 来源 IP：`StartRequest.ClientIP` 随任务落库（为空时页面显示 `—`），由调用方从请求上下文 `ctxutil.ClientIP` 传入；Base 的用户导入与系统备份任务已接入。
-- 幂等：`Module + OwnerID + IdempotencyKey` 在保留期内只对应一个任务；空 key 每次新建。
-- 并发上限：默认同时非终态任务 `MaxRunning=8`，超出返回 `ErrTooManyRunning`。
-- 错误映射：`ErrStopped`（worker 已停止）、`ErrFinished`（终态不可更新/取消）、`ErrNotCancellable`、`ErrActive`（活动任务不可删）、`ErrInvalid`。
-- 限制：错误明细最多 `MaxErrors=100` 条，事件最多 `MaxEvents=200` 条；错误消息 1024 字符、事件消息 512 字符、阶段名 64 字符；`DefaultRetention=30天` 是 `PurgeExpired` 的默认保留期，Base 通过 `PurgeBefore` 按系统设置动态传入截止时间。
-- `Manager.Options()` 返回补齐默认值后的配置副本。
+补充约束：
 
-## 状态机
+- **来源 IP**：`StartRequest.ClientIP` 随任务落库（为空时页面显示 `—`）；Base 页面从 `ctxutil.ClientIP(r.Context())` 取值。Base 的用户导入与系统备份任务已接入。
+- **幂等**：`IdempotencyKey` 非空时按 `Module + OwnerID + IdempotencyKey` 命中已有任务，返回现有快照与 `created=false`，不重复执行；空 key 每次新建。幂等键仅在任务记录保留期内有效，任务被清理后可重新使用。
+- **并发上限**：`Options.MaxRunning` 默认 `DefaultMaxRunning=8`；同时非终态任务达到上限后 `Submit` 返回 `ErrTooManyRunning`。
+- **限制**：`Options.MaxErrors` 默认 `DefaultMaxErrors=100`，`Options.MaxEvents` 默认 `MaxEvents=200`；错误消息超过 `MaxErrorMessageRunes=1024`、事件消息超过 `MaxEventMessageRunes=512`、阶段名超过 `MaxEventStageRunes=64` 会被截断；事件超过上限丢弃最旧记录，错误明细超过上限只累计 `ErrorTotal`。
+- **提交失败**：`runner` 为 `nil` 时 `Submit` 直接返回 `ErrStopped`，不会创建任务；已登记任务但 `Runner.Go` 返回 `false` 时任务落为 `interrupted` 并返回 `ErrStopped`；`run` 为 `nil` 或请求参数非法返回 `ErrInvalid`。`Submit` 的 `ctx` 只用于提交阶段的数据库读写，不决定后台任务生命周期；后台任务使用 `Runner` 提供的父 Context，服务停止时被取消。
+- **错误映射**：`ErrNotFound`（不存在或非本人任务）、`ErrFinished`（终态不可更新/取消）、`ErrNotCancellable`、`ErrActive`（活动任务不可删除）、`ErrTooManyRunning`、`ErrStopped`、`ErrInvalid`；`ErrCancelledByUser` 是传给 worker Context 的取消原因，不作为 `RequestCancel` 的返回错误。
 
-```
+## 状态机与取消语义
+
+### 状态
+
+- 活动状态：`queued`、`running`、`cancel_requested`。
+- 终态：`succeeded`、`failed`、`cancelled`、`interrupted`；终态不可被进度/统计/错误/阶段更新覆盖（返回 `ErrFinished`）。
+- `Status.Valid()` 判断合法状态；`Status.Terminal()` 判断终态；`Status.CanCancel()` 仅对 `queued` / `running` 返回 true（`cancel_requested` 不可再次取消，但重复请求返回当前快照、不报错）。
+
+```text
 queued ──► running ──► succeeded
-                ├───► failed
-                ├───► cancelled           （用户取消：cancel_requested 后 worker 退出）
-                └───► interrupted         （服务停止 / 重启恢复）
-queued/running ──► cancel_requested ──► cancelled / interrupted / failed
+  │           ├──────► failed
+  │           ├──────► cancelled
+  │           └──────► interrupted
+  ├──► interrupted            （Runner 拒绝启动 / 重启恢复）
+  └──► cancel_requested ──► cancelled / succeeded / interrupted
 ```
 
-- 终态：`succeeded`、`failed`、`cancelled`、`interrupted`，进入终态后进度/统计/错误/阶段更新返回 `ErrFinished`。
-- 用户取消：`RequestCancel` 把状态改为 `cancel_requested` 并以 `ErrCancelledByUser` 取消任务 Context；worker 返回后落 `cancelled`。重复取消幂等。
-- 服务停止：worker Context 被父 Context 取消，任务落 `interrupted`。
-- 执行体返回 `nil` 时即使取消/关机同时发生也按 `succeeded` 落盘，避免已完成结果被误报。
-- 执行体 panic 会被兜底转为 `failed`，不影响进程。
-- 事件类型：`created`、`started`、`stage`、`cancel_requested`、`succeeded`、`failed`、`cancelled`、`interrupted`。
+### 最终状态语义（以实际实现为准）
+
+- **`cancelled`（用户主动取消）**：`RequestCancel` 把 `queued` / `running` 推进到 `cancel_requested`，记录事件，并以 `ErrCancelledByUser` 取消任务 Context。若执行体因取消而退出（返回错误或观察到取消），最终落 `cancelled`；若执行体还没开始就已被取消，也落 `cancelled`。任务尚未登记取消上下文时收到取消，执行体启动前会处理 `cancel_requested` 并落 `cancelled`。
+- **`interrupted`（服务停止/进程退出/非正常中断）**：worker 父 Context 被服务停止取消且不是用户取消，任务落 `interrupted`；`Runner.Go` 拒绝启动时也落 `interrupted`；进程重启后 `RecoverInterrupted` 把遗留的 `queued` / `running` / `cancel_requested` 统一标记为 `interrupted`，不自动续跑。
+- **`failed`（任务执行真正失败）**：任务执行体返回非 nil 错误（或 panic，被 recovered 转成错误），且不是用户取消或服务停止导致时，落 `failed`，错误写入 `Errors` / `message`。
+- **特殊规则**：执行体返回 `nil` 时，即使取消或关机同时发生，也按 `succeeded` 落盘（避免已完成的结果被误报为未完成）；这与“取消后执行体返回错误 -> `cancelled`”需区分。
+- **取消幂等与终态**：`RequestCancel` 对 `cancel_requested` 重复调用返回当前快照和 `nil`；对终态返回 `ErrFinished`；任务不存在或不属于该 `ownerID` 返回 `ErrNotFound`。
+- **`ErrCancelledByUser`**：真实导出的公开错误变量（`platform/taskcenter/types.go`），用作任务 Context 的取消原因；执行体可用 `errors.Is(context.Cause(ctx), taskcenter.ErrCancelledByUser)` 判断是否是用户取消。
+
+注意：`cancel_requested` 不直接等于 `cancelled`；最终状态由 worker 退出或恢复流程落盘。若 worker 在取消后仍正常返回 `nil`，按上述特殊规则是 `succeeded`。
+
+## 归属、权限与清理
+
+- **数据层归属**：`Get`、`Events`、`RequestCancel`、`Delete` 都必须传入 `OwnerID`，不存在或不属于该用户统一返回 `ErrNotFound`；`List` 由调用方决定过滤范围，普通页面固定传入当前用户 ID。
+- **全局只读**：`GetAny` / `EventsAny` 不校验 owner，仅供超级管理员只读查看；不能用于取消或删除。
+- **删除**：`Delete` 仅允许删除本人终态任务（非终态 `ErrActive`），并级联清理事件；Base 页面**不提供人工物理删除入口**，只由保留期自动清理。
+- **Base 页面权限（v0.2.0 实际语义）**：
+  - `tasks:read`：访问 `/admin/tasks` 列表、详情、`/state`、`/events`。普通用户只能查看自己的任务；拥有超级管理员角色的账号可查看全部任务（默认全部，可切换“我的任务”），但只是只读视图。
+  - `tasks:write`：访问 `POST /admin/tasks/{id}/cancel`，并且只能取消**本人**的任务；页面取消按钮同时要求 `tasks:write` 与 `任务.OwnerID == 当前用户 ID`。超级管理员也不能取消或删除他人任务。
+  - 取消的归属校验在 `platform/taskcenter` 服务层执行，路由权限不能绕过；备份页、导入进度页只在具备 `tasks:write` 时显示取消按钮。
+- **保留与清理**：终态任务默认保留 `DefaultRetention=30` 天；`PurgeExpired(ctx)` 使用 Manager 默认保留期，`PurgeBefore(ctx, cutoff)` 使用显式截止时间。Base 在启动时先按系统设置「任务历史保留天数」（默认 30 天，范围 1–3650 天）清理一次，之后每 24 小时重新读取设置并清理；实际删除记录时写 `system/taskcenter/purge` 审计。
 
 ## 数据库迁移
 
-`db/migrations/00007_task_center.sql` 新增：
+- 在 Base 中，`db/migrations/00007_task_center.sql` 创建 `task_center_tasks` / `task_center_events`，`00008_task_center_client_ip.sql` 为任务表增加 `client_ip` 列；它们是 **Base 核心迁移**，由 Base 单独维护，业务模块不得修改这两张表。
+- 表结构要点：`task_center_tasks` 状态有 CHECK 约束，`(module, owner_id, idempotency_key)` 部分唯一索引（空 key 不参与）；`task_center_events` 通过 `task_id` 外键 `ON DELETE CASCADE`。
+- 独立使用 `platform/taskcenter` 包（不经 `baseapp.Open`）的应用，必须自行用 Goose migration 创建对应表；业务模块不要重复创建或覆盖 Base 核心表。
+- 迁移所有权、旧数据库接管 API 缺口与独立业务版本表规则统一见 [database-migrations.md](database-migrations.md)。
 
-- `task_center_tasks`：任务主记录，状态有 CHECK 约束，`(module, owner_id, idempotency_key)` 部分唯一索引（空 key 不参与），按用户创建时间和状态更新时间建索引。
-- `task_center_events`：阶段事件，`task_id` 外键 `ON DELETE CASCADE`。
-- `00008_task_center_client_ip.sql`：为 `task_center_tasks` 增加 `client_ip` 列（老任务默认空串）。
+## Base 接入现状
 
-不修改任何业务表（用户、备份、审计等）。
+- `baseapp.Open` 创建 `taskcenter.Manager`；启动时执行 `RecoverInterrupted`；`Runtime.Run` 启动先清理一次过期任务，之后每 24 小时清理一次。
+- 用户 CSV 导入（`internal/users`）与系统备份（`internal/backupview`）通过 `Runtime.Tasks().Submit` 提交任务，分别使用幂等键 `import:<token>`、`backup:<token>`；取消请求入口与进度页/备份页已接入。
+- 任务中心页面（`internal/tasksview`）：`GET /admin/tasks`、`GET /admin/tasks/{id}`、`GET /admin/tasks/{id}/state`、`GET /admin/tasks/{id}/events`（`tasks:read`），`POST /admin/tasks/{id}/cancel`（`tasks:write`）。
+- 旧 `platform/jobs` 仍保留用于历史测试/兼容旧代码，新业务统一使用 `platform/taskcenter`；不要再新增 `jobs.Manager` 依赖。
 
-## Base 接入
+## 验证与已知限制
 
-- `internal/app/app.go`：`Open` 与 `newHandler` 都会创建 `taskcenter.Manager`；启动时执行 `RecoverInterrupted`；`Run` 启动先按系统设置「任务历史保留天数」清理一次过期任务，之后每 24 小时重新读取设置并清理；实际删除记录时写一条 `system/taskcenter/purge` 审计。
-- 用户导入 `internal/users`：`Submit` 幂等键 `import:<token>`，保留逐行错误、统计、邮件未知结果与回滚语义；取消按钮指向导入进度页。
-- 系统备份 `internal/backupview`：`Submit` 幂等键 `backup:<token>`，保留单任务锁与审计语义；取消按钮指向备份页。
-- 任务中心页面 `internal/tasksview`：
-  - `GET /admin/tasks`：普通用户只显示自己的任务；超级管理员默认显示全部任务，可切换「全部任务 / 我的任务」并按操作者、任务状态、任务类型筛选；展示操作者与来源 IP；
-  - `GET /admin/tasks/{id}`：任务详情与阶段事件（含来源 IP）；普通用户仅本人，超级管理员可只读查看他人任务；
-  - `GET /admin/tasks/{id}/state`：`TaskSnapshot` JSON（`Cache-Control: no-store`）；
-  - `GET /admin/tasks/{id}/events`：事件 JSON；
-  - `POST /admin/tasks/{id}/cancel`：请求取消（CSRF、归属校验，只能取消自己的任务；`next` 仅允许 `/admin/` 站内路径）。
-- 任务记录不提供人工物理删除入口，由系统设置「任务历史保留天数」（默认 30 天，范围 1–3650 天）自动清理；`platform/taskcenter` 的 `Delete` 仅作为底层 API 保留。
-- 路由守卫在 `internal/app/routes.go` 统一声明：查看使用 `tasks:read`，取消使用 `tasks:write`；取消的归属仍由服务层按当前登录用户校验。备份页/导入页只有具备 `tasks:write` 时才显示请求取消按钮。
+当前已验证范围（v0.2.0 代码基线）：
 
-## 测试记录（2026-12-25 实际执行）
+- `platform/taskcenter` 单测覆盖：状态转换与终态保护、失败与 panic、消息截断、用户取消传播、取消发生在 worker 启动前、服务停止与用户取消区分、重启恢复 `interrupted`、幂等与并发上限、事件/错误上限与级联删除、活动任务不可删除、归属/搜索/分页、过期清理释放幂等键、`PurgeBefore` 截止时间、nil Runner 与参数校验。
+- 任务中心路由集成测试在 `tests` 包；Base 具体运行结果见 `CHANGELOG.md` 发布记录，本次文档审计重新执行的结果见提交说明。
 
-环境：Windows，Go 1.27.4（`go.mod` 要求 Go 1.26.0），`CGO_ENABLED=0`。
-
-| 范围 | 命令 | 结果 |
-| --- | --- | --- |
-| 静态检查 | `go vet ./...` | 通过 |
-| 任务中心单测 | `go test ./platform/taskcenter -count=1` | 通过 |
-| 用户导入单测 | `go test ./internal/users -count=1` | 通过（导入测试已迁移到 taskcenter） |
-| 备份单测 | `go test ./internal/backupview -count=1` | 通过 |
-| 任务中心路由集成 | `go test ./tests -run TestTaskCenter -count=1` | 通过 |
-| 全量测试 | `go test ./... -count=1` | 通过（含 `platform/taskcenter`、`internal/users`、`internal/backupview`、`tests`、`webui/components`、`webui/preview`、`webui/static` 全部 50 个包/条目） |
-| `templ` 生成物 | `bin\templ.exe generate .\webui\components .\internal\users .\internal\tasksview` | 已生成并随源码提交 |
-| `-race` / 跨平台 | 未执行 | 本机 `CGO_ENABLED=0`，未做 Windows/Linux 双平台实机验证 |
-
-## 分阶段实施摘要
-
-| 阶段 | 内容 | 验证 |
-| --- | --- | --- |
-| Phase 0 | 确认基线、状态机、表结构、公共 API 范围与迁移策略；`platform/taskcenter` 与 `00007_task_center.sql` 落地 | 单测覆盖状态/事件/取消/恢复/幂等/上限/级联删除 |
-| Phase 1 | 公共 API 稳定化：`Manager`/`Handle`/`Runner`、取消原因区分、重启中断恢复、过期清理 | `go test ./platform/taskcenter -count=1` 通过 |
-| Phase 2 | 迁移用户 CSV 导入到任务中心，保留幂等、并发上限、部分失败、邮件回滚语义 | `go test ./internal/users -count=1` 通过 |
-| Phase 3 | 迁移系统备份到任务中心，保留单任务互斥与审计语义；扩展 `webui` TaskSnapshot/TaskProgress 兼容字段 | `go test ./internal/backupview ./webui/components -count=1` 通过 |
-| Phase 4 | 任务历史/详情/事件/状态/取消/删除页面与路由、导航、文档、全量回归 | `go vet ./...`、`go test ./... -count=1` 通过；新增 `tests/task_center_test.go` |
-
-## 已知限制与有意不做
+已知限制/有意不做：
 
 - 不做自动重试、断点续跑、定时调度、跨实例协调。
-- 任务历史默认保留 30 天，可在系统设置「任务历史保留天数」调整为 1–3650 天，终态任务由定期清理删除。
-- 事件超过 200 条会丢弃最旧事件；错误明细超过 100 条只累计总数。
-- 普通用户的任务页面只显示自己的任务；超级管理员可只读查看全部任务，但不能取消或删除他人任务。
-- 旧 `platform/jobs` 仍保留但不再被用户导入/备份使用，新业务不要继续接入。
-- 公共模块路径已统一为 `github.com/hezhengyue/go-web-base`（仓库当前为 Public）；当前可引用版本为 `v0.2.0`，发布与版本引用规则见 `BASE_COMPATIBILITY.md`。
+- 不提供业务记录表与任务的自动同步或持久化映射。
+- 不提供人工物理删除入口（保留期自动清理）。
+- 不提供旧数据库接管 API；详见 [database-migrations.md](database-migrations.md)。

@@ -14,6 +14,7 @@
 | 本地开发 replace | 仅限 `replace github.com/hezhengyue/go-web-base => ../go-web-base`，不得进入正式构建或发布 |
 | 外部接入文档 | `docs/integration.md` |
 | 公共 API 清单 | `docs/api.md` |
+| 数据库迁移边界 | `docs/database-migrations.md`（权威说明，含旧库接管 API 缺口） |
 | 升级与自动更新 | `docs/upgrading.md` |
 
 ## 2. 平台公共契约
@@ -46,11 +47,15 @@
 
 ### 2.4 数据库与迁移边界
 
+权威说明见 `docs/database-migrations.md`，要点：
+
 - 每个业务产品独立部署、独立 SQLite 数据库；不是多个产品共享一个库。
-- Base 核心表：`users`、`roles`、`role_permissions`、`user_roles`、`sessions`、`audit_logs`、`app_settings`、`task_center_tasks`、`task_center_events`、`goose_db_version`。
-- Base 核心迁移由 Base 的 `db/migrations/00001–00007` 独占维护。
-- 业务迁移由 `database.Migration{Name, FS, Dir}` 注册，使用独立版本表 `goose_<name>_db_version`，只能创建/修改自己的业务表，不能 `DROP/ALTER` 核心表。
+- Base 核心表：`users`、`roles`、`role_permissions`、`user_roles`、`sessions`、`audit_logs`、`app_settings`、`task_center_tasks`、`task_center_events`，以及 Base 核心迁移版本表 `goose_db_version`。这些表及 Base 核心迁移历史由 Base 独占维护，业务模块不得 `ALTER/DROP` 或直接写入迁移历史记录。
+- Base 核心迁移全部位于 Base 的 `db/migrations/`（当前包含 `00001_init.sql` 至 `00008_task_center_client_ip.sql`）；归属按模块、表所有权和 `baseapp.Open`/`database.MigrateAll` 执行入口判定，不按文件编号范围判定。
+- 业务迁移由 `database.Migration{Name, FS, Dir}` 注册，使用独立版本表 `goose_<name>_db_version`（例如 `goose_demoapp_db_version`），只能创建/修改自己的业务表。
+- 下游项目不得通过删除 Base 的 `goose_db_version` 记录解决迁移冲突；业务权限与角色迁移不得通过直接写 Base 的 `role_permissions` 等核心表完成。
 - 业务表建议加模块前缀，不对 `users` 等核心表建外键。
+- `v0.2.0` **不提供**旧数据库的 Legacy Migration / Database Adoption 公共 API；`database.LegacyDatabaseFiles` 只检测旧布局并拒绝启动。当前不支持下游自行修改或接管 Base 核心迁移历史，设计与缺口见 `docs/database-migrations.md`。
 
 ### 2.5 事件/审计/设置/权限扩展
 
@@ -58,6 +63,7 @@
 - 菜单：`baseapp.Menu` 注册到 `main`/`admin` 分组，重复 `Href` 启动失败，按当前账号有效权限过滤。
 - 设置：`settings.Definition` 注册到 Base 设置系统，键重复启动失败；业务 Key 建议带模块前缀；设置页按注册定义统一渲染和校验。
 - 审计：业务通过 `Runtime.Audit().Record` 写入统一 `audit_logs`；扩展 detail 字段通过 `Module.AuditDetailKeys` 注册，敏感字段名（password/token/secret 等）会被拒绝或脱敏。
+- 任务中心权限：`tasks:read` 允许查看任务（普通用户只看自己的，超级管理员可只读全部）；`tasks:write` 只允许取消本人任务，不能取消他人任务；任务中心是执行记录管理，不提供定时调度或业务记录双向同步。完整语义见 `docs/task-center.md`。
 
 ## 3. 版本发布方式
 
@@ -73,7 +79,8 @@
 - [ ] 只导入 `platform/...` 与 `webui/...`，不导入 Base `internal/...`。
 - [ ] 使用 `baseapp.Open` 初始化，不复制登录/用户/角色/审计/设置/任务中心/公共布局。
 - [ ] 业务权限、菜单、路由、设置、迁移、审计 detail 字段通过 `baseapp.Module` 注册。
-- [ ] 数据库迁移只用本模块迁移集与独立版本表，不修改 Base 核心表。
+- [ ] 数据库迁移只用本模块迁移集与独立版本表，不修改 Base 核心表，不修改/删除 Base 的 `goose_db_version` 记录。
+- [ ] 不依赖尚未提供的旧数据库接管 API；旧库处理方式见 `docs/database-migrations.md`。
 - [ ] 业务任务通过 `Runtime.Tasks().Submit` 提交，任务页面由 Base `/admin/tasks` 提供。
 - [ ] 业务页面使用 `applayout.Page` 或 `webui/layouts.Shell`，不另做相同布局。
 - [ ] 仓库当前为 Public，可直接通过 Go Module 拉取，无需 `GOPRIVATE` 或私有凭据；若以后改回私有，再配置 `GOPRIVATE=github.com/hezhengyue/*` 与只读凭据。`replace` 仅限本地且不提交。

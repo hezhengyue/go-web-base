@@ -8,7 +8,7 @@
 - 历史版本：`v0.1.1`（Tag 指向提交 `7e80d5d`）、`v0.1.0`（Tag 指向提交 `f3f6cbe`）保留不变。
 - `v0.2.0` 包含 `v0.1.1` 之后的公共 UI 架构治理、真实业务页面 UI 标准化、即时搜索无匹配状态与无障碍提示、导入进度浏览器回归等 UI 基线改进，正式接入请引用 `v0.2.0`。
 - 模块路径：`github.com/hezhengyue/go-web-base`，仓库当前为 Public；可直接通过 Go Proxy/Git 拉取，不需要 `GOPRIVATE` 或私有仓库凭据。
-- **`v0.2.0` 可按正式 Go Module 版本引用**；发布后使用本文第 7 节的独立临时模块命令完成不使用本地 `replace` 的正式消费验收。
+- **`v0.2.0` 已通过正式 Go Module 消费验证**：无本地 `replace` 的独立临时模块拉取 `github.com/hezhengyue/go-web-base@v0.2.0` 后 `go vet` / `go test` / `go build` 通过；GitHub Actions `external-consumer` 工作流已成功运行（`workflow_dispatch`，基于 `v0.2.0` 发布提交 `9ef5a2d`，结论 `success`）。验证命令与说明见第 7 节。
 - 业务项目直接在 `go.mod` 中引用 `v0.2.0`（后续版本按实际发布 Tag 替换），不要依赖 Base 仓库本地路径。
 
 ## 1. 依赖方式
@@ -37,7 +37,7 @@ require github.com/hezhengyue/go-web-base v0.2.0
 go get github.com/hezhengyue/go-web-base@vX.Y.Z
 ```
 
-如果网络环境无法访问默认代理，可配置 `GOPROXY` 或 `GOPRIVATE=github.com/hezhengyue/*` 走直连；如果以后仓库改回私有，再配置 SSH/HTTPS 只读凭据或 CI 的只读 deploy key。
+如果网络环境无法访问默认代理，可配置 `GOPROXY` 或 `GOPRIVATE=github.com/hezhengyue/*` 走直连；如果以后仓库改回私有，再配置 SSH/HTTPS 只读凭据或 CI 的只读 deploy key。若 `proxy.golang.org` 在当前网络 TLS 超时，可临时使用 `GOPROXY=https://goproxy.cn,direct GOSUMDB=sum.golang.google.cn` 后执行同一验证命令（这是网络代理选择，不改变正式版本拉取和校验流程，也不要使用 `replace`）。
 
 > `replace github.com/hezhengyue/go-web-base => ../go-web-base` 只允许本地联调，不能提交到正式分支或发布配置。业务程序运行时不得依赖 Base 仓库目录。
 
@@ -112,7 +112,9 @@ func Modules() []baseapp.Module {
 - `Permissions` 使用 `rbac.ReadWriteModule` 或 `rbac.ReadOnlyModule`，权限代码必须为 `<key>:read` / `<key>:write`，与内置权限重名或重复会在启动时报错。
 - `Menus` 分组只允许 `main`（默认）或 `admin`；重复 `Href` 启动报错。
 - `Routes` 使用 Go 1.22 `ServeMux` 语法；`Guard` 可用 `public`、`auth`、`permission`、`admin`，省略等价于 `auth`。权限路由的 `Permission` 必须已在 Base 或业务模块注册，否则 fail-closed 启动失败。
-- `Migrations` 的 `Name` 仅允许小写字母、数字、下划线且以字母开头；每个模块使用独立的 `goose_<name>_db_version` 版本表。
+- `Migrations` 的 `Name` 仅允许小写字母、数字、下划线且以字母开头；每个模块使用独立的 `goose_<name>_db_version` 版本表。Base 核心表、核心迁移和 `goose_db_version` 归 Base 所有，业务迁移只能创建/修改自己的业务表；迁移边界见 [database-migrations.md](database-migrations.md)。
+- 业务权限通过 `Permissions` 注册并由 Base 管理分配，不要通过业务迁移直接写 Base 的 `role_permissions` 等核心表。
+- 任务中心权限语义：`tasks:read` 可查看任务（普通用户只看到自己的任务，超级管理员可只读查看全部任务）；`tasks:write` 只允许取消**本人**的任务（超级管理员也不能取消他人任务）；该权限不赋予任务调度能力。完整边界见 [task-center.md](task-center.md)。
 - `Settings` 键建议带模块前缀；Base 设置页会自动显示并管理这些配置项。
 - `AuditDetailKeys` 只能扩展非敏感字段；`password`、`token`、`secret` 等敏感字段会被拒绝或被脱敏。
 
@@ -127,7 +129,7 @@ func devicesSync(w http.ResponseWriter, r *http.Request) {
 
     task, _, err := app.Tasks().Submit(r.Context(), taskcenter.StartRequest{
         Module: "demoapp", Type: "device_sync", Title: "同步设备",
-        OwnerID: s.UserID, OwnerName: s.Username, Total: 1,
+        OwnerID: s.UserID, OwnerName: s.Username, ClientIP: ctxutil.ClientIP(r.Context()), Total: 1,
     }, func(ctx context.Context, h *taskcenter.Handle) error {
         if err := h.Stage("sync", "开始同步"); err != nil {
             return err
@@ -167,11 +169,15 @@ _ = page.Render(r.Context(), w)
 
 ## 5. 数据库边界
 
+权威说明见 [database-migrations.md](database-migrations.md)。接入时必须遵守：
+
 - 每个项目运行独立进程、使用自己应用目录下的 SQLite 数据库文件，不与其他产品共用数据库。
-- Base 核心表：`users`、`roles`、`role_permissions`、`user_roles`、`sessions`、`audit_logs`、`app_settings`、`task_center_tasks`、`task_center_events`、`goose_db_version`。
-- 业务表只由业务迁移创建和修改，使用模块前缀，例如 `demoapp_devices`、`demoapp_jobs`、`demoapp_records`。
+- Base 核心表（`users`、`roles`、`role_permissions`、`user_roles`、`sessions`、`audit_logs`、`app_settings`、`task_center_tasks`、`task_center_events`）和 Base 迁移历史表 `goose_db_version` 由 Base 独占维护；业务模块不得 `ALTER/DROP` 这些表，也不得修改或删除 `goose_db_version` 记录。
+- 业务表只由业务迁移创建和修改，使用模块前缀，例如 `demoapp_devices`、`demoapp_jobs`、`demoapp_records`；业务迁移的独立版本表为 `goose_<module>_db_version`（例如 `goose_demoapp_db_version`）。
+- Base 核心迁移位于 Base 的 `db/migrations/`（当前为 `00001`–`00008`），归属由模块、表所有权和 `baseapp.Open`/`database.MigrateAll` 执行入口决定，不是按编号范围划分。
 - 业务迁移不得 `ALTER/DROP` Base 核心表；业务表不要用外键直接引用 `users` 等核心表，避免 Base 删除用户时被阻塞，可保存操作者 ID/名称快照。
 - 业务模块必须复用 `Runtime.DB()` 的同一个连接池，不要自己打开第二个 SQLite 连接池。
+- `v0.2.0` 不提供旧数据库接管（Legacy Migration / Database Adoption）公开 API；下游不得自行修改 Base 核心迁移历史，`database.LegacyDatabaseFiles` 只用于检测旧布局并拒绝启动。
 
 ## 6. 系统服务与不同产品身份
 
@@ -193,7 +199,7 @@ prog := service.NewProgramWith(cfg, log, func(c config.Config, l *slog.Logger, a
 })
 ```
 
-安装服务时使用 `service.PreflightInstallPathFor`、`service.PrepareFor`、`service.AfterInstallFor`、`service.RollbackInstallFor` 对应元数据中的名称/账号。
+安装服务时使用 `service.PreflightInstallPathFor`、`service.PrepareFor`、`service.AfterInstallFor`、`service.RollbackInstallFor`：`PreflightInstallPathFor(appDir, meta.LinuxUser)` 在 Linux 检查服务账号，Windows 忽略第二个参数；`AfterInstallFor` 与 `DisableAutoStartFor` 接收 `meta.Name`；`RollbackInstallFor(service, meta.Name)` 同时接收 kardianos service 实例和服务名。
 
 ## 7. 外部消费示例
 
@@ -203,7 +209,10 @@ prog := service.NewProgramWith(cfg, log, func(c config.Config, l *slog.Logger, a
 - 注册权限、菜单、路由、业务迁移、设置项、审计 detail 字段；
 - 通过 `baseapp.Open` 自动获得 Base 核心页面；
 - 提交业务任务并在 `/admin/tasks` 展示；
-- 写入业务审计并进入 `/admin/audit`。
+- 写入业务审计并进入 `/admin/audit`；
+- `smoke_test.go` 实际验证未登录跳转、安全响应头、登录与改密、Base 核心页面、业务列表/表单页面、业务设置保存、CSRF 拒绝、独立业务迁移版本表 `goose_externalapp_db_version`、任务提交与成功落盘、审计 detail 和系统备份流程。
+
+示例中的业务表名 `external_devices` 用于演示“带模块归属前缀”的命名；正式项目建议直接用模块名作为前缀，例如模块 `demoapp` 使用 `demoapp_devices`。
 
 本地运行：
 
@@ -215,10 +224,12 @@ cd examples/externalapp && go test ./... -count=1
 
 示例中的 `replace => ../..` 仅用于仓库内离线验证；真实业务项目必须改用正式版本号依赖（当前为 `v0.2.0`），不依赖 Base 本地目录。
 
-正式版本消费验收（复制示例到临时独立模块，移除 `replace`，通过 Go Proxy 拉取实际 Tag 并运行测试/编译；`v0.1.1` 已验证通过，`v0.2.0` 发布后按以下命令验收）：
+正式版本消费验收（复制示例到临时独立模块，移除 `replace`，通过 Go Proxy 拉取实际 Tag 并运行测试/编译；`v0.2.0` 已验证通过，`v0.1.1` 历史验证通过）：
 
 ```bash
 make verify-external-release VERSION=v0.2.0
 # 或
 bash scripts/verify-external-version.sh v0.2.0
 ```
+
+`external-consumer` GitHub Actions 工作流（`.github/workflows/external-consumer.yml`）支持 `workflow_dispatch` 输入 `version`，并在 GitHub Release 发布时自动使用发布 Tag 执行同一脚本；脚本会检查无 `replace`、无 Base `internal` 导入，再运行 `go vet`、`go test`、`go build`。工作流存在不等于已通过，必须以实际运行记录为准；当前 `v0.2.0` 的手动触发运行已成功（基于提交 `9ef5a2d`）。
