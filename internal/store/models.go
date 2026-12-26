@@ -85,6 +85,7 @@ type TaskCenterTask struct {
 	StartedAt         sql.NullInt64
 	FinishedAt        sql.NullInt64
 	CancelRequestedAt sql.NullInt64
+	ClientIp          string
 }
 
 type User struct {
