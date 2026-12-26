@@ -214,7 +214,7 @@ make check-release     # 发布检查：模块路径、外部导入边界、禁�
 
 `sqlc` / `templ` 生成物（`internal/store/*.sql.go`、`*_templ.go`）随源码提交；`make test` 在工具可用时会重新生成一次并比较内容，防止源文件改了、生成物没跟上。`webui/preview` 的 12 条 Playwright 用例不在 `make test` 链里（需要 Node 与浏览器），先在 `webui/preview` 执行 `npm ci`，再用 `make test-ui` 单独运行；GitHub Actions 的 `ui-test` job 使用 Ubuntu Chromium 执行同一组用例。
 
-Base 正式模块路径已统一为 `github.com/hezhengyue/go-web-base`，全仓导入路径同步完成。`make check-release` 会校验 `go.mod` 模块路径正确、全仓无旧占位路径残留，并检查外部示例没有导入 Base 的 `internal` 包。当前正式版本为 `v0.1.1`，包含 `v0.1.0` 之后的路由错误处理、迁移预校验、MIT License 和 UI CI 等收尾改进；`v0.1.0` 保持原 Tag 不变。业务项目使用 `require github.com/hezhengyue/go-web-base v0.1.1` 引用，后续版本按实际发布 Tag 升级。不要用 `master` 提交号替代正式版本依赖。
+Base 正式模块路径已统一为 `github.com/hezhengyue/go-web-base`，全仓导入路径同步完成。`make check-release` 会校验 `go.mod` 模块路径正确、全仓无旧占位路径残留，并检查外部示例没有导入 Base 的 `internal` 包。当前正式版本为 `v0.2.0`，包含 `v0.1.1` 之后的公共 UI 架构治理、真实业务页面 UI 标准化、即时搜索无匹配状态与无障碍提示、导入进度浏览器回归等 UI 基线改进；`v0.1.1`、`v0.1.0` 保持原 Tag 不变。业务项目使用 `require github.com/hezhengyue/go-web-base v0.2.0` 引用，后续版本按实际发布 Tag 升级。不要用 `master` 提交号替代正式版本依赖。
 
 > Windows 上若 `go test` 报 `fork/exec ...\xxx.test.exe: Access is denied`，
 > 是系统策略禁止执行 `%TEMP%` 下刚生成的测试程序，与代码无关。把 Go 的临时

@@ -122,4 +122,4 @@ queued/running ──► cancel_requested ──► cancelled / interrupted / fa
 - 事件超过 200 条会丢弃最旧事件；错误明细超过 100 条只累计总数。
 - 普通用户的任务页面只显示自己的任务；超级管理员可只读查看全部任务，但不能取消或删除他人任务。
 - 旧 `platform/jobs` 仍保留但不再被用户导入/备份使用，新业务不要继续接入。
-- 公共模块路径已统一为 `github.com/hezhengyue/go-web-base`（仓库当前为 Public）；当前可引用版本为 `v0.1.1`，发布与版本引用规则见 `BASE_COMPATIBILITY.md`。
+- 公共模块路径已统一为 `github.com/hezhengyue/go-web-base`（仓库当前为 Public）；当前可引用版本为 `v0.2.0`，发布与版本引用规则见 `BASE_COMPATIBILITY.md`。

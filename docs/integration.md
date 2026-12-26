@@ -4,12 +4,12 @@
 
 ## 0. 当前发布状态
 
-- 当前正式版本：`v0.1.1`（Tag 指向当前发布提交），已推送到 GitHub。
-- 历史版本：`v0.1.0`（Tag 指向提交 `f3f6cbe`）保留不变。
-- `v0.1.1` 包含 `v0.1.0` 之后的验收收尾修复（业务路由注册错误处理、业务迁移预校验、外部模块测试、MIT License、UI CI 等），正式接入请引用 `v0.1.1`。
+- 当前正式版本：`v0.2.0`（Tag 指向发布提交），已推送到 GitHub。
+- 历史版本：`v0.1.1`（Tag 指向提交 `7e80d5d`）、`v0.1.0`（Tag 指向提交 `f3f6cbe`）保留不变。
+- `v0.2.0` 包含 `v0.1.1` 之后的公共 UI 架构治理、真实业务页面 UI 标准化、即时搜索无匹配状态与无障碍提示、导入进度浏览器回归等 UI 基线改进，正式接入请引用 `v0.2.0`。
 - 模块路径：`github.com/hezhengyue/go-web-base`，仓库当前为 Public；可直接通过 Go Proxy/Git 拉取，不需要 `GOPRIVATE` 或私有仓库凭据。
-- **`v0.1.1` 已可按正式 Go Module 版本引用**，并已在不使用本地 `replace` 的独立临时模块中完成拉取、测试和编译验证。
-- 业务项目直接在 `go.mod` 中引用 `v0.1.1`（后续版本按实际发布 Tag 替换），不要依赖 Base 仓库本地路径。
+- **`v0.2.0` 可按正式 Go Module 版本引用**；发布后使用本文第 7 节的独立临时模块命令完成不使用本地 `replace` 的正式消费验收。
+- 业务项目直接在 `go.mod` 中引用 `v0.2.0`（后续版本按实际发布 Tag 替换），不要依赖 Base 仓库本地路径。
 
 ## 1. 依赖方式
 
@@ -26,10 +26,10 @@ module example.com/yourapp
 
 go 1.26.0
 
-require github.com/hezhengyue/go-web-base v0.1.1
+require github.com/hezhengyue/go-web-base v0.2.0
 ```
 
-`vX.Y.Z` 必须是 Base 实际发布的 Git Tag；当前正式版本为 `v0.1.1`。后续升级以实际发布的新 Tag 替换版本号。
+`vX.Y.Z` 必须是 Base 实际发布的 Git Tag；当前正式版本为 `v0.2.0`。后续升级以实际发布的新 Tag 替换版本号。
 
 仓库当前为 Public，无需配置私有仓库凭据即可拉取：
 
@@ -213,12 +213,12 @@ make test-external
 cd examples/externalapp && go test ./... -count=1
 ```
 
-示例中的 `replace => ../..` 仅用于仓库内离线验证；真实业务项目必须改用正式版本号依赖（当前为 `v0.1.1`），不依赖 Base 本地目录。
+示例中的 `replace => ../..` 仅用于仓库内离线验证；真实业务项目必须改用正式版本号依赖（当前为 `v0.2.0`），不依赖 Base 本地目录。
 
-正式版本消费验收（当前 `v0.1.1` 已通过；复制示例到临时独立模块，移除 `replace`，通过 Go Proxy 拉取实际 Tag 并运行测试/编译）：
+正式版本消费验收（复制示例到临时独立模块，移除 `replace`，通过 Go Proxy 拉取实际 Tag 并运行测试/编译；`v0.1.1` 已验证通过，`v0.2.0` 发布后按以下命令验收）：
 
 ```bash
-make verify-external-release VERSION=v0.1.1
+make verify-external-release VERSION=v0.2.0
 # 或
-bash scripts/verify-external-version.sh v0.1.1
+bash scripts/verify-external-version.sh v0.2.0
 ```

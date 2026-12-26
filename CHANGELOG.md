@@ -1,6 +1,6 @@
 # 变更记录
 
-## 未发布
+## 2026-12-26 · v0.2.0
 
 - 即时搜索无匹配提示无障碍收尾：动态生成的紧凑 `EmptyState` 提示区域增加 `role="status"` 与 `aria-live="polite"`（图标保持 `aria-hidden="true"`），Playwright 增加对应无障碍属性断言；文档明确动态空状态类名/结构/文案与公共 `EmptyState` 的同步约束。视觉样式未改动。
 - 阶段 4 UI 收尾与回归补强：
