@@ -462,7 +462,8 @@ go run ./webui/preview
 - 默认展示可写 8 列（含复选框）；
 - `/?readonly=1` 展示只读 7 列，列数一致、无批量控件；
 - `/#task` 的任务进度会轮询 `/preview/task-state`，演示 `running → succeeded + 部分失败`；
-- `/#dialog` 的按钮通过公共 `dialog.js` 打开预览弹窗。
+- `/#dialog` 的按钮通过公共 `dialog.js` 打开预览弹窗；
+- `/standards/form?variant=short` 与 `/standards/form?variant=long` 是 FormFooter 标准验证页，用于浏览器验收卡片外保存栏、长/短表单、响应式与外部表单提交关联。
 
 Preview 只导入 `webui/...` 和标准库，不依赖 `internal/`。
 
@@ -477,11 +478,11 @@ go test ./...
 - `webui/static`：HTMX 版本/SRI 与嵌入文件一致、`Asset` 指纹、路径穿越/目录/缺失/错误方法、缓存头；
 - `webui/layouts`：公共 CSS/JS 只加载一次、`ExtraStyles/ExtraScripts` 只加载业务资源、旧 `/static/` 不存在、未登录 Logo；
 - `webui/components`：`DataTable` 自动列数/`colspan`、批量选择标记契约、分页窗口/每页切换/当前范围与 Query 保留、`TaskSnapshot` 空数组、部分失败文案、FilterBar ResetTitle；
-- `webui/preview`：可写/只读列数、全部组件标记、静态资源、统一 JSON 接口、导出与提交重定向。
+- `webui/preview`：可写/只读列数、全部组件标记、静态资源、统一 JSON 接口、导出与提交重定向，以及 `/standards/form` 长短表单结构与外部提交关联。
 
 ### 7.3 Playwright 浏览器用例
 
-`webui/preview/e2e/preview.spec.js` 共 12 条用例，覆盖：
+`webui/preview/e2e/preview.spec.js` 共 16 条用例，覆盖：
 
 1. 全选、半选、禁用行、已选计数、确认弹窗、提交后 Toast；
 2. 批量操作保留提交按钮的 name/value；
@@ -494,7 +495,11 @@ go test ./...
 9. 表单提交后 Toast；
 10. Toast 三种语义色调区分；
 11. 响应式布局下表格与 Shell 保持可用；
-12. 无侧栏的已登录 Shell 在平板/手机宽度下顶部无异常空隙。
+12. 无侧栏的已登录 Shell 在平板/手机宽度下顶部无异常空隙；
+13. FormFooter 短表单位于卡片外、保持流内位置且左说明右按钮；
+14. FormFooter 长表单滚动吸底到视口底部 12px、滚动到底部不遮挡最后一个字段；
+15. 1440/1024/390/375/320px 下长短表单无水平溢出、移动端按钮换行且末尾不遮挡；
+16. FormFooter 外部提交按钮通过 `form` 属性提交 `#standards-form`，携带 CSRF 与 variant。
 
 运行方式（需要 Node，首次先在 `webui/preview` 执行 `npm ci`；默认使用本机 Edge，`webServer` 会自动启动预览站）：
 

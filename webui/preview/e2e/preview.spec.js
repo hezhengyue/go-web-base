@@ -1,4 +1,50 @@
+const fs = require("fs");
+const path = require("path");
 const { test, expect } = require("@playwright/test");
+
+async function captureIfRequested(page, name) {
+  const dir = process.env.FORM_FOOTER_SCREENSHOT_DIR;
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, name) });
+}
+
+async function standardFormMetrics(page) {
+  return page.evaluate(() => {
+    const footer = document.querySelector(".ui-form-footer");
+    const card = document.querySelector("[data-ui-standard-form-page] .ui-card");
+    const copy = footer.querySelector(".ui-form-footer-copy");
+    const actions = footer.querySelector(".ui-form-footer-actions");
+    const buttons = Array.from(actions.querySelectorAll("a, button"));
+    const f = footer.getBoundingClientRect();
+    const c = card.getBoundingClientRect();
+    const cp = copy.getBoundingClientRect();
+    const a = actions.getBoundingClientRect();
+    return {
+      innerHeight: window.innerHeight,
+      innerWidth: window.innerWidth,
+      scrollHeight: document.documentElement.scrollHeight,
+      pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      footerInsideCard: Boolean(footer.closest(".ui-card")),
+      cardBottom: c.bottom,
+      footerTop: f.top,
+      footerBottom: f.bottom,
+      footerLeft: f.left,
+      footerRight: f.right,
+      copyTop: cp.top,
+      copyBottom: cp.bottom,
+      copyRight: cp.right,
+      actionsTop: a.top,
+      actionsLeft: a.left,
+      actionsRight: a.right,
+      actionsBottom: a.bottom,
+      buttons: buttons.map((b) => {
+        const r = b.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+      }),
+    };
+  });
+}
 
 test.describe("webui preview", () => {
   test("batch select: half state, full state, submit and toast", async ({ page }) => {
@@ -224,5 +270,156 @@ test.describe("webui preview", () => {
       // 980px 以下 AppBar 是 sticky（参与文档流），正文不应再保留 56px 固定偏移。
       await expect(page.locator("main.wrap")).toHaveCSS("margin-top", "0px");
     }
+  });
+});
+
+test.describe("standard form footer", () => {
+  test("short form stays in flow, shows copy left and actions right", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/standards/form?variant=short");
+    const footer = page.locator(".ui-form-footer");
+    await expect(footer).toBeVisible();
+    await expect(footer.locator(".ui-form-footer-copy")).toContainText("标准表单保存栏");
+    await expect(footer.locator('button[type="submit"][form="standards-form"]')).toHaveText("保存");
+    await expect(footer.locator('a[href="/standards/form?variant=short"]')).toHaveText("返回");
+
+    const m = await standardFormMetrics(page);
+    expect(m.footerInsideCard).toBe(false);
+    expect(m.pageOverflow).toBeLessThanOrEqual(1);
+    // 短表单：保存栏自然跟在卡片之后，不贴视口底部悬空。
+    // 注意：Shell 已登录布局本身带有 56px 顶部偏移 + body min-height:100vh 的全局基线，
+    // 这里不把整页 scrollHeight 当作 FormFooter 的判定条件，只验证 footer 的实际位置。
+    expect(m.footerTop - m.cardBottom).toBeGreaterThanOrEqual(8);
+    expect(m.footerTop - m.cardBottom).toBeLessThanOrEqual(24);
+    expect(m.footerBottom).toBeLessThan(m.innerHeight - 20);
+    expect(m.copyRight).toBeLessThanOrEqual(m.actionsLeft);
+    expect(m.actionsRight).toBeLessThanOrEqual(m.footerRight + 1);
+    await captureIfRequested(page, "short-1440.png");
+  });
+
+  test("long form sticks while scrolling and does not cover the last field at the end", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/standards/form?variant=long");
+    await expect(page.locator("#standards-form")).toBeVisible();
+    await expect(page.locator("#standards-last-field")).toBeVisible();
+
+    const before = await standardFormMetrics(page);
+    expect(before.footerInsideCard).toBe(false);
+    expect(before.scrollHeight).toBeGreaterThan(before.innerHeight + 200);
+
+    await page.evaluate(() => {
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      window.scrollTo(0, Math.floor(max / 2));
+    });
+    await page.waitForTimeout(100);
+    const mid = await standardFormMetrics(page);
+    expect(mid.footerTop).toBeGreaterThan(0);
+    expect(Math.abs(mid.footerBottom - (mid.innerHeight - 12))).toBeLessThanOrEqual(2);
+    await captureIfRequested(page, "long-1440-mid.png");
+
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForTimeout(100);
+    const end = await page.evaluate(() => {
+      const footer = document.querySelector(".ui-form-footer").getBoundingClientRect();
+      const last = document.querySelector("#standards-last-field").getBoundingClientRect();
+      return {
+        footerTop: footer.top,
+        footerBottom: footer.bottom,
+        lastTop: last.top,
+        lastBottom: last.bottom,
+        innerHeight: window.innerHeight,
+        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+    expect(end.pageOverflow).toBeLessThanOrEqual(1);
+    expect(end.lastBottom).toBeLessThanOrEqual(end.footerTop - 1);
+    expect(end.lastBottom).toBeLessThanOrEqual(end.innerHeight + 1);
+    expect(end.footerBottom).toBeLessThanOrEqual(end.innerHeight + 0.5);
+    await captureIfRequested(page, "long-1440-bottom.png");
+  });
+
+  test("responsive widths keep both variants usable without horizontal overflow", async ({ page }) => {
+    test.setTimeout(60000);
+    const viewports = [
+      { width: 1440, height: 900 },
+      { width: 1024, height: 768 },
+      { width: 390, height: 844 },
+      { width: 375, height: 667 },
+      { width: 320, height: 640 },
+    ];
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+
+      await page.goto("/standards/form?variant=short");
+      let m = await standardFormMetrics(page);
+      expect(m.pageOverflow, `${vp.width}px short page overflow`).toBeLessThanOrEqual(1);
+      expect(m.footerInsideCard, `${vp.width}px short footer inside card`).toBe(false);
+      expect(m.buttons.length, `${vp.width}px short action count`).toBe(2);
+      for (const btn of m.buttons) {
+        expect(btn.width, `${vp.width}px short button width`).toBeGreaterThan(0);
+        expect(btn.left, `${vp.width}px short button left`).toBeGreaterThanOrEqual(0);
+        expect(btn.right, `${vp.width}px short button right`).toBeLessThanOrEqual(vp.width + 1);
+        expect(btn.height, `${vp.width}px short button height`).toBeGreaterThanOrEqual(30);
+      }
+      expect(m.actionsRight).toBeLessThanOrEqual(vp.width + 1);
+      expect(m.footerLeft).toBeGreaterThanOrEqual(0);
+      expect(m.footerRight).toBeLessThanOrEqual(vp.width + 1);
+      if (vp.width <= 520) {
+        expect(m.copyBottom, `${vp.width}px short copy/actions stack`).toBeLessThanOrEqual(m.actionsTop + 1);
+      } else {
+        expect(m.copyRight, `${vp.width}px short copy/actions side by side`).toBeLessThanOrEqual(m.actionsLeft);
+      }
+      if (m.scrollHeight > m.innerHeight) {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await page.waitForTimeout(100);
+        const shortEnd = await page.evaluate(() => {
+          const footer = document.querySelector(".ui-form-footer").getBoundingClientRect();
+          const last = document.querySelector("#standards-last-field").getBoundingClientRect();
+          return { footerTop: footer.top, lastBottom: last.bottom };
+        });
+        expect(shortEnd.lastBottom, `${vp.width}px short last field occluded`).toBeLessThanOrEqual(shortEnd.footerTop - 1);
+      }
+      if (vp.width === 375) await captureIfRequested(page, "short-375.png");
+
+      await page.goto("/standards/form?variant=long");
+      m = await standardFormMetrics(page);
+      expect(m.pageOverflow, `${vp.width}px long page overflow`).toBeLessThanOrEqual(1);
+      expect(m.scrollHeight, `${vp.width}px long page scrollable`).toBeGreaterThan(m.innerHeight);
+      await page.evaluate(() => {
+        const max = document.documentElement.scrollHeight - window.innerHeight;
+        window.scrollTo(0, Math.floor(max / 2));
+      });
+      await page.waitForTimeout(100);
+      const stuck = await page.evaluate(() => {
+        const footer = document.querySelector(".ui-form-footer").getBoundingClientRect();
+        return { top: footer.top, bottom: footer.bottom, innerHeight: window.innerHeight };
+      });
+      expect(stuck.top, `${vp.width}px long footer visible`).toBeGreaterThan(0);
+      expect(stuck.bottom, `${vp.width}px long footer within viewport`).toBeLessThanOrEqual(stuck.innerHeight + 0.5);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await page.waitForTimeout(100);
+      const end = await page.evaluate(() => {
+        const footer = document.querySelector(".ui-form-footer").getBoundingClientRect();
+        const last = document.querySelector("#standards-last-field").getBoundingClientRect();
+        return { footerTop: footer.top, lastBottom: last.bottom };
+      });
+      expect(end.lastBottom, `${vp.width}px long last field occluded`).toBeLessThanOrEqual(end.footerTop - 1);
+      if (vp.width === 320) await captureIfRequested(page, "long-320-bottom.png");
+    }
+  });
+
+  test("footer submit button submits the external form with csrf and variant", async ({ page }) => {
+    await page.goto("/standards/form?variant=short");
+    await page.locator("#standards-name").fill("标准表单关联提交");
+    const [request] = await Promise.all([
+      page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/standards/form")),
+      page.locator('button[type="submit"][form="standards-form"]').click(),
+    ]);
+    const body = request.postData() || "";
+    expect(body).toContain("name=");
+    expect(body).toContain("_csrf=preview-csrf");
+    expect(body).toContain("variant=short");
+    await page.waitForURL(/\/standards\/form\?variant=short&submitted=1/);
+    await expect(page.locator(".toast-stack .ui-toast")).toContainText("标准表单已提交");
   });
 });

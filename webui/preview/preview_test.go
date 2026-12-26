@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -53,6 +54,75 @@ func TestPreviewPageUsesPublicComponents(t *testing.T) {
 	}
 	if strings.Contains(html, `href="/static/`) || strings.Contains(html, `src="/static/`) {
 		t.Errorf("preview references legacy /static/")
+	}
+}
+
+func TestStandardFormPreviewShortAndLong(t *testing.T) {
+	short := previewRequest(t, http.MethodGet, "/standards/form?variant=short")
+	if short.Code != http.StatusOK {
+		t.Fatalf("GET short standard form = %d", short.Code)
+	}
+	shortHTML := short.Body.String()
+	for _, want := range []string{
+		`data-ui-standard-form-page`, `data-variant="short"`, `id="standards-form"`,
+		`action="/standards/form"`, `name="_csrf" value="preview-csrf"`,
+		`id="standards-last-field"`, `class="ui-form-footer"`, `form="standards-form"`,
+		`短表单（内容短于一屏）`,
+	} {
+		if !strings.Contains(shortHTML, want) {
+			t.Errorf("short standard form missing %q", want)
+		}
+	}
+	if n := strings.Count(shortHTML, `class="ui-form-section"`); n != 1 {
+		t.Errorf("short standard form sections = %d, want 1", n)
+	}
+	if strings.Count(shortHTML, `id="standards-last-field"`) != 1 {
+		t.Errorf("short standard form must have exactly one standards-last-field id")
+	}
+	cardIdx := strings.Index(shortHTML, `id="standards-form"`)
+	footerIdx := strings.Index(shortHTML, `class="ui-form-footer"`)
+	if cardIdx < 0 || footerIdx <= cardIdx {
+		t.Errorf("FormFooter must render after the form/card: form=%d footer=%d", cardIdx, footerIdx)
+	}
+
+	long := previewRequest(t, http.MethodGet, "/standards/form?variant=long")
+	if long.Code != http.StatusOK {
+		t.Fatalf("GET long standard form = %d", long.Code)
+	}
+	longHTML := long.Body.String()
+	if n := strings.Count(longHTML, `class="ui-form-section"`); n != 5 {
+		t.Errorf("long standard form sections = %d, want 5", n)
+	}
+	if strings.Count(longHTML, `id="standards-last-field"`) != 1 {
+		t.Errorf("long standard form must have exactly one standards-last-field id")
+	}
+	if !strings.Contains(longHTML, `长表单（内容超过一屏）`) {
+		t.Errorf("long standard form missing long title")
+	}
+}
+
+func TestStandardFormPreviewSubmitAssociation(t *testing.T) {
+	post := func(values url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/standards/form", strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		newPreviewMux().ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := post(url.Values{
+		"_csrf":   {"preview-csrf"},
+		"variant": {"long"},
+		"name":    {"标准表单关联提交"},
+	})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/standards/form?variant=long&submitted=1" {
+		t.Fatalf("valid standard form post: status=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := post(url.Values{"_csrf": {"preview-csrf"}, "name": {""}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing name status=%d, want 400", rec.Code)
+	}
+	if rec := post(url.Values{"_csrf": {"wrong"}, "name": {"x"}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("wrong csrf status=%d, want 400", rec.Code)
 	}
 }
 

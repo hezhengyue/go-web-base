@@ -1,0 +1,89 @@
+package main
+
+import (
+	"github.com/hezhengyue/go-web-base/webui/components"
+)
+
+templ StandardFormPage(data StandardFormData) {
+	<div class="page-mid" data-ui-standard-form-page data-variant={ data.Variant }>
+		@components.PageHeader(components.PageHeaderProps{
+			Eyebrow:     "webui preview · 标准表单页",
+			Title:       data.Title,
+			Description: "用于验证卡片外 FormFooter 的流内与吸底行为、外部表单提交关联、长短表单遮挡和 1440/1024/390/375/320px 响应式布局。",
+			Actions:     standardFormActions(data.Variant),
+		})
+
+		@components.Card(components.CardProps{Body: standardFormCard(data)})
+
+		@components.FormFooter(components.FormFooterProps{
+			Form:        "standards-form",
+			Title:       "标准表单保存栏",
+			Hint:        "左侧为操作说明，右侧为取消与保存；保存栏位于卡片外，是页面主容器的最后一个流内元素。",
+			CancelHref:  "/standards/form?variant=" + data.Variant,
+			SubmitLabel: "保存",
+		})
+	</div>
+}
+
+templ standardFormActions(variant string) {
+	<a class={ "ui-btn " + standardVariantButtonClass(variant, "short") } href="/standards/form?variant=short">短表单</a>
+	<a class={ "ui-btn " + standardVariantButtonClass(variant, "long") } href="/standards/form?variant=long">长表单</a>
+	<a class="ui-btn ui-btn--secondary" href="/">返回组件预览</a>
+}
+
+templ standardFormCard(data StandardFormData) {
+	<h2>{ data.CardTitle }</h2>
+	<p class="muted">{ data.CardDescription }</p>
+	@components.FormLayout(components.FormLayoutProps{
+		ID:        "standards-form",
+		Action:    "/standards/form",
+		CSRFName:  "_csrf",
+		CSRFValue: "preview-csrf",
+		Errors:    "",
+		Body:      standardFormBody(data),
+	})
+}
+
+templ standardFormBody(data StandardFormData) {
+	<input type="hidden" name="variant" value={ data.Variant }/>
+	for _, section := range data.Sections {
+		@components.FormSection(components.FormSectionProps{
+			Index:       section.Index,
+			Title:       section.Title,
+			Description: section.Description,
+			Body:        standardFormSectionBody(section),
+		})
+	}
+}
+
+templ standardFormSectionBody(section StandardFormSection) {
+	<div class="ui-form-grid">
+		for _, field := range section.Fields {
+			@standardFormField(field)
+		}
+	</div>
+}
+
+templ standardFormField(field StandardFormField) {
+	@components.FormField(components.FormFieldProps{
+		Label:    field.Label,
+		For:      field.ID,
+		Required: field.Required,
+		Optional: field.Optional,
+		Hint:     field.Hint,
+		Full:     field.Full,
+		Control:  standardFormControl(field),
+	})
+}
+
+templ standardFormControl(field StandardFormField) {
+	if field.Kind == "select" {
+		<select id={ field.ID } name={ field.Name }>
+			for _, option := range field.Options {
+				<option value={ option.Value } selected?={ option.Value == field.Value }>{ option.Label }</option>
+			}
+		</select>
+	} else {
+		<input id={ field.ID } name={ field.Name } type="text" value={ field.Value } required?={ field.Required }/>
+	}
+}
