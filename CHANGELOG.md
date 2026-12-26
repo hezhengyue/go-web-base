@@ -14,6 +14,9 @@
 - 备份列表新增多选框与底部批量删除栏（每文件分别写审计）；任务详情去掉重复的页头任务标题和底部「返回任务中心」文字，改用吸底操作栏中的「返回列表」按钮。
 - 任务详情吸底操作栏补齐左侧说明文字并通过 `margin-left:auto` 将「返回列表」固定在右侧；手动创建备份的审计记录补齐来源 IP、User-Agent 与请求 ID，与任务中心记录的来源 IP 保持一致。
 - `webui/preview` 新增 FormFooter 标准验证页 `/standards/form?variant=short|long` 与浏览器用例，验证卡片外保存栏长短表单流内/吸底、1440/1024/390/375/320px 响应式、末尾不遮挡及外部表单提交关联。
+- 新增根目录 `AGENTS.md` 强制开发规则与 `webui/docs/ui-standards.md` 唯一 UI 设计规范，明确列表工具栏按需使用 `FilterBar`、弹窗统一 `DialogProps.Actions` + `form` 属性、FormFooter 方式 B 与系统设置冻结例外。
+- `webui/preview` 新增标准列表页 `/standards/list`、标准详情页 `/standards/detail`、标准弹窗页 `/standards/dialog` 及 4 条 Playwright 用例（共 20 条）；修复 `webui/docs/README.md` 中 `FormFooter`、`DataTable.ColumnCount`、分页、`popover.js` 与兼容组件定位的文档冲突，补齐 `ui-standards.md` 引用。
+- `examples/externalapp` 改用公共组件实现标准列表页与标准表单页（`/admin/devices`、`/admin/devices/sync`），保持独立 Go Module 且不导入 Base `internal`。
 
 ## 2026-12-25 · v0.1.1
 

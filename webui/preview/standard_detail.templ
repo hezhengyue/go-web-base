@@ -1,0 +1,83 @@
+package main
+
+import "github.com/hezhengyue/go-web-base/webui/components"
+
+// StandardDetailPage 演示标准详情页：PageHeader + 信息卡片 + 状态标签 +
+// 关联记录 + 仅含返回操作的页面级 FormFooter。
+templ StandardDetailPage() {
+	<div class="page-mid" data-ui-standard-detail-page>
+		@components.PageHeader(components.PageHeaderProps{
+			Eyebrow:     "webui preview · 标准详情页",
+			Title:       "设备详情",
+			Description: "用于演示页面标题、信息卡片、状态标签、关联记录和底部返回操作栏。",
+		})
+
+		@components.Card(components.CardProps{Body: standardDetailInfo()})
+		@components.Card(components.CardProps{Class: "ui-list-card", Body: standardDetailRecords()})
+		@components.FormFooter(components.FormFooterProps{
+			Title:      "设备详情",
+			Hint:       "查看设备状态与关联记录。",
+			CancelHref: "/standards/list",
+			CancelLabel: "返回列表",
+		})
+	</div>
+}
+
+templ standardDetailInfo() {
+	<h2>基本信息</h2>
+	<table class="kv">
+		<tr><th>设备名称</th><td><strong>核心交换机</strong></td></tr>
+		<tr><th>管理地址</th><td><code>10.0.10.1</code></td></tr>
+		<tr><th>设备类型</th><td>交换机</td></tr>
+		<tr>
+			<th>状态</th>
+			<td>
+				<span class="ui-status-inline">
+					<span class="ui-status-icon ui-status-icon--active" aria-hidden="true">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 8"/></svg>
+					</span>
+					启用中
+				</span>
+			</td>
+		</tr>
+		<tr><th>创建时间</th><td>2026-12-20 09:30:00</td></tr>
+		<tr><th>备注</th><td>机房 A 核心设备</td></tr>
+	</table>
+}
+
+templ standardDetailRecords() {
+	<h2>关联记录</h2>
+	<p class="muted">最近 3 条同步与配置变更记录。</p>
+	@components.DataTable(components.DataTableProps{
+		ID:          "standards-detail-records",
+		ColumnCount: 4,
+		Head:        standardDetailRecordHead(),
+		Rows:        standardDetailRecordRows(),
+		Empty:       false,
+	})
+}
+
+templ standardDetailRecordHead() {
+	<tr><th>时间</th><th>类型</th><th>结果</th><th>说明</th></tr>
+}
+
+templ standardDetailRecordRows() {
+	<tr data-ui-row>
+		<td class="nowrap">2026-12-26 09:30</td>
+		<td>设备同步</td>
+		<td><span class="pill success">成功</span></td>
+		<td>同步设备配置与接口状态。</td>
+	</tr>
+	<tr data-ui-row>
+		<td class="nowrap">2026-12-25 18:10</td>
+		<td>配置变更</td>
+		<td><span class="pill success">成功</span></td>
+		<td>更新管理地址白名单。</td>
+	</tr>
+	<tr data-ui-row>
+		<td class="nowrap">2026-12-24 11:02</td>
+		<td>连通性检测</td>
+		<td><span class="pill warn">警告</span></td>
+		<td>备用链路响应超过 2 秒。</td>
+	</tr>
+}

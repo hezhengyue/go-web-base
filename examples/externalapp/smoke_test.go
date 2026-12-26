@@ -165,13 +165,35 @@ func TestExternalConsumerUsesBasePlatform(t *testing.T) {
 		}
 	}
 
-	// 业务路由使用 Base 公共 Shell、菜单和权限。
+	// 业务路由使用 Base 公共 Shell、菜单、标准列表组件和权限。
 	rec := request(h, http.MethodGet, "/admin/devices", nil, cookie, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /admin/devices = %d body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "设备管理") || !strings.Contains(rec.Body.String(), "externalapp.device_sync_timeout") {
-		t.Fatalf("business page missing expected content")
+	devicesHTML := rec.Body.String()
+	for _, want := range []string{
+		"设备管理", "externalapp.device_sync_timeout",
+		`data-ui-external-devices-page`, `data-ui-list-toolbar`, `data-ui-list-search="devices-table"`,
+		`id="devices-table"`, `ui-list-footer`, `ui-pagination`,
+	} {
+		if !strings.Contains(devicesHTML, want) {
+			t.Fatalf("business list page missing %q", want)
+		}
+	}
+
+	// 业务表单页使用公共 Card/FormLayout/FormSection/FormField/FormFooter。
+	syncPage := request(h, http.MethodGet, "/admin/devices/sync", nil, cookie, "")
+	if syncPage.Code != http.StatusOK {
+		t.Fatalf("GET /admin/devices/sync = %d body=%s", syncPage.Code, syncPage.Body.String())
+	}
+	syncHTML := syncPage.Body.String()
+	for _, want := range []string{
+		`data-ui-external-device-form-page`, `id="device-sync-form"`, `action="/admin/devices/sync"`,
+		`class="ui-form-section"`, `ui-field`, `class="ui-form-footer"`, `form="device-sync-form"`,
+	} {
+		if !strings.Contains(syncHTML, want) {
+			t.Fatalf("business form page missing %q", want)
+		}
 	}
 
 	// 注册的设置项由 Base 设置系统初始化、读取并可通过 Base 设置页保存。

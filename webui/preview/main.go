@@ -90,6 +90,10 @@ func newPreviewMux() *http.ServeMux {
 	mux.HandleFunc("POST /preview/action", previewRedirect)
 	mux.HandleFunc("POST /preview/import", previewRedirect)
 	mux.HandleFunc("GET /preview/export", previewExport)
+	mux.HandleFunc("GET /standards/list", previewStandardListPage)
+	mux.HandleFunc("GET /standards/detail", previewStandardDetailPage)
+	mux.HandleFunc("GET /standards/dialog", previewStandardDialogPage)
+	mux.HandleFunc("POST /standards/dialog", previewStandardDialogSubmit)
 	mux.HandleFunc("GET /standards/form", previewStandardFormPage)
 	mux.HandleFunc("POST /standards/form", previewStandardFormSubmit)
 	mux.HandleFunc("GET /", previewPage)
@@ -181,10 +185,26 @@ func previewRedirect(w http.ResponseWriter, r *http.Request) {
 func previewNav() []layouts.NavGroup {
 	return []layouts.NavGroup{{Items: []layouts.NavItem{
 		{Label: "组件总览", Href: "/"},
+		{Label: "标准列表", Href: "/standards/list"},
+		{Label: "标准详情", Href: "/standards/detail"},
 		{Label: "标准表单", Href: "/standards/form"},
+		{Label: "标准弹窗", Href: "/standards/dialog"},
 		{Label: "表单", Href: "/#forms"},
 		{Label: "任务进度", Href: "/#task"},
 	}}}
+}
+
+func previewPageSize(raw string) int {
+	switch raw {
+	case "20":
+		return 20
+	case "50":
+		return 50
+	case "100":
+		return 100
+	default:
+		return 10
+	}
 }
 
 func standardFormVariant(raw string) string {
@@ -289,6 +309,95 @@ func standardFormData(variant string, submitted bool) StandardFormData {
 		Sections:        sections,
 		Submitted:       submitted,
 	}
+}
+
+func previewStandardListPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	pageSize := previewPageSize(q.Get("page_size"))
+	const total = 25
+	totalPages := (total + pageSize - 1) / pageSize
+	data := StandardListData{
+		Query:      q.Get("q"),
+		PageSize:   pageSize,
+		Total:      total,
+		TotalPages: totalPages,
+		Page:       components.ParsePage(q.Get("page"), totalPages),
+	}
+	page := layouts.Shell(layouts.ShellProps{
+		Title:        "标准列表页",
+		CurrentPath:  "/standards/list",
+		Site:         layouts.Site{Name: "go-web-base webui", HomeURL: "/"},
+		User:         &layouts.User{DisplayName: "预览用户", AccountHref: "/", LogoutHref: "/"},
+		Nav:          previewNav(),
+		CSRFName:     "_csrf",
+		CSRFValue:    "preview-csrf",
+		ExtraStyles:  []assets.Style{},
+		ExtraScripts: []assets.Script{},
+		Body:         StandardListPage(data),
+	})
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := page.Render(r.Context(), w); err != nil {
+		http.Error(w, "standard list render failed", http.StatusInternalServerError)
+	}
+}
+
+func previewStandardDetailPage(w http.ResponseWriter, r *http.Request) {
+	page := layouts.Shell(layouts.ShellProps{
+		Title:        "标准详情页",
+		CurrentPath:  "/standards/detail",
+		Site:         layouts.Site{Name: "go-web-base webui", HomeURL: "/"},
+		User:         &layouts.User{DisplayName: "预览用户", AccountHref: "/", LogoutHref: "/"},
+		Nav:          previewNav(),
+		CSRFName:     "_csrf",
+		CSRFValue:    "preview-csrf",
+		ExtraStyles:  []assets.Style{},
+		ExtraScripts: []assets.Script{},
+		Body:         StandardDetailPage(),
+	})
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := page.Render(r.Context(), w); err != nil {
+		http.Error(w, "standard detail render failed", http.StatusInternalServerError)
+	}
+}
+
+func previewStandardDialogPage(w http.ResponseWriter, r *http.Request) {
+	var flash *components.ToastProps
+	if r.URL.Query().Get("submitted") == "1" {
+		flash = &components.ToastProps{Tone: "success", Message: "标准弹窗已提交：Dialog Actions 通过 form 属性关联表单", Duration: 3000}
+	}
+	page := layouts.Shell(layouts.ShellProps{
+		Title:        "标准弹窗页",
+		CurrentPath:  "/standards/dialog",
+		Site:         layouts.Site{Name: "go-web-base webui", HomeURL: "/"},
+		User:         &layouts.User{DisplayName: "预览用户", AccountHref: "/", LogoutHref: "/"},
+		Nav:          previewNav(),
+		Flash:        flash,
+		CSRFName:     "_csrf",
+		CSRFValue:    "preview-csrf",
+		ExtraStyles:  []assets.Style{},
+		ExtraScripts: []assets.Script{},
+		Body:         StandardDialogPage(),
+	})
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := page.Render(r.Context(), w); err != nil {
+		http.Error(w, "standard dialog render failed", http.StatusInternalServerError)
+	}
+}
+
+func previewStandardDialogSubmit(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	if r.PostFormValue("_csrf") != "preview-csrf" {
+		http.Error(w, "invalid csrf", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(r.PostFormValue("name")) == "" {
+		http.Error(w, "name required", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/standards/dialog?submitted=1", http.StatusSeeOther)
 }
 
 func previewStandardFormPage(w http.ResponseWriter, r *http.Request) {

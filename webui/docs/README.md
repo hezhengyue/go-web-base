@@ -8,11 +8,14 @@
 
 约束是硬性的：**一个仓库、一个 Go Module、一套 UI**。不允许新建 `go-web-ui` 仓库或第二个 Go Module，不允许业务项目复制 `webui` 里的 CSS、JavaScript、templ 或 Go 组件。
 
+> **文档关系**：`AGENTS.md` 是强制开发规则；`webui/docs/ui-standards.md` 是页面设计决策的唯一权威规范；本文件负责介绍公共组件的 Props、调用方法、兼容说明与可运行示例。页面应该使用哪种模板、何时使用哪些组件，以 `ui-standards.md` 为准。
+
 ## 1. 目录结构
 
 ```text
 go-web-base/
 ├── go.mod
+├── AGENTS.md                     # AI 强制开发规则（流程、禁止事项、验收命令）
 ├── webui/
 │   ├── assets/
 │   │   └── types.go              # Style、Script 等公共资源类型
@@ -49,7 +52,8 @@ go-web-base/
 │   │   ├── playwright.config.js
 │   │   └── e2e/preview.spec.js
 │   └── docs/
-│       └── README.md
+│       ├── README.md             # 组件 Props、示例与兼容说明（本文件）
+│       └── ui-standards.md       # 唯一权威页面设计规范
 ├── platform/web/
 │   ├── applayout/                # 仅把 Base 数据转成 webui Props
 │   ├── appnav/
@@ -130,7 +134,7 @@ go test ./...
 
 - `static.Styles()`：`app.css`（沿用原版视觉基线）→ `components.css`（仅补新增组件，不覆盖原版）
 - htmx（带 SRI）
-- `static.Scripts()`：`confirm.js`、`dialog.js`、`toast.js`、`submit.js`、`nav.js`、`menu.js`、`pagesize.js`、`list-filter.js`、`batch-select.js`、`task-progress.js`
+- `static.Scripts()`：`confirm.js`、`dialog.js`、`toast.js`、`submit.js`、`nav.js`、`menu.js`、`popover.js`、`pagesize.js`、`list-filter.js`、`batch-select.js`、`task-progress.js`
 
 业务项目**不要**再传公共资源。`ShellProps.ExtraStyles` / `ExtraScripts` 只用于 `/app-static/` 下的项目专属文件：
 
@@ -153,37 +157,38 @@ go test ./...
 
 | 组件 | 用途 | 关键约定 |
 | --- | --- | --- |
-| `PageHeader` | 页面标题区 | 可带 Actions |
-| `Card` | 页面内容容器 | 业务页面统一用 Card，不手写 `div.ui-card` |
-| `FilterBar` | 列表工具栏/筛选区 | 传入 `Left` 时渲染 `.ui-toolbar`：左侧放操作按钮（添加/导入/导出），右侧放无标签搜索与下拉；兼容旧的 Submit、Reset、ResetTitle |
-| `ListToolbar` | 列表工具栏 | 支持即时搜索目标表 ID、数量文案、右侧操作 |
-| `DataTable` | 表格 | 空行 `colspan` 从 `Head` 实际渲染的 `<th>` 数量自动推导，`ColumnCount` 仅作显式覆盖；配合 `Card Class:"ui-list-card"` 使用扁平列表卡片、浅灰表头竖线、勾选行浅蓝 |
-| `BatchSelectAll` / `RowSelect` / `BatchSelect` | 全选、半选、批量提交 | 通过 `data-ui-batch-*` 作用域绑定，支持禁用行、过滤后重算；`Fixed: true` 固定底部操作条，`Actions` 支持多个批量动作（启用/停用/删除）与 `IconPath` 图标，危险动作渲染为红色描边按钮 |
-| `Pagination` | 默认常驻分页 | 单行显示总量、每页条数下拉框（10/20/50/100 条/页）、页码与“前往 N 页”；当前页为白底蓝框，`PageSizeURL` 切换每页条数并保留筛选参数 |
-| `ListFooter` | 列表底部栏 | 位于列表表格下方（非固定），左侧放 `BatchSelect` 批量操作，右侧放 `Pagination` |
-| `PageSize` | 独立每页条数下拉 | 供非分页场景使用；标准列表分页已内置每页条数切换 |
+| `PageHeader` | 页面标题区 | 可带 `Eyebrow`/`Description`/`Actions`；已登录 Shell 存在 `.appbar-title` 时其 `h1` 由 CSS 自动隐藏，不重复造页面标题 |
+| `Card` | 页面内容容器 | 业务页面统一用 `Card`，不手写 `div.ui-card`；列表卡片传 `Class:"ui-list-card"` |
+| `FilterBar` | 列表工具栏/筛选区 | 传 `Left` 时渲染 `.ui-toolbar`（左侧操作、右侧 GET 筛选表单，`Fields` 放搜索/Popover）；有搜索需求才使用。无 `Left` 的旧 `.row.ui-filter-bar` 模式仅兼容保留；只有操作按钮时用 `.ui-toolbar` 公共布局，不渲染空搜索栏 |
+| `ListToolbar` | 旧列表工具栏 | 兼容保留的导出组件（`Title`、`CountText`、`Search`、`Actions`）；当前 Base 生产列表未使用，新标准列表不要使用 |
+| `DataTable` | 表格 | `ColumnCount` 是必填的显式列数契约，用于空行 `colspan`；不再从 `Head` 自动推导。配合 `Card Class:"ui-list-card"` 使用扁平列表卡片、浅灰表头竖线、勾选行浅蓝 |
+| `BatchSelectAll` / `RowSelect` / `BatchSelect` | 全选、半选、批量提交 | 通过 `data-ui-batch-*` 作用域绑定，支持禁用行、过滤后重算；`Actions` 支持多个批量动作（启用/停用/删除）与 `IconPath` 图标，危险动作渲染为红色描边按钮。`Fixed` 字段仅为兼容保留，当前无对应固定定位 CSS，标准用法是放入 `ListFooter.Left` |
+| `Pagination` | 默认常驻分页 | 单行显示总量、每页条数下拉框（默认 10/20/50/100 条/页）、页码窗口与“前往 N 页”；`pagesize.js` 在每页条数变化时自动提交所在表单并保留筛选 Query。`PageSizeURL` 是供调用方构造 URL 的辅助函数，不是分页组件内部行为；当前组件不渲染“当前范围”文本 |
+| `ListFooter` | 列表底部栏 | 实际为列表卡片内、表格下方的静态底栏（不是 fixed）；左侧放 `BatchSelect` 批量操作，右侧放 `Pagination`；页面存在该底栏时公共 CSS 会预留底部空间 |
+| `PageSize` | 独立每页条数下拉 | 兼容组件，供非分页场景使用；标准列表分页已内置每页条数切换，新页面直接使用 `Pagination` |
 | `ExportAction` | 导出入口 | 保留当前筛选 Query 时复制调用方 map 并去掉 page/page_size，不修改调用方入参 |
-| `ImportPage` / `ImportForm` / `ImportSchema` | CSV 导入页 | 文件字段、模板下载、字段说明统一 |
-| `FormLayout` / `FormSection` / `FormField` / `FormFooter` | 表单 | 统一 CSRF、错误落点 `#form-errors`、保存条 |
-| `Dialog` | 弹窗/确认 | 只承担弹窗与确认，不承担普通页面错误布局 |
-| `Toast` | 操作结果提示 | 成功/失败/警告统一语义 |
-| `EmptyState` | 空状态/普通页面错误内容 | 与 Shell + PageHeader 组合 |
-| `LoadingState` | 加载状态 | 支持行内模式 |
+| `ImportPage` / `ImportForm` / `ImportSchema` | CSV 导入页 | 文件字段、模板下载、字段说明统一；操作区在卡片内，不套页面级 `FormFooter` |
+| `FormLayout` / `FormSection` / `FormField` / `FormFooter` | 表单 | 统一 CSRF、错误落点 `#form-errors`；标准表单页把 `FormFooter` 放在卡片外并通过 `Form` 属性关联表单（方式 B）。`FormLayout.Footer` 仅为旧调用兼容 |
+| `Dialog` | 弹窗/确认 | 默认使用 `Title`、`Body`、`Actions`；Body 内表单通过 `form` 属性与 Actions 提交按钮关联；确认类操作由 `confirm.js` 使用同一套 `<dialog>` 样式 |
+| `Toast` | 操作结果提示 | 成功/失败/警告语义色调统一（`success`/`error`/`warn`） |
+| `EmptyState` | 空状态/普通页面错误内容 | 与 Shell + PageHeader 组合；表格内传 `Compact:true` |
+| `LoadingState` | 加载状态 | 支持 `Inline` 行内模式 |
 | `TaskProgress` | 后台任务进度 | 只认统一 `TaskSnapshot` JSON |
+| `Popover` | 工具栏下拉面板 | `popover.js` 负责展开/收起、外部点击、Escape 关闭及显示列 checkbox 与表格列同步 |
 
-### 5.1 DataTable 不会自动数插槽里的列
+### 5.1 DataTable 必须显式传入 ColumnCount
 
-`Head`、`Rows`、`Footer` 都是 `templ.Component` 插槽。`DataTable` 会把 `Head` 渲染一次并数出 `<th>` 个数，用它作为空状态行的 `colspan`；`ColumnCount` 只保留为兼容旧调用方的显式覆盖，业务页面不要手写列数。因此：
+`DataTable` 的 `Head`、`Rows`、`Footer` 都是 `templ.Component` 插槽，组件在渲染时**不会**解析 `Head` 统计 `<th>` 数量；`ColumnCount` 是调用方必须提供的显式列数契约，用于空状态行的 `colspan`（`<1` 仅兜底为 1）。因此：
 
-- 表头、每一行和批量栏 `colspan` 仍必须由同一份权限判断推导（表头是唯一真相）；
-- 增删列不再需要同步修改一个魔法数字；
-- 保留只读/可写两种列数的测试，防止表头与数据行错位。
+- 表头、每一行、空状态行和批量栏的列数必须由同一份列定义/权限判断推导；
+- 调用方显式传入 `ColumnCount`（例如 `personColumnCount(canWrite)`）；
+- 保留只读/可写两种列数的测试，防止表头、数据行与空行 `colspan` 错位。
 
 ### 5.2 错误页、Dialog、Toast 的边界
 
 - 页面级错误：`Shell` + `PageHeader` + `EmptyState`（Base 的 `httpx.Error` 已按此实现；htmx 请求仍返回 `#form-errors` 片段）。
-- 操作确认：`Dialog`（`confirm.js` 也用同一套 `<dialog>` 样式）。
-- 操作结果：`Toast`。
+- 标准弹窗：`Dialog` 使用 `Title`、`Body`、`Actions`（`DialogProps.Actions`）；Body 内表单通过 `form` 属性与 Actions 中的提交按钮关联。操作确认也可使用 `data-confirm`，由 `confirm.js` 渲染同款原生 `<dialog>`。
+- 操作结果：`Toast`（`success` / `error` / `warn`）。
 
 ### 5.3 TaskSnapshot 协议
 
@@ -209,7 +214,7 @@ go test ./...
 
 ## 6. 调用示例
 
-### 6.1 go-web-base：PageHeader + Card + DataTable（用户列表）
+### 6.1 go-web-base：标准列表页（FilterBar + Card.ui-list-card + DataTable + ListFooter）
 
 ```go
 package users
@@ -221,56 +226,67 @@ import (
     "github.com/hezhengyue/go-web-base/webui/components"
 )
 
-templ List(rows []UserRow, q string, pageSize, page, totalPages int, canWrite bool) {
-    @components.PageHeader(components.PageHeaderProps{
-        Title:       "用户管理",
-        Description: "管理账号、状态、角色和登录安全。",
+templ List(rows []UserRow, q string, pageSize, page, totalPages int, total int64, canWrite bool) {
+    @components.FilterBar(components.FilterBarProps{
+        Action: "/admin/users",
+        Left:   listToolbarLeft(canWrite),
+        Fields: listFilters(q, pageSize),
     })
     @components.Card(components.CardProps{
-        Body: listCard(rows, q, pageSize, page, totalPages, canWrite),
+        Class: "ui-list-card",
+        Body:  listCard(rows, q, pageSize, page, totalPages, total, canWrite),
     })
 }
 
-templ listCard(rows []UserRow, q string, pageSize, page, totalPages int, canWrite bool) {
-    @components.FilterBar(components.FilterBarProps{
-        Action: "/admin/users",
-        Fields: listFilters(q, pageSize),
-        SubmitLabel: "筛选",
-        ResetHref:   "/admin/users",
-    })
+// 列数由与表头/数据行相同的列定义推导，并显式传入 DataTable。
+func userColumnCount(canWrite bool) int {
+    if canWrite {
+        return 8 // 复选框 + 其余 7 列
+    }
+    return 7
+}
+
+templ listCard(rows []UserRow, q string, pageSize, page, totalPages int, total int64, canWrite bool) {
     @components.DataTable(components.DataTableProps{
         ID:          "users",
-        Head:        userTableHead(),
+        ColumnCount: userColumnCount(canWrite),
+        Head:        userTableHead(canWrite),
         Rows:        userTableRows(rows, canWrite),
         Empty:       len(rows) == 0,
         EmptyContent: components.EmptyState(components.EmptyStateProps{
             Title: "没有符合条件的用户", Compact: true,
         }),
     })
-    @components.Pagination(components.PaginationProps{
-        Action: "/admin/users",
-        Query:  url.Values{"q": {q}, "page_size": {strconv.Itoa(pageSize)}},
-        Page:   page, TotalPages: totalPages, Total: int(total), PageSize: pageSize,
+    @components.ListFooter(components.ListFooterProps{
+        Left: userBatch(canWrite),
+        Right: components.Pagination(components.PaginationProps{
+            Action: "/admin/users",
+            Query:  url.Values{"q": {q}, "page_size": {strconv.Itoa(pageSize)}},
+            Page:   page, TotalPages: totalPages, Total: int(total), PageSize: pageSize,
+        }),
     })
 }
 ```
 
-`userTableHead` 输出 7 个 `<th>`，`userTableRows` 每一行也必须稳定输出 7 个 `<td>`（无写权限时操作列输出空单元格，而不是少一列）。
+表头、每一行和空行 `colspan` 必须共用同一份 `canWrite` / 列定义；无写权限时操作列仍输出空单元格，保持列数稳定。`listFilters` 中搜索框可使用 `data-ui-list-search="users"`，筛选/显示列使用 `Popover`；只有操作按钮、没有搜索需求时不要使用 `FilterBar`，改用公共 `.ui-toolbar` 布局（详见 `ui-standards.md` 第 3 节）。
 
 ### 6.2 业务项目：BatchSelect + Pagination（成员列表）
 
 ```go
 templ PersonList(data PersonListData) {
-    @components.PageHeader(components.PageHeaderProps{
-        Title: "成员管理", Description: "维护成员信息与照片。",
+    @components.FilterBar(components.FilterBarProps{
+        Action: "/persons",
+        Left:   personToolbarLeft(data.CanWrite),
+        Fields: personFilters(data),
     })
     @components.Card(components.CardProps{
-        Body: personListCard(data),
+        Class: "ui-list-card",
+        Body:  personListCard(data),
     })
 }
 
 // 可写时 8 列：复选框 + 照片 + 姓名 + 编号 + 分组 + 成员类型 + 更新时间 + 操作
-// 只读时 7 列：去掉复选框列
+// 只读时 7 列：去掉复选框列；ColumnCount 必须显式传入
 func personColumnCount(canWrite bool) int {
     if canWrite {
         return 8
@@ -279,25 +295,23 @@ func personColumnCount(canWrite bool) int {
 }
 
 templ personListCard(data PersonListData) {
-    @components.FilterBar(components.FilterBarProps{
-        Action: "/persons", Fields: personFilters(data), SubmitLabel: "筛选", ResetHref: "/persons",
-    })
     @components.DataTable(components.DataTableProps{
         ID:          "persons",
-        // 可选：显式覆盖自动推导出的列数（一般不需要）。
         ColumnCount: personColumnCount(data.CanWrite),
         Head:        personTableHead(data.CanWrite),
         Rows:        personTableRows(data.Rows, data.CanWrite),
-        Footer:      nil,
         Empty:       len(data.Rows) == 0,
+        EmptyContent: components.EmptyState(components.EmptyStateProps{
+            Title: "没有符合条件的成员", Compact: true,
+        }),
     })
     @components.ListFooter(components.ListFooterProps{
-            Left: batch,
-            Right: components.Pagination(components.PaginationProps{
-                Action: "/persons", Query: data.Query, Page: data.Page, TotalPages: data.TotalPages,
-                Total: int(data.Total), PageSize: data.PageSize,
-            }),
-        })
+        Left: personBatch(data),
+        Right: components.Pagination(components.PaginationProps{
+            Action: "/persons", Query: data.Query, Page: data.Page, TotalPages: data.TotalPages,
+            Total: int(data.Total), PageSize: data.PageSize,
+        }),
+    })
 }
 
 templ personTableHead(canWrite bool) {
@@ -327,36 +341,37 @@ templ personTableRows(rows []PersonRow, canWrite bool) {
             <td>{ row.GroupName }</td>
             <td>{ row.TypeLabel }</td>
             <td class="nowrap">{ row.UpdatedAt }</td>
-            <td><a class="btn secondary" href={ templ.URL("/persons/" + row.ID) }>查看</a></td>
+            <td><a class="ui-link-btn" href={ templ.URL("/persons/" + row.ID) }>查看</a></td>
         </tr>
     }
 }
-
 ```
 
-关键点：表头与数据行全部由 `canWrite` 推导，空行 `colspan` 由表头自动得出。照片列必须真实输出 `<td>`，不能只在表头写“照片”。`ListFooter` 位于列表卡片内、表格下方，左侧批量操作、右侧分页。
+关键点：表头与数据行全部由 `canWrite` 推导，`ColumnCount` 必须显式传入并与列定义保持一致，空行 `colspan` 使用该值。照片列必须真实输出 `<td>`，不能只在表头写“照片”。`ListFooter` 位于列表卡片内、`DataTable` 下方，左侧批量操作、右侧分页。
 
-### 6.3 业务项目：ListToolbar + FormLayout（策略编辑）
+### 6.3 业务项目：标准表单页（Card + FormLayout + 卡片外 FormFooter）
 
 ```go
 templ PolicyEditPage(data PolicyEditData) {
     @components.PageHeader(components.PageHeaderProps{
         Title: "新建同步策略", Description: "配置数据源、执行周期与并发数量。",
     })
-    @components.ListToolbar(components.ListToolbarProps{
-        Title: "策略配置", CountText: "共 3 项", Actions: policyToolbarActions(),
-    })
     @components.Card(components.CardProps{
         Body: components.FormLayout(components.FormLayoutProps{
+            ID:         "policy-form",
             Action:     "/policies",
             CSRFName:   "_csrf",
             CSRFValue:  data.CSRF,
             Errors:     data.Errors,
             Body:       policyFormBody(data),
-            Footer: components.FormFooter(components.FormFooterProps{
-                Title: "保存策略", Hint: "保存后下次执行生效。", SubmitLabel: "保存", CancelHref: "/policies",
-            }),
         }),
+    })
+    @components.FormFooter(components.FormFooterProps{
+        Form:        "policy-form",
+        Title:       "保存策略",
+        Hint:        "保存后下次执行生效。",
+        SubmitLabel: "保存",
+        CancelHref:  "/policies",
     })
 }
 
@@ -384,6 +399,8 @@ templ policyNameInput(data PolicyEditData) {
     <input id="policy-name" name="name" type="text" value={ data.Name } required/>
 }
 ```
+
+关键点：`FormFooter` 必须放在 `Card` 之外、页面主容器最后一个流内元素，并通过 `Form: "policy-form"` 关联表单；不要使用 `FormLayout.Footer` 或把保存栏放进卡片。
 
 ### 6.4 业务项目使用 TaskProgress
 
@@ -463,7 +480,10 @@ go run ./webui/preview
 - `/?readonly=1` 展示只读 7 列，列数一致、无批量控件；
 - `/#task` 的任务进度会轮询 `/preview/task-state`，演示 `running → succeeded + 部分失败`；
 - `/#dialog` 的按钮通过公共 `dialog.js` 打开预览弹窗；
-- `/standards/form?variant=short` 与 `/standards/form?variant=long` 是 FormFooter 标准验证页，用于浏览器验收卡片外保存栏、长/短表单、响应式与外部表单提交关联。
+- `/standards/list`：标准列表页（带搜索筛选/显示列/批量/分页的列表 + 只有操作按钮的工具栏列表）；
+- `/standards/detail`：标准详情页（页头、信息卡片、状态标签、关联记录 DataTable、底部返回保存栏）；
+- `/standards/form?variant=short|long`：标准表单页（FormFooter 卡片外方式 B、长短表单、响应式与外部提交关联）；
+- `/standards/dialog`：标准弹窗页（`DialogProps.Actions` 操作区、Body 内表单与 `form` 属性提交关联）。
 
 Preview 只导入 `webui/...` 和标准库，不依赖 `internal/`。
 
@@ -477,17 +497,18 @@ go test ./...
 
 - `webui/static`：HTMX 版本/SRI 与嵌入文件一致、`Asset` 指纹、路径穿越/目录/缺失/错误方法、缓存头；
 - `webui/layouts`：公共 CSS/JS 只加载一次、`ExtraStyles/ExtraScripts` 只加载业务资源、旧 `/static/` 不存在、未登录 Logo；
-- `webui/components`：`DataTable` 自动列数/`colspan`、批量选择标记契约、分页窗口/每页切换/当前范围与 Query 保留、`TaskSnapshot` 空数组、部分失败文案、FilterBar ResetTitle；
-- `webui/preview`：可写/只读列数、全部组件标记、静态资源、统一 JSON 接口、导出与提交重定向，以及 `/standards/form` 长短表单结构与外部提交关联。
+- `webui/components`：`DataTable` 显式 `ColumnCount` 与空行 `colspan`、批量选择标记契约、分页窗口/每页切换/Query 保留、`TaskSnapshot` 空数组、部分失败文案、FilterBar ResetTitle；
+- `webui/preview`：可写/只读列数、全部组件标记、静态资源、统一 JSON 接口、导出与提交重定向、`/standards/form` 长短表单结构与外部提交关联，以及 `/standards/list`、`/standards/detail`、`/standards/dialog` 标准页面结构和弹窗提交。
+- `examples/externalapp`（`make test-external`）：外部模块展示的数据页/表单页使用公共 `FilterBar`、`ListFooter`、`Pagination`、`FormSection`、`FormField`、`FormFooter`，且不导入 Base `internal` 包。
 
 ### 7.3 Playwright 浏览器用例
 
-`webui/preview/e2e/preview.spec.js` 共 16 条用例，覆盖：
+`webui/preview/e2e/preview.spec.js` 共 20 条用例：原有 16 条（含阶段 1 的 4 条 FormFooter 用例）加上 4 条标准页面用例，覆盖：
 
 1. 全选、半选、禁用行、已选计数、确认弹窗、提交后 Toast；
 2. 批量操作保留提交按钮的 name/value；
 3. 即时搜索过滤与批量状态联动；
-4. 分页每页条数切换保留 Query 并更新总量/范围；
+4. 分页每页条数切换保留 Query 并更新总量；
 5. 分页保留 Query；
 6. 弹窗打开/关闭；
 7. 任务进度轮询到“已完成 · 部分失败”和错误明细；
@@ -499,7 +520,11 @@ go test ./...
 13. FormFooter 短表单位于卡片外、保持流内位置且左说明右按钮；
 14. FormFooter 长表单滚动吸底到视口底部 12px、滚动到底部不遮挡最后一个字段；
 15. 1440/1024/390/375/320px 下长短表单无水平溢出、移动端按钮换行且末尾不遮挡；
-16. FormFooter 外部提交按钮通过 `form` 属性提交 `#standards-form`，携带 CSRF 与 variant。
+16. FormFooter 外部提交按钮通过 `form` 属性提交 `#standards-form`，携带 CSRF 与 variant；
+17. 标准列表页：搜索、筛选/显示列 Popover、批量选择联动、行内操作、分页，以及只有操作按钮、没有搜索框的工具栏列表；
+18. 标准详情页：信息卡片、状态标签、关联记录 DataTable、仅含返回链接的底部操作栏；
+19. 标准弹窗：`DialogProps.Actions` 操作区、Body 内表单、通过 `form` 属性提交并显示 Toast；
+20. 标准列表/详情/弹窗在 1440/1024/390/375/320px 下无页面横向溢出，弹窗保持在视口内。
 
 运行方式（需要 Node，首次先在 `webui/preview` 执行 `npm ci`；默认使用本机 Edge，`webServer` 会自动启动预览站）：
 
@@ -514,7 +539,13 @@ npx playwright test
 
 ## 8. 外部 Go Module 引用验证
 
-已用临时外部模块（`replace github.com/hezhengyue/go-web-base => 本地路径`）验证：
+`examples/externalapp` 是独立的 Go Module 外部接入示例（`replace github.com/hezhengyue/go-web-base => ../..`），只导入 Base 公开包，不导入 `internal/...`，不复制 Base 的 CSS/JS：
+
+- `GET /admin/devices`：标准列表页，使用公共 `PageHeader`、`FilterBar`、`DataTable`（显式 `ColumnCount`）、`EmptyState`、`ListFooter`、`Pagination`；
+- `GET /admin/devices/sync`：标准表单页，使用公共 `Card`、`FormLayout`、`FormSection`、`FormField`、`FormFooter`（卡片外，`Form:"device-sync-form"`）；
+- `POST /admin/devices/sync`：提交同步任务并跳转任务中心，兼容设备名称字段。
+
+已通过外部模块验证：
 
 ```bash
 go mod tidy
@@ -523,7 +554,7 @@ go test ./...
 go list -deps -test ./...
 ```
 
-结果：外部模块可正常渲染 Shell、DataTable、BatchSelect、Pagination、TaskProgress；测试期只编译 `webui/assets`、`webui/components`、`webui/static`、`webui/layouts`，未编译 Base 的 `internal/...` 业务包。外部模块 `go.mod` 仅新增 `github.com/a-h/templ` 与 `go-web-base` 两个直接 require。
+结果：外部模块可正常渲染 Shell、标准列表/表单组件、DataTable、BatchSelect、Pagination、TaskProgress；测试期只编译 `webui/assets`、`webui/components`、`webui/static`、`webui/layouts` 等公开包，未编译 Base 的 `internal/...` 业务包。外部模块 `go.mod` 仅新增 `github.com/a-h/templ` 与 `go-web-base` 两个直接 require。根目录 `make test-external` 会执行外部示例验证。
 
 业务项目引用或升级正式版本时：
 
@@ -533,12 +564,13 @@ go mod tidy
 go test ./...
 ```
 
-## 9. 本轮范围与后续迁移
+## 9. 范围与后续迁移
 
-本轮只修改 `go-web-base`，未改动任何下游业务项目。后续迁移业务项目时：
+Base 是唯一维护公共 UI 的仓库，不修改下游业务项目源码；后续迁移业务项目时：
 
-1. 业务项目 `go.mod` 在 Base 正式发布后引用 `github.com/hezhengyue/go-web-base` 的实际版本 Tag；
-2. 删除各自的本地 layout/table/batch/pagination 实现；
-3. 挂载 `/webui/static/` 与自己的 `/app-static/`；
-4. 用本文件示例接入同一套组件；
-5. 补该项目的只读/可写表头列数与任务接口转换测试。
+1. 先阅读 `AGENTS.md` 与 `webui/docs/ui-standards.md`，按标准页面模板开发；
+2. 业务项目 `go.mod` 在 Base 正式发布后引用 `github.com/hezhengyue/go-web-base` 的实际版本 Tag；
+3. 删除各自本地的 layout/table/batch/pagination 实现；
+4. 挂载 `/webui/static/` 与自己的 `/app-static/`；
+5. 用 `webui/docs/README.md` 的组件 API 与 `webui/preview/` 标准示例接入同一套组件；
+6. 补该项目的只读/可写表头列数（显式 `ColumnCount`）与任务接口转换测试，并执行 `make test-external` 或项目约定的外部验证。

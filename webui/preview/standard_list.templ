@@ -1,0 +1,250 @@
+package main
+
+import (
+	"net/url"
+	"strconv"
+
+	"github.com/hezhengyue/go-web-base/webui/components"
+)
+
+type StandardListData struct {
+	Query      string
+	PageSize   int
+	Total      int
+	TotalPages int
+	Page       int
+}
+
+// StandardListPage 演示两种标准列表组合：
+// 1. 有搜索、筛选、显示列、批量操作与分页的完整列表；
+// 2. 只有操作按钮、没有搜索需求的列表（不渲染 FilterBar）。
+templ StandardListPage(data StandardListData) {
+	<div class="page-mid" data-ui-standard-list-page>
+		@components.PageHeader(components.PageHeaderProps{
+			Eyebrow:     "webui preview · 标准列表页",
+			Title:       "标准列表页",
+			Description: "列表工具栏按业务需要选用：有搜索筛选才使用 FilterBar；只有操作按钮时使用公共工具栏布局，不添加无意义的搜索框。",
+		})
+		<section data-ui-standard-list="search">
+			<h2>带搜索与筛选的列表</h2>
+			<p class="muted">FilterBar（Left 操作 + Fields 搜索/筛选/显示列）+ Card.ui-list-card + DataTable + ListFooter（BatchSelect + Pagination）。</p>
+			@components.FilterBar(components.FilterBarProps{
+				Action: "/standards/list",
+				Left:   standardListToolbarLeft(),
+				Fields: standardListFilters(data),
+			})
+			@components.Card(components.CardProps{Class: "ui-list-card", Body: standardListCard(data)})
+		</section>
+		<section data-ui-standard-list="actions">
+			<h2>只有操作按钮的列表</h2>
+			<p class="muted">没有搜索和筛选需求时不渲染 FilterBar：使用公共 .ui-toolbar/.ui-toolbar-left 布局只放操作按钮，并与下方卡片左边缘对齐。</p>
+			<div class="ui-toolbar" data-ui-standard-action-toolbar>
+				<div class="ui-toolbar-left">
+					<div class="actions">
+						<a class="ui-btn ui-btn--primary" href="/standards/form?variant=short">新建角色</a>
+						<a class="ui-btn ui-btn--secondary" href="/#import">导入</a>
+						@components.ExportAction(components.ExportActionProps{
+							BasePath: "/preview/export",
+							Query:    url.Values{"format": {"csv"}},
+							Label:    "导出",
+							Hint:     "导出当前预览数据（演示）",
+						})
+					</div>
+				</div>
+			</div>
+			@components.Card(components.CardProps{Class: "ui-list-card", Body: standardActionOnlyCard()})
+		</section>
+	</div>
+}
+
+templ standardListToolbarLeft() {
+	<a class="ui-btn ui-btn--primary" href="/standards/form?variant=short">新建</a>
+	<a class="ui-btn ui-btn--secondary" href="/#import">导入</a>
+	@components.ExportAction(components.ExportActionProps{
+		BasePath: "/preview/export",
+		Query:    url.Values{"format": {"csv"}},
+		Label:    "导出",
+		Hint:     "导出当前预览数据（演示）",
+	})
+}
+
+templ standardListFilters(data StandardListData) {
+	<input
+		type="search"
+		name="q"
+		value={ data.Query }
+		placeholder="搜索"
+		data-ui-list-search="standards-list-table"
+		aria-label="搜索名称、类型或地址"
+		autocomplete="off"
+	/>
+	<input type="hidden" name="page_size" value={ strconv.Itoa(data.PageSize) }/>
+	@components.Popover(components.PopoverProps{
+		ID:    "standards-list-filter-panel",
+		Label: "筛选",
+		Title: "筛选设备列表",
+		Body:  standardListFilterPanel(),
+	})
+	@components.Popover(components.PopoverProps{
+		ID:    "standards-list-columns-panel",
+		Label: "显示列",
+		Title: "选择显示列",
+		Body:  standardListColumnPanel(),
+	})
+}
+
+templ standardListFilterPanel() {
+	<div class="ui-popover-title">筛选条件</div>
+	<div class="ui-popover-field">
+		<label for="standards-list-status-filter">状态</label>
+		<select id="standards-list-status-filter" name="status">
+			<option value="">全部状态</option>
+			<option value="active">启用中</option>
+			<option value="disabled">已停用</option>
+		</select>
+	</div>
+	<div class="ui-popover-actions">
+		<a class="ui-btn ui-btn--secondary" href="/standards/list">重置</a>
+		<button type="submit" class="ui-btn ui-btn--primary">确定</button>
+	</div>
+}
+
+templ standardListColumnPanel() {
+	<div class="ui-popover-title">显示列</div>
+	<div class="ui-column-options" data-ui-columns="standards-list-table">
+		<label><input type="checkbox" data-ui-column-toggle="name" checked/> 名称</label>
+		<label><input type="checkbox" data-ui-column-toggle="type" checked/> 类型</label>
+		<label><input type="checkbox" data-ui-column-toggle="address" checked/> 地址</label>
+		<label><input type="checkbox" data-ui-column-toggle="status" checked/> 状态</label>
+		<label><input type="checkbox" data-ui-column-toggle="updated" checked/> 更新时间</label>
+		<label><input type="checkbox" data-ui-column-toggle="note" checked/> 备注</label>
+		<label><input type="checkbox" data-ui-column-toggle="actions" checked/> 操作</label>
+	</div>
+}
+
+templ standardListCard(data StandardListData) {
+	@components.DataTable(components.DataTableProps{
+		ID:          "standards-list-table",
+		ColumnCount: 8,
+		Head:        standardListTableHead(),
+		Rows:        standardListTableRows(previewRows),
+		Empty:       len(previewRows) == 0,
+		EmptyContent: components.EmptyState(components.EmptyStateProps{
+			Title:       "没有匹配的数据",
+			Description: "调整搜索词或筛选条件。",
+			Compact:     true,
+		}),
+	})
+	@components.ListFooter(components.ListFooterProps{
+		Left:  standardListBatch(),
+		Right: standardListPagination(data),
+	})
+}
+
+templ standardListTableHead() {
+	<tr>
+		<th class="ui-check-col">
+			@components.BatchSelectAll(components.BatchSelectAllProps{For: "standards-list-batch", Label: "全选本页"})
+		</th>
+		<th data-col="name">名称</th>
+		<th data-col="type">类型</th>
+		<th data-col="address">地址</th>
+		<th data-col="status">状态</th>
+		<th data-col="updated">更新时间</th>
+		<th data-col="note">备注</th>
+		<th data-col="actions">操作</th>
+	</tr>
+}
+
+templ standardListTableRows(rows []PreviewRow) {
+	for _, row := range rows {
+		<tr data-ui-row data-ui-filter-text={ row.Name + " " + row.Address + " " + row.Type + " " + row.Status + " " + row.StatusLabel }>
+			<td class="ui-check-col">
+				@components.RowSelect(components.RowSelectProps{
+					For: "standards-list-batch", Name: "ids", Value: row.ID, Label: row.Name,
+					Disabled: row.Disabled,
+				})
+			</td>
+			<td data-col="name"><strong>{ row.Name }</strong></td>
+			<td data-col="type">{ row.Type }</td>
+			<td data-col="address">{ row.Address }</td>
+			<td data-col="status">
+				<span class="ui-status-inline">
+					if row.Status == "active" {
+						<span class="ui-status-icon ui-status-icon--active" aria-hidden="true">
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 8"></path></svg>
+						</span>
+					} else {
+						<span class="ui-status-icon ui-status-icon--disabled" aria-hidden="true">
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+						</span>
+					}
+					{ row.StatusLabel }
+				</span>
+			</td>
+			<td data-col="updated" class="nowrap">{ row.UpdatedAt }</td>
+			<td data-col="note">{ row.Note }</td>
+			<td data-col="actions">
+				<div class="ui-row-actions">
+					<a class="ui-link-btn" href="/standards/detail">详情</a>
+					<a class="ui-link-btn" href="/standards/form?variant=short">编辑</a>
+				</div>
+			</td>
+		</tr>
+	}
+}
+
+templ standardListBatch() {
+	@components.BatchSelect(components.BatchSelectProps{
+		ID:        "standards-list-batch",
+		Action:    "/preview/batch",
+		CSRFName:  "_csrf",
+		CSRFValue: "preview-csrf",
+		Unit:      "条",
+		Actions: []components.BatchAction{
+			{Label: "启用", Value: "enable", IconPath: "M9 12l2 2 4-4M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"},
+			{Label: "停用", Value: "disable", IconPath: "M4.9 4.9l14.2 14.2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"},
+			{Label: "删除", Value: "delete", Tone: components.ToneDanger, Confirm: "确定删除选中的 {count} 条？", IconPath: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"},
+		},
+	})
+}
+
+templ standardListPagination(data StandardListData) {
+	@components.Pagination(components.PaginationProps{
+		Action:     "/standards/list",
+		Query:      url.Values{"q": {data.Query}, "page_size": {strconv.Itoa(data.PageSize)}},
+		Page:       data.Page,
+		TotalPages: data.TotalPages,
+		Total:      data.Total,
+		PageSize:   data.PageSize,
+	})
+}
+
+templ standardActionOnlyCard() {
+	@components.DataTable(components.DataTableProps{
+		ID:          "standards-action-table",
+		ColumnCount: 4,
+		Head:        standardActionTableHead(),
+		Rows:        standardActionTableRows(),
+		Empty:       false,
+	})
+}
+
+templ standardActionTableHead() {
+	<tr><th>角色名称</th><th>权限</th><th>说明</th><th>操作</th></tr>
+}
+
+templ standardActionTableRows() {
+	<tr data-ui-row>
+		<td class="nowrap"><strong>网络管理员</strong></td>
+		<td><span class="pill">设备管理：管理</span> <span class="pill">任务中心：只读</span></td>
+		<td>维护网络设备与同步任务。</td>
+		<td class="nowrap"><div class="ui-row-actions"><a class="ui-link-btn" href="/standards/form?variant=short">编辑</a></div></td>
+	</tr>
+	<tr data-ui-row>
+		<td class="nowrap"><strong>审计只读</strong></td>
+		<td><span class="pill">审计日志：只读</span></td>
+		<td>只查看操作记录，不修改配置。</td>
+		<td class="nowrap"><div class="ui-row-actions"><a class="ui-link-btn" href="/standards/form?variant=short">编辑</a></div></td>
+	</tr>
+}

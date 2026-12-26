@@ -126,6 +126,76 @@ func TestStandardFormPreviewSubmitAssociation(t *testing.T) {
 	}
 }
 
+func TestStandardPagesPreview(t *testing.T) {
+	list := previewRequest(t, http.MethodGet, "/standards/list?page_size=20")
+	if list.Code != http.StatusOK {
+		t.Fatalf("GET /standards/list = %d", list.Code)
+	}
+	listHTML := list.Body.String()
+	for _, want := range []string{
+		`data-ui-standard-list-page`, `data-ui-standard-list="search"`, `data-ui-standard-list="actions"`,
+		`data-ui-list-toolbar`, `action="/standards/list"`, `data-ui-list-search="standards-list-table"`,
+		`id="standards-list-table"`, `data-ui-batch-form="standards-list-batch"`, `data-ui-page-size`,
+		`data-ui-standard-action-toolbar`, `id="standards-action-table"`,
+		`ui-link-btn`, `href="/standards/detail"`, "只有操作按钮的列表",
+	} {
+		if !strings.Contains(listHTML, want) {
+			t.Errorf("standard list missing %q", want)
+		}
+	}
+	if !strings.Contains(listHTML, `value="20" selected`) {
+		t.Errorf("standard list page_size=20 not selected")
+	}
+	if n := strings.Count(listHTML, `data-ui-list-search="standards-list-table"`); n != 1 {
+		t.Errorf("standard list search inputs = %d, want 1 (action-only list must not render a search bar)", n)
+	}
+
+	detail := previewRequest(t, http.MethodGet, "/standards/detail")
+	if detail.Code != http.StatusOK {
+		t.Fatalf("GET /standards/detail = %d", detail.Code)
+	}
+	detailHTML := detail.Body.String()
+	for _, want := range []string{
+		`data-ui-standard-detail-page`, `<table class="kv">`, `ui-status-inline`,
+		`id="standards-detail-records"`, `class="ui-form-footer"`, `href="/standards/list"`, `返回列表`,
+	} {
+		if !strings.Contains(detailHTML, want) {
+			t.Errorf("standard detail missing %q", want)
+		}
+	}
+
+	dialog := previewRequest(t, http.MethodGet, "/standards/dialog")
+	if dialog.Code != http.StatusOK {
+		t.Fatalf("GET /standards/dialog = %d", dialog.Code)
+	}
+	dialogHTML := dialog.Body.String()
+	for _, want := range []string{
+		`data-ui-standard-dialog-page`, `id="standard-dialog"`, `id="standard-dialog-form"`,
+		`name="_csrf" value="preview-csrf"`, `class="modal-acts"`, `data-dialog-close`,
+		`type="submit" form="standard-dialog-form"`,
+	} {
+		if !strings.Contains(dialogHTML, want) {
+			t.Errorf("standard dialog missing %q", want)
+		}
+	}
+	post := func(values url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/standards/dialog", strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		newPreviewMux().ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := post(url.Values{"_csrf": {"preview-csrf"}, "name": {"弹窗设备"}}); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/standards/dialog?submitted=1" {
+		t.Fatalf("valid standard dialog post: status=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := post(url.Values{"_csrf": {"preview-csrf"}, "name": {""}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing dialog name status=%d, want 400", rec.Code)
+	}
+	if rec := post(url.Values{"_csrf": {"wrong"}, "name": {"x"}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("wrong dialog csrf status=%d, want 400", rec.Code)
+	}
+}
+
 func TestPreviewReadonlyHidesCheckboxColumn(t *testing.T) {
 	rec := previewRequest(t, http.MethodGet, "/?readonly=1")
 	if rec.Code != http.StatusOK {

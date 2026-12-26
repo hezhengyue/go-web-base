@@ -4,12 +4,9 @@ import (
 	"context"
 	"embed"
 	"fmt"
-	"html"
-	"io"
 	"net/http"
+	"strings"
 	"time"
-
-	"github.com/a-h/templ"
 
 	"github.com/hezhengyue/go-web-base/platform/audit"
 	"github.com/hezhengyue/go-web-base/platform/baseapp"
@@ -19,6 +16,7 @@ import (
 	"github.com/hezhengyue/go-web-base/platform/settings"
 	"github.com/hezhengyue/go-web-base/platform/taskcenter"
 	"github.com/hezhengyue/go-web-base/platform/web/applayout"
+	"github.com/hezhengyue/go-web-base/webui/components"
 )
 
 //go:embed migrations/*.sql
@@ -36,6 +34,7 @@ func Modules() []baseapp.Module {
 		}},
 		Routes: []baseapp.Route{
 			{Pattern: "GET /admin/devices", Guard: baseapp.GuardPermission, Permission: "devices:read", Handler: http.HandlerFunc(devicesPage)},
+			{Pattern: "GET /admin/devices/sync", Guard: baseapp.GuardPermission, Permission: "devices:write", Handler: http.HandlerFunc(devicesSyncPage)},
 			{Pattern: "POST /admin/devices/sync", Guard: baseapp.GuardPermission, Permission: "devices:write", Handler: http.HandlerFunc(devicesSync)},
 		},
 		Migrations: []database.Migration{{Name: "externalapp", FS: migrationFS, Dir: "migrations"}},
@@ -54,21 +53,55 @@ func devicesPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "runtime missing", http.StatusInternalServerError)
 		return
 	}
-	var count int
-	if err := rt.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM external_devices`).Scan(&count); err != nil {
+	rows, err := rt.DB().QueryContext(r.Context(), `SELECT id, name, created_at FROM external_devices ORDER BY id DESC LIMIT 20`)
+	if err != nil {
 		http.Error(w, "query devices failed", http.StatusInternalServerError)
 		return
 	}
+	defer rows.Close()
+	devices := make([]ExternalDeviceRow, 0, 20)
+	for rows.Next() {
+		var row ExternalDeviceRow
+		var createdAt int64
+		if err := rows.Scan(&row.ID, &row.Name, &createdAt); err != nil {
+			http.Error(w, "scan devices failed", http.StatusInternalServerError)
+			return
+		}
+		row.CreatedAt = time.Unix(createdAt, 0).Format("2006-01-02 15:04:05")
+		devices = append(devices, row)
+	}
+	if err := rows.Err(); err != nil {
+		http.Error(w, "read devices failed", http.StatusInternalServerError)
+		return
+	}
+	q := r.URL.Query()
 	s := ctxutil.Session(r.Context())
-	body := templ.ComponentFunc(func(_ context.Context, w io.Writer) error {
-		_, err := fmt.Fprintf(w, `<section><h1>设备管理</h1><p>当前设备数：%d</p>
-<p>业务设置 externalapp.device_sync_timeout = %s 秒</p>
-<form method="post" action="/admin/devices/sync"><input type="hidden" name="_csrf" value="%s">
-<button class="ui-btn ui-btn--primary" type="submit">同步设备</button></form></section>`,
-			count, html.EscapeString(rt.Settings().Get("externalapp.device_sync_timeout")), html.EscapeString(s.CSRF))
-		return err
+	body := DevicesListPage(DevicesListData{
+		Devices:     devices,
+		Query:       q.Get("q"),
+		PageSize:    20,
+		Total:       len(devices),
+		TotalPages:  1,
+		Page:        components.ParsePage("1", 1),
+		SyncTimeout: rt.Settings().Get("externalapp.device_sync_timeout"),
 	})
 	page := applayout.Page("设备管理", "/admin/devices", s, body)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = page.Render(r.Context(), w)
+}
+
+func devicesSyncPage(w http.ResponseWriter, r *http.Request) {
+	rt := baseapp.FromContext(r.Context())
+	if rt == nil {
+		http.Error(w, "runtime missing", http.StatusInternalServerError)
+		return
+	}
+	s := ctxutil.Session(r.Context())
+	body := DevicesSyncPage(DevicesSyncData{
+		CSRF:    s.CSRF,
+		Timeout: rt.Settings().Get("externalapp.device_sync_timeout"),
+	})
+	page := applayout.Page("同步设备", "/admin/devices", s, body)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = page.Render(r.Context(), w)
 }
@@ -84,6 +117,7 @@ func devicesSync(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
+	deviceName := strings.TrimSpace(r.PostFormValue("name"))
 	task, _, err := rt.Tasks().Submit(r.Context(), taskcenter.StartRequest{
 		Module: "externalapp", Type: "device_sync", Title: "同步外部设备",
 		OwnerID: s.UserID, OwnerName: s.Username, Total: 1,
@@ -92,9 +126,13 @@ func devicesSync(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		now := time.Now().Unix()
+		name := deviceName
+		if name == "" {
+			name = fmt.Sprintf("device-%d", now)
+		}
 		if _, err := rt.DB().ExecContext(ctx,
 			`INSERT INTO external_devices (name, created_at) VALUES (?, ?)`,
-			fmt.Sprintf("device-%d", now), now); err != nil {
+			name, now); err != nil {
 			return err
 		}
 		return h.Progress(1)

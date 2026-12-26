@@ -273,6 +273,99 @@ test.describe("webui preview", () => {
   });
 });
 
+test.describe("standard pages", () => {
+  test("standard list demonstrates search, actions-only toolbar, row actions, batch and pagination", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/standards/list");
+    await expect(page.locator("[data-ui-standard-list-page]")).toBeVisible();
+    await expect(page.locator('[data-ui-standard-list="search"] [data-ui-list-toolbar]')).toBeVisible();
+    await expect(page.locator("#standards-list-table thead th")).toHaveCount(8);
+    await expect(page.locator("#standards-list-table tbody tr[data-ui-row]")).toHaveCount(3);
+    await expect(page.locator("#standards-list-table .ui-link-btn")).toHaveCount(6);
+    await expect(page.locator('[data-ui-batch-form="standards-list-batch"]')).toBeVisible();
+    await expect(page.locator(".ui-pagination-total")).toContainText("共 25 条");
+    await expect(page.locator(".ui-pagination-size")).toBeVisible();
+
+    const rows = page.locator("#standards-list-table tbody tr[data-ui-row]");
+    await rows.nth(0).locator("[data-ui-batch-row]").check();
+    await expect(page.locator('[data-ui-batch-form="standards-list-batch"] [data-ui-batch-count]')).toHaveText("已选 1 条");
+    await expect(page.locator('[data-ui-batch-submit][value="delete"]')).toBeEnabled();
+    await page.locator('[data-ui-list-search="standards-list-table"]').fill("存储");
+    await expect(rows.nth(0)).toBeHidden();
+    await expect(rows.nth(1)).toBeHidden();
+    await expect(rows.nth(2)).toBeVisible();
+    await expect(page.locator('[data-ui-batch-count]')).toHaveText("已选 0 条");
+    await page.locator('[data-ui-list-search="standards-list-table"]').fill("");
+
+    const actionToolbar = page.locator("[data-ui-standard-action-toolbar]");
+    await expect(actionToolbar).toBeVisible();
+    await expect(actionToolbar.locator("input")).toHaveCount(0);
+    await expect(actionToolbar.getByRole("link", { name: "新建角色" })).toBeVisible();
+    await expect(actionToolbar.getByRole("link", { name: "导出" })).toBeVisible();
+    await expect(page.locator("#standards-action-table tbody tr[data-ui-row]")).toHaveCount(2);
+    await expect(page.locator("#standards-action-table .ui-link-btn")).toHaveCount(2);
+  });
+
+  test("standard detail shows header, info card, status, related records and return footer", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/standards/detail");
+    await expect(page.locator("[data-ui-standard-detail-page]")).toBeVisible();
+    await expect(page.locator("table.kv")).toContainText("核心交换机");
+    await expect(page.locator("table.kv .ui-status-inline")).toContainText("启用中");
+    await expect(page.locator("#standards-detail-records tbody tr[data-ui-row]")).toHaveCount(3);
+    const footer = page.locator(".ui-form-footer");
+    await expect(footer).toBeVisible();
+    await expect(footer.locator('a[href="/standards/list"]')).toHaveText("返回列表");
+    await expect(footer.locator('button[type="submit"]')).toHaveCount(0);
+    await expect(footer.locator(".ui-form-footer-copy")).toContainText("设备详情");
+  });
+
+  test("standard dialog uses Actions slot and submits Body form via form attribute", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/standards/dialog");
+    const dialog = page.locator("#standard-dialog");
+    await expect(dialog).not.toBeVisible();
+    const actions = dialog.locator(".modal-acts");
+    await expect(actions.locator('[data-dialog-close]')).toHaveText("取消");
+    const save = actions.locator('button[type="submit"][form="standard-dialog-form"]');
+    await expect(save).toHaveText("保存");
+    await expect(dialog.locator("#standard-dialog-form")).toHaveCount(1);
+
+    await page.locator('[data-dialog-open="standard-dialog"]').click();
+    await expect(dialog).toBeVisible();
+    await page.locator("#standard-dialog-name").fill("弹窗核心交换机");
+    const [request] = await Promise.all([
+      page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/standards/dialog")),
+      save.click(),
+    ]);
+    const body = request.postData() || "";
+    expect(body).toContain("name=");
+    expect(body).toContain("_csrf=preview-csrf");
+    await page.waitForURL(/\/standards\/dialog\?submitted=1/);
+    await expect(page.locator(".toast-stack .ui-toast")).toContainText("标准弹窗已提交");
+  });
+
+  test("standard list, detail and dialog stay within narrow viewports", async ({ page }) => {
+    test.setTimeout(60000);
+    for (const width of [1440, 1024, 390, 375, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const path of ["/standards/list", "/standards/detail", "/standards/dialog"]) {
+        await page.goto(path);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `${width}px ${path} page overflow`).toBeLessThanOrEqual(1);
+      }
+      await page.goto("/standards/dialog");
+      await page.locator('[data-dialog-open="standard-dialog"]').click();
+      const box = await page.locator("#standard-dialog .modal-card").boundingBox();
+      expect(box, `${width}px dialog visible box`).not.toBeNull();
+      if (box) {
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      }
+    }
+  });
+});
+
 test.describe("standard form footer", () => {
   test("short form stays in flow, shows copy left and actions right", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

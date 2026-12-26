@@ -1,0 +1,56 @@
+package main
+
+import "github.com/hezhengyue/go-web-base/webui/components"
+
+// StandardDialogPage 演示标准弹窗：Dialog 标题、Body 内 FormLayout 表单、
+// DialogProps.Actions 操作区，以及通过 HTML form 属性关联 Body 内表单的提交按钮。
+templ StandardDialogPage() {
+	<div class="page-mid" data-ui-standard-dialog-page>
+		@components.PageHeader(components.PageHeaderProps{
+			Eyebrow:     "webui preview · 标准弹窗页",
+			Title:       "标准弹窗页",
+			Description: "演示 Dialog 标题、Body 表单与 DialogProps.Actions 操作区；提交按钮位于 Actions 中，通过 form 属性关联 Body 内的表单。",
+		})
+
+		@components.Card(components.CardProps{Body: standardDialogCard()})
+
+		@components.Dialog(components.DialogProps{
+			ID:          "standard-dialog",
+			Title:       "编辑设备信息",
+			AutoOpen:    false,
+			Dismissible: true,
+			Body:        standardDialogBody(),
+			Actions:     standardDialogActions(),
+		})
+	</div>
+}
+
+templ standardDialogCard() {
+	<h2>弹窗标准结构</h2>
+	<p class="muted">Dialog 由 Title、Body、Actions 三部分组成。Body 内是 FormLayout 表单；Actions 固定提供取消与确认按钮，确认按钮通过 form="standard-dialog-form" 提交 Body 内的表单。</p>
+	<button type="button" class="ui-btn ui-btn--primary" data-dialog-open="standard-dialog">打开标准弹窗</button>
+}
+
+templ standardDialogBody() {
+	<p class="muted">表单位于 Body 内，CSRF 与错误区由 FormLayout 统一输出。</p>
+	@components.FormLayout(components.FormLayoutProps{
+		ID:        "standard-dialog-form",
+		Action:    "/standards/dialog",
+		CSRFName:  "_csrf",
+		CSRFValue: "preview-csrf",
+		Body:      standardDialogFields(),
+	})
+}
+
+templ standardDialogFields() {
+	<div class="field ui-field">
+		<label for="standard-dialog-name">设备名称 <span class="req" aria-hidden="true">*</span></label>
+		<input id="standard-dialog-name" name="name" type="text" value="核心交换机" required/>
+		<p class="hint ui-field-hint">点击 Actions 中的保存按钮通过 form 属性提交此表单。</p>
+	</div>
+}
+
+templ standardDialogActions() {
+	<button type="button" class="ui-btn ui-btn--secondary" data-dialog-close>取消</button>
+	<button type="submit" form="standard-dialog-form" class="ui-btn ui-btn--primary">保存</button>
+}

@@ -1,0 +1,177 @@
+package main
+
+import (
+	"net/url"
+	"strconv"
+
+	"github.com/hezhengyue/go-web-base/webui/components"
+)
+
+type ExternalDeviceRow struct {
+	ID        int64
+	Name      string
+	CreatedAt string
+}
+
+type DevicesListData struct {
+	Devices     []ExternalDeviceRow
+	Query       string
+	PageSize    int
+	Total       int
+	TotalPages  int
+	Page        int
+	SyncTimeout string
+}
+
+type DevicesSyncData struct {
+	CSRF    string
+	Timeout string
+}
+
+// DevicesListPage 是外部业务模块使用公共 UI 组件组合的标准列表页。
+// 所有资源由 Base Shell 自动加载，本文件只引用 webui/components。
+templ DevicesListPage(data DevicesListData) {
+	<div class="page-mid" data-ui-external-devices-page>
+		@components.PageHeader(components.PageHeaderProps{
+			Title:       "设备管理",
+			Description: "当前设备 " + strconv.Itoa(data.Total) + " 台；业务设置 externalapp.device_sync_timeout = " + data.SyncTimeout + " 秒。",
+		})
+		@components.FilterBar(components.FilterBarProps{
+			Action:      "/admin/devices",
+			Left:        devicesListActions(),
+			Fields:      devicesListFilters(data),
+			SubmitLabel: "搜索",
+		})
+		@components.Card(components.CardProps{Class: "ui-list-card", Body: devicesListCard(data)})
+	</div>
+}
+
+templ devicesListActions() {
+	<a class="ui-btn ui-btn--primary" href="/admin/devices/sync">同步设备</a>
+}
+
+templ devicesListFilters(data DevicesListData) {
+	<input
+		type="search"
+		name="q"
+		value={ data.Query }
+		placeholder="搜索"
+		data-ui-list-search="devices-table"
+		aria-label="搜索设备名称"
+		autocomplete="off"
+	/>
+	<input type="hidden" name="page_size" value={ strconv.Itoa(data.PageSize) }/>
+}
+
+templ devicesListCard(data DevicesListData) {
+	@components.DataTable(components.DataTableProps{
+		ID:          "devices-table",
+		ColumnCount: 4,
+		Head:        devicesTableHead(),
+		Rows:        devicesTableRows(data.Devices),
+		Empty:       len(data.Devices) == 0,
+		EmptyContent: components.EmptyState(components.EmptyStateProps{
+			Title:       "还没有设备",
+			Description: "点击「同步设备」创建一台示例设备。",
+			Compact:     true,
+		}),
+	})
+	@components.ListFooter(components.ListFooterProps{
+		Right: components.Pagination(components.PaginationProps{
+			Action:     "/admin/devices",
+			Query:      url.Values{"q": {data.Query}, "page_size": {strconv.Itoa(data.PageSize)}},
+			Page:       data.Page,
+			TotalPages: data.TotalPages,
+			Total:      data.Total,
+			PageSize:   data.PageSize,
+		}),
+	})
+}
+
+templ devicesTableHead() {
+	<tr><th>设备名称</th><th>创建时间</th><th>状态</th><th>操作</th></tr>
+}
+
+templ devicesTableRows(devices []ExternalDeviceRow) {
+	for _, device := range devices {
+		<tr data-ui-row data-ui-filter-text={ device.Name }>
+			<td><strong>{ device.Name }</strong></td>
+			<td class="nowrap">{ device.CreatedAt }</td>
+			<td>
+				<span class="ui-status-inline">
+					<span class="ui-status-icon ui-status-icon--active" aria-hidden="true">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4L19 8"></path></svg>
+					</span>
+					已启用
+				</span>
+			</td>
+			<td class="nowrap"><div class="ui-row-actions"><a class="ui-link-btn" href="/admin/tasks">查看任务</a></div></td>
+		</tr>
+	}
+}
+
+// DevicesSyncPage 是外部业务模块使用公共组件组合的标准表单页：
+// 表单卡片 + 卡片外 FormFooter，保存按钮通过 form 属性绑定表单。
+templ DevicesSyncPage(data DevicesSyncData) {
+	<div class="page-mid" data-ui-external-device-form-page>
+		@components.PageHeader(components.PageHeaderProps{
+			Title:       "同步设备",
+			Description: "演示 Card + FormLayout + FormSection + FormField + 卡片外 FormFooter 的标准表单组合。当前业务设置 externalapp.device_sync_timeout = " + data.Timeout + " 秒。",
+			Actions:     devicesSyncHeaderActions(),
+		})
+		@components.Card(components.CardProps{Body: components.FormLayout(components.FormLayoutProps{
+			ID:        "device-sync-form",
+			Action:    "/admin/devices/sync",
+			CSRFName:  "_csrf",
+			CSRFValue: data.CSRF,
+			Errors:    "",
+			Body:      devicesSyncBody(data),
+		})})
+		@components.FormFooter(components.FormFooterProps{
+			Form:        "device-sync-form",
+			Title:       "设备同步",
+			Hint:        "提交后创建同步任务并返回任务中心；设备名称留空时自动生成。",
+			SubmitLabel: "开始同步",
+			CancelHref:  "/admin/devices",
+		})
+	</div>
+}
+
+templ devicesSyncHeaderActions() {
+	<a class="ui-btn ui-btn--secondary" href="/admin/devices">返回设备列表</a>
+}
+
+templ devicesSyncBody(data DevicesSyncData) {
+	@components.FormSection(components.FormSectionProps{
+		Index:       "01",
+		Title:       "同步参数",
+		Description: "只负责业务字段，页面结构与保存栏由公共 UI 标准提供。",
+		Body:        devicesSyncFields(data),
+	})
+}
+
+templ devicesSyncFields(data DevicesSyncData) {
+	<div class="ui-form-grid">
+		@components.FormField(components.FormFieldProps{
+			Label:    "设备名称",
+			For:      "sync-device-name",
+			Optional: true,
+			Hint:     "留空时自动生成 device-时间戳。",
+			Control:  devicesDeviceNameInput(),
+		})
+		@components.FormField(components.FormFieldProps{
+			Label:   "当前超时（秒）",
+			For:     "sync-timeout",
+			Hint:    "由系统设置 externalapp.device_sync_timeout 管理。",
+			Control: devicesTimeoutInput(data),
+		})
+	</div>
+}
+
+templ devicesDeviceNameInput() {
+	<input id="sync-device-name" name="name" type="text" autocomplete="off" placeholder="例如 核心交换机"/>
+}
+
+templ devicesTimeoutInput(data DevicesSyncData) {
+	<input id="sync-timeout" type="text" value={ data.Timeout } disabled/>
+}
